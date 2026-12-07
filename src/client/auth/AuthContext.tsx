@@ -4,17 +4,21 @@ import { apiGet, apiPost } from '../api.js';
 export type Role = 'ADMIN' | 'JUDGE' | 'COMPETITOR' | 'CHECKIN';
 
 export interface CurrentUser {
-  sub: number;
+  sub?: number;
+  id?: number;
   email: string;
   name: string;
   role: Role;
+  judgeRequested?: boolean;
+  chapter?: string | null;
 }
 
 interface AuthContextValue {
   user: CurrentUser | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string, role: 'JUDGE' | 'COMPETITOR') => Promise<void>;
+  register: (email: string, password: string, name: string, requestJudge: boolean, chapter?: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -36,8 +40,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(u);
   };
 
-  const register = async (email: string, password: string, name: string, role: 'JUDGE' | 'COMPETITOR') => {
-    const u = await apiPost<CurrentUser>('/auth/register', { email, password, name, role });
+  const register = async (email: string, password: string, name: string, requestJudge: boolean, chapter?: string) => {
+    const u = await apiPost<CurrentUser>('/auth/register', { email, password, name, requestJudge, chapter: chapter || undefined });
+    setUser(u);
+  };
+
+  const refreshUser = async () => {
+    const u = await apiGet<CurrentUser>('/auth/me');
     setUser(u);
   };
 
@@ -47,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, refreshUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

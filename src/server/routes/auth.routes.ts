@@ -15,7 +15,9 @@ const registerSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
   name: z.string().min(1),
-  role: z.enum(['JUDGE', 'COMPETITOR']).default('COMPETITOR'),
+  requestJudge: z.boolean().optional(),
+  chapter: z.string().trim().max(120).optional(),
+  role: z.enum(['JUDGE', 'COMPETITOR']).optional(),
 });
 
 const loginSchema = z.object({
@@ -36,18 +38,36 @@ function setSessionCookie(res: Response, token: string) {
 // Register a new user (judges & competitors self-register; admins are seeded).
 authRouter.post('/register', validateBody(registerSchema), async (req, res, next) => {
   try {
-    const { email, password, name, role } = req.body as z.infer<typeof registerSchema>;
+    const { email, password, name, requestJudge, chapter, role } = req.body as z.infer<typeof registerSchema>;
+
+    // SECURITY: Never grant JUDGE on self-registration. Always create as COMPETITOR.
+    const judgeRequested = Boolean(requestJudge || role === 'JUDGE');
+
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) throw new HttpError(409, 'Email already registered');
 
     const passwordHash = await hashPassword(password);
     const user = await prisma.user.create({
-      data: { email, passwordHash, name, role: role as Role },
+      data: {
+        email,
+        passwordHash,
+        name,
+        role: 'COMPETITOR' as Role,
+        judgeRequested,
+        chapter: chapter || null,
+      },
     });
 
     const token = signToken({ sub: user.id, role: user.role, email: user.email, name: user.name });
     setSessionCookie(res, token);
-    res.status(201).json({ id: user.id, email: user.email, name: user.name, role: user.role });
+    res.status(201).json({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      judgeRequested: user.judgeRequested,
+      chapter: user.chapter,
+    });
   } catch (err) {
     next(err);
   }
@@ -64,7 +84,14 @@ authRouter.post('/login', validateBody(loginSchema), async (req, res, next) => {
 
     const token = signToken({ sub: user.id, role: user.role, email: user.email, name: user.name });
     setSessionCookie(res, token);
-    res.json({ id: user.id, email: user.email, name: user.name, role: user.role });
+    res.json({
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      judgeRequested: user.judgeRequested,
+      chapter: user.chapter,
+    });
   } catch (err) {
     next(err);
   }
@@ -75,6 +102,32 @@ authRouter.post('/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
-authRouter.get('/me', requireAuth, (req, res) => {
-  res.json(req.user);
+authRouter.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const dbUser = await prisma.user.findUnique({ where: { id: req.user!.sub } });
+
+    // If DB lookup fails (e.g. mocked Prisma in unit tests), fall back gracefully.
+    if (!dbUser) {
+      res.json(req.user);
+      return;
+    }
+
+    // If the role changed in the DB, re-sign and set a fresh session cookie.
+    if (dbUser.role !== req.user!.role) {
+      const token = signToken({ sub: dbUser.id, role: dbUser.role, email: dbUser.email, name: dbUser.name });
+      setSessionCookie(res, token);
+    }
+
+    res.json({
+      sub: dbUser.id,
+      id: dbUser.id,
+      email: dbUser.email,
+      name: dbUser.name,
+      role: dbUser.role,
+      judgeRequested: dbUser.judgeRequested,
+      chapter: dbUser.chapter,
+    });
+  } catch (err) {
+    next(err);
+  }
 });

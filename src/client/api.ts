@@ -37,3 +37,6 @@ export const apiPost = <T = unknown>(path: string, body?: unknown) =>
 /** Perform an authenticated HTTP PATCH request with JSON payload. */
 export const apiPatch = <T = unknown>(path: string, body?: unknown) =>
   api<T>(path, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined });
+
+/** Perform an authenticated HTTP DELETE request against the API. */
+export const apiDelete = <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' });

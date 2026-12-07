@@ -14,6 +14,8 @@ export function AdminEventCreate() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
+  const [participationMode, setParticipationMode] = useState<'BOTH' | 'INDIVIDUAL' | 'TEAM'>('BOTH');
+  const [maxTeamSize, setMaxTeamSize] = useState<number>(4);
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const [signupClosesAt, setSignupClosesAt] = useState('');
@@ -29,6 +31,9 @@ export function AdminEventCreate() {
 
   if (user?.role !== 'ADMIN') return <p className="error">Admins only.</p>;
 
+  const totalWeight = criteria.reduce((sum, c) => sum + (c.weight || 0), 0);
+  const weightWarning = Math.abs(totalWeight - 1) > 0.01;
+
   const setCriterion = (i: number, patch: Partial<Criterion>) =>
     setCriteria((cs) => cs.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
   const setSlot = (i: number, patch: Partial<SlotInput>) =>
@@ -39,10 +44,18 @@ export function AdminEventCreate() {
     setError('');
     if (!startsAt || !endsAt || !signupClosesAt) { setError('Please fill in all dates.'); return; }
     if (slots.some((s) => !s.startsAt || !s.endsAt || !s.room)) { setError('Please fill in all slot fields.'); return; }
+
+    // Rubric validation
+    if (criteria.length === 0) { setError('At least one rubric criterion is required.'); return; }
+    if (criteria.some((c) => !c.name.trim())) { setError('Every rubric criterion must have a non-empty name.'); return; }
+    if (totalWeight <= 0) { setError('Total rubric weight must be greater than zero.'); return; }
+
     setBusy(true);
     try {
       const created = await apiPost<{ id: number }>('/events', {
         name, description, location,
+        participationMode,
+        maxTeamSize: participationMode === 'INDIVIDUAL' ? undefined : maxTeamSize,
         startsAt: toIsoLocal(startsAt),
         endsAt: toIsoLocal(endsAt),
         signupClosesAt: toIsoLocal(signupClosesAt),
@@ -69,13 +82,34 @@ export function AdminEventCreate() {
         <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
         <label>Description<textarea value={description} onChange={(e) => setDescription(e.target.value)} /></label>
         <label>Location<input value={location} onChange={(e) => setLocation(e.target.value)} /></label>
+
+        <div className="row">
+          <label>
+            Participation mode
+            <select value={participationMode} onChange={(e) => setParticipationMode(e.target.value as 'BOTH' | 'INDIVIDUAL' | 'TEAM')}>
+              <option value="BOTH">Individual &amp; Team</option>
+              <option value="INDIVIDUAL">Individual only</option>
+              <option value="TEAM">Team only</option>
+            </select>
+          </label>
+          {participationMode !== 'INDIVIDUAL' && (
+            <label>
+              Max team size
+              <input type="number" min={1} max={20} value={maxTeamSize} onChange={(e) => setMaxTeamSize(Number(e.target.value))} style={{ width: 80 }} />
+            </label>
+          )}
+        </div>
+
         <div className="row">
           <label>Starts<input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></label>
           <label>Ends<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} required /></label>
           <label>Signups close<input type="datetime-local" value={signupClosesAt} onChange={(e) => setSignupClosesAt(e.target.value)} required /></label>
         </div>
 
-        <h3>Rubric</h3>
+        <h3>Rubric {totalWeight > 0 && <span style={{ fontWeight: 'normal', fontSize: '0.85em' }}>Total weight: {totalWeight.toFixed(2)}</span>}</h3>
+        {weightWarning && totalWeight > 0 && (
+          <p className="error" style={{ color: '#b8860b' }}>⚠ Total weight is not close to 1.00 — backend will normalize or sum weights.</p>
+        )}
         {criteria.map((c, i) => (
           <div className="row" key={i}>
             <input value={c.name} placeholder="Criterion" onChange={(e) => setCriterion(i, { name: e.target.value })} />
