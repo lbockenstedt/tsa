@@ -14,6 +14,7 @@ import { assignmentRouter } from './routes/assignment.routes.js';
 import { scoreRouter } from './routes/score.routes.js';
 import { resultsRouter } from './routes/results.routes.js';
 import { updateRouter } from './routes/update.routes.js';
+import { adminUsersRouter } from './routes/admin.users.routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,7 @@ export function createApp(): express.Express {
   app.use('/api/scores', scoreRouter);
   app.use('/api/results', resultsRouter);
   app.use('/api/admin/update', updateRouter);
+  app.use('/api/admin/users', adminUsersRouter);
 
   // Health check
   app.get('/api/health', (_req, res) => res.json({ ok: true, bootId: BOOT_ID }));

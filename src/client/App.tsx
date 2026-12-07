@@ -8,6 +8,8 @@ import { AdminEventCreate } from './pages/AdminEventCreate.js';
 import { JudgeScores } from './pages/JudgeScores.js';
 import { Results } from './pages/Results.js';
 import { AdminSystem } from './pages/AdminSystem.js';
+import { MySignups } from './pages/MySignups.js';
+import { AdminUsers } from './pages/AdminUsers.js';
 
 function NavBar() {
   const { user, logout } = useAuth();
@@ -19,6 +21,7 @@ function NavBar() {
           <Link to="/events">Events</Link>
           {user.role === 'ADMIN' && <Link to="/admin/new">Create event</Link>}
           {user.role === 'ADMIN' && <Link to="/admin/system">System</Link>}
+          {user.role === 'ADMIN' && <Link to="/admin/users">Users</Link>}
           <Link to="/judge">Scoring</Link>
         </div>
       </div>
@@ -33,6 +36,9 @@ function NavBar() {
           )}
           {user.role === 'ADMIN' && (
             <NavLink to="/admin/system" className={({ isActive }) => isActive ? 'active' : ''}>System</NavLink>
+          )}
+          {user.role === 'ADMIN' && (
+            <NavLink to="/admin/users" className={({ isActive }) => isActive ? 'active' : ''}>Users</NavLink>
           )}
           <span className="spacer" />
           <span className="who">{user.name} · {user.role}</span>
@@ -92,20 +98,11 @@ export function App() {
           <Route path="/results/:id" element={<RequireAuth><Results /></RequireAuth>} />
           <Route path="/admin/new" element={<RequireAdmin><AdminEventCreate /></RequireAdmin>} />
           <Route path="/admin/system" element={<RequireAdmin><AdminSystem /></RequireAdmin>} />
+          <Route path="/admin/users" element={<RequireAdmin><AdminUsers /></RequireAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
       {user && <Footer />}
     </>
-  );
-}
-
-function MySignups() {
-  // Simple placeholder list; full "my signups" view lives on the Events page per-user.
-  return (
-    <div>
-      <h2>My signups</h2>
-      <p className="subtle">See your signups and assignments on each event's page, or use the Judge tab to enter scores.</p>
-    </div>
   );
 }

@@ -1,11 +1,11 @@
-import { PrismaClient, Role, SignupRole } from '@prisma/client';
+import { PrismaClient, Role, SignupRole, ParticipationMode } from '@prisma/client';
 import bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
 
 /**
  * Seed the database with an admin user, a couple of judge/competitor users,
- * and one sample event with a rubric and time slots so the end-to-end flow
+ * and sample events with rubrics and time slots so the end-to-end flow
  * can be exercised immediately after `prisma migrate dev`.
  */
 async function main() {
@@ -41,6 +41,21 @@ async function main() {
       name: 'Sam Student',
       passwordHash,
       role: Role.COMPETITOR,
+      chapter: 'Westside High TSA',
+    },
+  });
+
+  // Pending judge applicant — a competitor who has requested to become a judge.
+  const pendingJudge = await prisma.user.upsert({
+    where: { email: 'pending.judge@tsa.local' },
+    update: {},
+    create: {
+      email: 'pending.judge@tsa.local',
+      name: 'Pat Pending',
+      passwordHash,
+      role: Role.COMPETITOR,
+      judgeRequested: true,
+      chapter: 'Central High TSA',
     },
   });
 
@@ -49,6 +64,7 @@ async function main() {
   const endsAt = new Date(startsAt.getTime() + 6 * 60 * 60 * 1000);
   const signupClosesAt = new Date(startsAt.getTime() - 24 * 60 * 60 * 1000);
 
+  // --- Event 1: Spring Showcase 2026 (individual/both) ---
   const event = await prisma.event.upsert({
     where: { id: 1 },
     update: {},
@@ -60,6 +76,8 @@ async function main() {
       endsAt,
       signupClosesAt,
       status: 'OPEN',
+      participationMode: ParticipationMode.BOTH,
+      maxTeamSize: 4,
       rubric: {
         create: {
           criteria: [
@@ -95,7 +113,7 @@ async function main() {
     include: { timeSlots: true },
   });
 
-  // Seed one competitor + one judge signup so the assignment flow has data.
+  // Seed one competitor + one judge signup for event 1.
   const firstSlot = event.timeSlots[0];
   if (firstSlot) {
     await prisma.signup.upsert({
@@ -120,11 +138,79 @@ async function main() {
     },
   });
 
+  // --- Event 2: Robotics Challenge 2026 (team) ---
+  const roboticsStartsAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const roboticsEndsAt = new Date(roboticsStartsAt.getTime() + 8 * 60 * 60 * 1000);
+  const roboticsSignupClosesAt = new Date(roboticsStartsAt.getTime() - 24 * 60 * 60 * 1000);
+
+  const event2 = await prisma.event.upsert({
+    where: { id: 2 },
+    update: {},
+    create: {
+      name: 'Robotics Challenge 2026',
+      description: 'Team-based robotics competition. Teams of up to 4 compete in design, performance, and documentation.',
+      location: 'Engineering Building',
+      startsAt: roboticsStartsAt,
+      endsAt: roboticsEndsAt,
+      signupClosesAt: roboticsSignupClosesAt,
+      status: 'OPEN',
+      participationMode: ParticipationMode.TEAM,
+      maxTeamSize: 4,
+      rubric: {
+        create: {
+          criteria: [
+            { name: 'Design', maxScore: 10, weight: 0.35 },
+            { name: 'Performance', maxScore: 10, weight: 0.4 },
+            { name: 'Documentation', maxScore: 10, weight: 0.25 },
+          ],
+        },
+      },
+      timeSlots: {
+        create: [
+          {
+            startsAt: roboticsStartsAt,
+            endsAt: new Date(roboticsStartsAt.getTime() + 90 * 60 * 1000),
+            capacity: 2,
+            room: 'Arena 1',
+          },
+          {
+            startsAt: roboticsStartsAt,
+            endsAt: new Date(roboticsStartsAt.getTime() + 90 * 60 * 1000),
+            capacity: 2,
+            room: 'Arena 2',
+          },
+        ],
+      },
+    },
+    include: { timeSlots: true },
+  });
+
+  // Seed one team competitor signup for student1 on event 2.
+  const roboticsFirstSlot = event2.timeSlots[0];
+  if (roboticsFirstSlot) {
+    await prisma.signup.upsert({
+      where: { eventId_userId_role: { eventId: event2.id, userId: comp1.id, role: SignupRole.COMPETITOR } },
+      update: {},
+      create: {
+        eventId: event2.id,
+        userId: comp1.id,
+        role: SignupRole.COMPETITOR,
+        timeSlotId: roboticsFirstSlot.id,
+        isTeam: true,
+        teamName: 'Cyber Hawks',
+        teamMembers: ['Sam Student', 'Alex Rivera', 'Jordan Lee'],
+        chapter: 'Westside High TSA',
+      },
+    });
+  }
+
   console.log('Seed complete.');
   console.log('  Admin login: admin@tsa.local / password');
   console.log('  Judge login: judge1@tsa.local / password');
   console.log('  Competitor login: student1@tsa.local / password');
+  console.log('  Pending judge login: pending.judge@tsa.local / password (judgeRequested=true, chapter=Central High TSA)');
   console.log(`  Sample event: ${event.name} (id=${event.id})`);
+  console.log(`  Sample event: ${event2.name} (id=${event2.id}, participationMode=TEAM)`);
 }
 
 main()
