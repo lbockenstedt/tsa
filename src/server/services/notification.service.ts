@@ -77,3 +77,41 @@ export function sendAssignmentNotification(args: {
     text: `Hi ${args.name},\n\nYour assignment for "${args.eventName}" is ready:\n\n${args.details}\n\nSee full details at ${env.APP_BASE_URL}.\n\nThanks!`,
   });
 }
+
+/** Request judge approval from admins. */
+export async function sendJudgeApprovalRequest(args: {
+  adminEmails: string[];
+  applicantName: string;
+  applicantEmail: string;
+  eventName?: string;
+}): Promise<void> {
+  const subject = `Judge authorization requested: ${args.applicantName}`;
+  const text = `Hi,\n\n${args.applicantName} (${args.applicantEmail}) has requested judge authorization${args.eventName ? ` for "${args.eventName}"` : ''}. Please review their request at ${env.APP_BASE_URL}/admin/users.\n\nThanks!`;
+
+  for (const email of new Set(args.adminEmails)) {
+    if (email.trim()) {
+      await sendMail({
+        to: email,
+        subject,
+        text,
+      });
+    }
+  }
+}
+
+/** Notify a volunteer of their judge authorization decision. */
+export function sendJudgeAuthorizationDecision(args: {
+  email: string;
+  name: string;
+  approved: boolean;
+  eventName?: string;
+}): Promise<void> {
+  const status = args.approved ? 'approved' : 'declined';
+  const text = `Hi ${args.name},\n\nYour judge authorization${args.eventName ? ` for "${args.eventName}"` : ''} has been ${status}. You can log in to ${env.APP_BASE_URL} to see more details.\n\nThanks!`;
+
+  return sendMail({
+    to: args.email,
+    subject: `Judge authorization ${status}`,
+    text,
+  });
+}
