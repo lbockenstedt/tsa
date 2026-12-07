@@ -75,6 +75,15 @@ npm run prisma:seed || true
 log "Building the app (server + client)…"
 npm run build
 
+# Backup existing .env if it exists
+if [ -f "${APP_DIR}/.env" ]; then
+  log "Backing up existing .env file…"
+  cp "${APP_DIR}/.env" "${APP_DIR}/.env.bak"
+  # Preserve existing DATABASE_URL and JWT_SECRET
+  DATABASE_URL=$(grep -oP 'DATABASE_URL=\K.*' "${APP_DIR}/.env.bak")
+  JWT_SECRET=$(grep -oP 'JWT_SECRET=\K.*' "${APP_DIR}/.env.bak")
+fi
+
 log "Writing environment file…"
 cat > "$APP_DIR/.env" <<EOF
 NODE_ENV=production
@@ -91,6 +100,19 @@ SMTP_FROM=${SMTP_FROM:-TSA <no-reply@example.org>}
 APP_BASE_URL=${APP_BASE_URL}
 EOF
 
+# Create dedicated non-root system user if not present
+if id -u svc_tsa >/dev/null 2>&1; then
+  log "User svc_tsa already exists."
+else
+  log "Creating user svc_tsa…"
+  useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin --user-group svc_tsa
+fi
+
+# Set permissions
+chmod 0600 "${APP_DIR}/.env"
+chown -R svc_tsa:svc_tsa "$APP_DIR"
+mkdir -p /var/lib/tsa/state && chown svc_tsa:svc_tsa /var/lib/tsa/state && chmod 0775 /var/lib/tsa/state
+
 log "Installing + starting the tsa systemd service…"
 cat > /etc/systemd/system/tsa.service <<EOF
 [Unit]
@@ -100,6 +122,10 @@ Requires=postgresql.service
 
 [Service]
 Type=simple
+User=svc_tsa
+Group=svc_tsa
+NoNewPrivileges=true
+PrivateTmp=true
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 ExecStart=$(which node) ${APP_DIR}/dist/server/index.js

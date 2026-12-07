@@ -18,6 +18,9 @@ APP_PORT="${APP_PORT:-3001}"
 log() { printf '\n\033[1;34m▶ %s\033[0m\n' "$*"; }
 err() { printf '\033[1;31m✖ %s\033[0m\n' "$*" >&2; exit 1; }
 
+# Create dedicated non-root system user `svc_tsa` if not present
+id -u svc_tsa >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin --user-group svc_tsa
+
 log "Installing system packages (Node 20, PostgreSQL, build tools)…"
 apt-get update -y
 apt-get install -y ca-certificates curl gnupg postgresql postgresql-contrib build-essential
@@ -49,6 +52,16 @@ DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
 
 log "Unpacking the app to ${APP_DIR}…"
 mkdir -p "$APP_DIR"
+if [ -f "${APP_DIR}/.env" ]; then
+  cp "${APP_DIR}/.env" "${APP_DIR}/.env.bak"
+  # Preserve existing secrets
+  if grep -q "DATABASE_URL=" "${APP_DIR}/.env.bak"; then
+    DATABASE_URL=$(grep "DATABASE_URL=" "${APP_DIR}/.env.bak" | cut -d'=' -f2)
+  fi
+  if grep -q "JWT_SECRET=" "${APP_DIR}/.env.bak"; then
+    JWT_SECRET=$(grep "JWT_SECRET=" "${APP_DIR}/.env.bak" | cut -d'=' -f2)
+  fi
+fi
 rm -rf "${APP_DIR:?}/"* 2>/dev/null || true
 tar -xzf /opt/tsa-app.tar.gz -C "$APP_DIR"
 
@@ -80,6 +93,8 @@ SMTP_PASS=${SMTP_PASS:-}
 SMTP_FROM=${SMTP_FROM:-TSA <no-reply@example.org>}
 APP_BASE_URL=${APP_BASE_URL:-http://localhost:${APP_PORT}}
 EOF
+chmod 0600 "${APP_DIR}/.env"
+chown -R svc_tsa:svc_tsa "$APP_DIR"
 
 log "Installing systemd service…"
 cat > /etc/systemd/system/tsa.service <<EOF
@@ -90,6 +105,10 @@ Requires=postgresql.service
 
 [Service]
 Type=simple
+User=svc_tsa
+Group=svc_tsa
+NoNewPrivileges=true
+PrivateTmp=true
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 ExecStart=$(which node) ${APP_DIR}/dist/server/index.js
