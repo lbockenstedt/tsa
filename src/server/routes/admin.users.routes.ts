@@ -5,6 +5,7 @@ import { requireAuth } from '../auth/session.js';
 import { requireRole } from '../auth/roles.js';
 import { validateBody } from '../middleware/validate.js';
 import { HttpError } from '../middleware/error.js';
+import { sendJudgeAuthorizationDecision } from '../services/notification.service.js';
 import type { Role } from '@prisma/client';
 
 export const adminUsersRouter = Router();
@@ -66,6 +67,15 @@ adminUsersRouter.post('/:id/approve-judge', async (req, res, next) => {
       });
     }
 
+    if (prisma.signup && typeof prisma.signup.updateMany === 'function') {
+      await prisma.signup.updateMany({
+        where: { userId: id, role: 'JUDGE', approved: false },
+        data: { approved: true },
+      });
+    }
+
+    void sendJudgeAuthorizationDecision({ email: updated.email, name: updated.name, approved: true });
+
     res.json(updated);
   } catch (err) {
     next(err);
@@ -86,6 +96,8 @@ adminUsersRouter.post('/:id/reject-judge', async (req, res, next) => {
       data: { judgeRequested: false },
       select: userSelect,
     });
+
+    void sendJudgeAuthorizationDecision({ email: updated.email, name: updated.name, approved: false });
 
     res.json(updated);
   } catch (err) {
@@ -127,3 +139,4 @@ adminUsersRouter.patch('/:id/role', validateBody(patchRoleSchema), async (req, r
     next(err);
   }
 });
+

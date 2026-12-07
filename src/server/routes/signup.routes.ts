@@ -2,9 +2,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../prisma.js';
 import { requireAuth } from '../auth/session.js';
+import { requireRole } from '../auth/roles.js';
 import { validateBody } from '../middleware/validate.js';
 import { HttpError } from '../middleware/error.js';
-import { sendSignupConfirmation } from '../services/notification.service.js';
+import { sendSignupConfirmation, sendJudgeApprovalRequest, sendJudgeAuthorizationDecision } from '../services/notification.service.js';
+import { toCsv } from '../utils/csv.js';
 import type { SignupRole } from '@prisma/client';
 
 export const signupRouter = Router();
@@ -29,12 +31,9 @@ signupRouter.post('/', requireAuth, validateBody(signupSchema), async (req, res,
     const user = await prisma.user.findUnique({ where: { id: userId } });
 
     // Enforce Admin Judge Approval
-    if (role === 'JUDGE') {
-      const effectiveRole = user?.role ?? req.user!.role;
-      if (effectiveRole !== 'JUDGE' && effectiveRole !== 'ADMIN') {
-        throw new HttpError(403, 'Judge approval from an administrator is required before signing up to judge');
-      }
-    }
+    const effectiveRole = user?.role ?? req.user!.role;
+    const isAuthorizedJudge = effectiveRole === 'JUDGE' || effectiveRole === 'ADMIN';
+    const approved = role === 'JUDGE' ? isAuthorizedJudge : true;
 
     const event = await prisma.event.findUnique({ where: { id: eventId } });
     if (!event) throw new HttpError(404, 'Event not found');
@@ -81,6 +80,7 @@ signupRouter.post('/', requireAuth, validateBody(signupSchema), async (req, res,
         teamName: role === 'COMPETITOR' && isTeam ? teamName : null,
         teamMembers: role === 'COMPETITOR' && isTeam ? cleanedMembers : [],
         chapter: chapter || user?.chapter || null,
+        approved,
       },
     });
 
@@ -94,6 +94,14 @@ signupRouter.post('/', requireAuth, validateBody(signupSchema), async (req, res,
       });
     }
 
+    if (role === 'JUDGE' && !approved) {
+      if (typeof prisma.user.update === 'function') {
+        await prisma.user.update({ where: { id: userId }, data: { judgeRequested: true } }).catch(() => {});
+      }
+      const admins = typeof prisma.user.findMany === 'function' ? await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { email: true } }).catch(() => []) : [];
+      void sendJudgeApprovalRequest({ adminEmails: admins.map((a) => a.email), applicantName: user?.name ?? req.user!.name, applicantEmail: user?.email ?? req.user!.email, eventName: event.name });
+    }
+
     res.status(201).json(signup);
   } catch (err) {
     // Prisma unique-constraint violation => double signup.
@@ -101,6 +109,129 @@ signupRouter.post('/', requireAuth, validateBody(signupSchema), async (req, res,
       next(new HttpError(409, 'You are already signed up for this role'));
       return;
     }
+    next(err);
+  }
+});
+
+// Approve a judge signup (admin).
+signupRouter.post('/:id/approve', requireAuth, requireRole('ADMIN'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Invalid signup id');
+
+    const signup = await prisma.signup.findUnique({
+      where: { id },
+      include: { user: { select: { id: true, name: true, email: true, role: true } }, event: { select: { id: true, name: true } } },
+    });
+    if (!signup) throw new HttpError(404, 'Signup not found');
+
+    if (signup.role !== 'JUDGE') throw new HttpError(400, 'Only judge signups require authorization');
+
+    await prisma.signup.update({
+      where: { id },
+      data: { approved: true },
+    });
+
+    if (signup.user.role !== 'ADMIN' && typeof prisma.user.update === 'function') {
+      await prisma.user.update({
+        where: { id: signup.userId },
+        data: { role: 'JUDGE', judgeRequested: false },
+      }).catch(() => {});
+    }
+
+    if (typeof prisma.signup.updateMany === 'function') {
+      await prisma.signup.updateMany({
+        where: { userId: signup.userId, approved: false },
+        data: { approved: true },
+      }).catch(() => {});
+    }
+
+    void sendJudgeAuthorizationDecision({
+      email: signup.user.email,
+      name: signup.user.name,
+      approved: true,
+      eventName: signup.event.name,
+    });
+
+    res.status(200).json(signup);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Reject a judge signup (admin).
+signupRouter.post('/:id/reject', requireAuth, requireRole('ADMIN'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, 'Invalid signup id');
+
+    const signup = await prisma.signup.findUnique({
+      where: { id },
+      include: { user: { select: { id: true, name: true, email: true } }, event: { select: { id: true, name: true } } },
+    });
+    if (!signup) throw new HttpError(404, 'Signup not found');
+
+    if (signup.role !== 'JUDGE') throw new HttpError(400, 'Only judge signups can be rejected');
+
+    await prisma.signup.delete({ where: { id } });
+
+    if (typeof prisma.signup.count === 'function' && typeof prisma.user.update === 'function') {
+      const pendingSignupsCount = await prisma.signup.count({ where: { userId: signup.userId, approved: false } }).catch(() => 0);
+      if (pendingSignupsCount === 0) {
+        await prisma.user.update({
+          where: { id: signup.userId },
+          data: { judgeRequested: false },
+        }).catch(() => {});
+      }
+    }
+
+    void sendJudgeAuthorizationDecision({
+      email: signup.user.email,
+      name: signup.user.name,
+      approved: false,
+      eventName: signup.event.name,
+    });
+
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Export signups for an event as CSV (admin).
+signupRouter.get('/event/:eventId/export.csv', requireAuth, requireRole('ADMIN'), async (req, res, next) => {
+  try {
+    const eventId = Number(req.params.eventId);
+    if (!Number.isInteger(eventId) || eventId <= 0) throw new HttpError(400, 'Invalid event id');
+
+    const event = await prisma.event.findUnique({ where: { id: eventId } });
+    if (!event) throw new HttpError(404, 'Event not found');
+
+    const signups = await prisma.signup.findMany({
+      where: { eventId },
+      include: { user: { select: { id: true, name: true, email: true, chapter: true } }, timeSlot: { select: { room: true, startsAt: true } } },
+    });
+
+    const rows = signups.map((signup) => [
+      signup.role,
+      signup.approved,
+      signup.user.name,
+      signup.user.email,
+      signup.user.chapter,
+      signup.isTeam ? 'Team' : 'Individual',
+      signup.teamName,
+      signup.teamMembers.join(', '),
+      signup.timeSlot?.room,
+      signup.timeSlot?.startsAt,
+      signup.createdAt,
+    ]);
+
+    const csv = toCsv(['Role', 'Approved', 'Name', 'Email', 'Chapter', 'Entry Type', 'Team Name', 'Team Members', 'Room', 'Slot Start', 'Signed Up At'], rows);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="signups-event-${eventId}.csv"`);
+    res.send(csv);
+  } catch (err) {
     next(err);
   }
 });

@@ -9,14 +9,21 @@ import { loadSession } from '../../src/server/auth/session.js';
 import { errorHandler } from '../../src/server/middleware/error.js';
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findUnique: vi.fn() },
+  user: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
   event: { findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
   timeSlot: { findUnique: vi.fn() },
-  signup: { count: vi.fn(), create: vi.fn(), findUnique: vi.fn(), delete: vi.fn() },
+  signup: { count: vi.fn(), create: vi.fn(), findUnique: vi.fn(), delete: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 }));
 
 vi.mock('../../src/server/prisma.js', () => ({ prisma: mockPrisma }));
-vi.mock('../../src/server/services/notification.service.js', () => ({ sendSignupConfirmation: vi.fn() }));
+
+const mockNotificationService = vi.hoisted(() => ({
+  sendSignupConfirmation: vi.fn(),
+  sendJudgeApprovalRequest: vi.fn(),
+  sendJudgeAuthorizationDecision: vi.fn(),
+}));
+
+vi.mock('../../src/server/services/notification.service.js', () => mockNotificationService);
 
 const app = express();
 app.use(express.json());
@@ -60,10 +67,15 @@ describe('signup routes', () => {
       capacity: 10,
       room: 'Main',
     });
+
+    mockPrisma.user.findMany.mockResolvedValue([{ email: 'admin@tsa.local' }]);
+    mockPrisma.user.update.mockResolvedValue({ id: 2, role: 'COMPETITOR', judgeRequested: true });
+    mockPrisma.signup.count.mockResolvedValue(0);
   });
 
-  it('POST /api/signups as unapproved COMPETITOR trying role: JUDGE -> 403', async () => {
+  it('POST /api/signups as unapproved COMPETITOR trying role: JUDGE -> 201 (pending admin authorization!)', async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ id: 2, role: 'COMPETITOR', email: 'student@tsa.local', name: 'Student', chapter: null });
+    mockPrisma.signup.create.mockResolvedValue({ id: 1, eventId: 1, userId: 2, role: 'JUDGE', approved: false });
     const res = await request(app)
       .post('/api/signups')
       .set('Cookie', competitorCookie)
@@ -71,7 +83,73 @@ describe('signup routes', () => {
         eventId: 1,
         role: 'JUDGE',
       });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(201);
+    expect(mockNotificationService.sendJudgeApprovalRequest).toHaveBeenCalled();
+  });
+
+  it('POST /api/signups/5/approve as ADMIN approves judge signup -> 200', async () => {
+    mockPrisma.signup.findUnique.mockResolvedValue({
+      id: 5,
+      userId: 2,
+      eventId: 1,
+      role: 'JUDGE',
+      approved: false,
+      user: { id: 2, name: 'Student', email: 'student@tsa.local', role: 'COMPETITOR' },
+      event: { id: 1, name: 'Test Event' },
+    });
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 2,
+      role: 'COMPETITOR',
+      email: 'student@tsa.local',
+      name: 'Student',
+    });
+    mockPrisma.user.update.mockResolvedValue({
+      id: 2,
+      role: 'JUDGE',
+      email: 'student@tsa.local',
+      name: 'Student',
+    });
+    mockPrisma.signup.update.mockResolvedValue({
+      id: 5,
+      userId: 2,
+      eventId: 1,
+      role: 'JUDGE',
+      approved: true,
+    });
+    mockPrisma.signup.updateMany.mockResolvedValue({
+      count: 1,
+    });
+
+    const res = await request(app)
+      .post('/api/signups/5/approve')
+      .set('Cookie', adminCookie);
+    expect(res.status).toBe(200);
+    expect(mockNotificationService.sendJudgeAuthorizationDecision).toHaveBeenCalled();
+  });
+
+  it('POST /api/signups/5/reject as ADMIN deletes pending judge signup -> 204', async () => {
+    mockPrisma.signup.findUnique.mockResolvedValue({
+      id: 5,
+      userId: 2,
+      eventId: 1,
+      role: 'JUDGE',
+      approved: false,
+      user: { id: 2, name: 'Student', email: 'student@tsa.local', role: 'COMPETITOR' },
+      event: { id: 1, name: 'Test Event' },
+    });
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 2,
+      role: 'COMPETITOR',
+      email: 'student@tsa.local',
+      name: 'Student',
+    });
+    mockPrisma.signup.delete.mockResolvedValue({ id: 5 });
+
+    const res = await request(app)
+      .post('/api/signups/5/reject')
+      .set('Cookie', adminCookie);
+    expect(res.status).toBe(204);
+    expect(mockNotificationService.sendJudgeAuthorizationDecision).toHaveBeenCalled();
   });
 
   it('POST /api/signups as approved JUDGE -> 201', async () => {

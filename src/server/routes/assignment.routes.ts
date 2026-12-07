@@ -5,6 +5,9 @@ import { requireRole } from '../auth/roles.js';
 import { HttpError } from '../middleware/error.js';
 import { runAssignment } from '../services/assignment.service.js';
 import { sendAssignmentNotification } from '../services/notification.service.js';
+import { validateBody } from '../middleware/validate.js';
+import { toCsv } from '../utils/csv.js';
+import { z } from 'zod';
 
 export const assignmentRouter = Router();
 
@@ -147,6 +150,124 @@ assignmentRouter.get('/me', requireAuth, async (req, res, next) => {
     }));
 
     res.json({ asCompetitor: enrichedAsCompetitor, asJudge: enrichedAsJudge });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Manual reassignment of an assignment
+const updateAssignmentSchema = z.object({
+  timeSlotId: z.number().int().positive().optional(),
+  room: z.string().trim().min(1).max(100).optional(),
+  judgeUserId: z.number().int().positive().optional(),
+}).refine((v) => v.timeSlotId !== undefined || v.room !== undefined || v.judgeUserId !== undefined, {
+  message: 'Provide at least one field to update'
+});
+
+assignmentRouter.patch('/:id', requireAuth, requireRole('ADMIN'), validateBody(updateAssignmentSchema), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (isNaN(id)) {
+      throw new HttpError(400, 'Invalid assignment ID');
+    }
+
+    const assignment = await prisma.assignment.findUnique({ where: { id } });
+    if (!assignment) {
+      throw new HttpError(404, 'Assignment not found');
+    }
+
+    const { timeSlotId, room, judgeUserId } = req.body;
+    const data: { timeSlotId?: number; room?: string; judgeUserId?: number } = {};
+
+    if (timeSlotId !== undefined) {
+      const slot = await prisma.timeSlot.findUnique({ where: { id: timeSlotId } });
+      if (!slot || slot.eventId !== assignment.eventId) {
+        throw new HttpError(400, 'Invalid time slot for this event');
+      }
+      data.timeSlotId = slot.id;
+      if (room === undefined) {
+        data.room = slot.room;
+      }
+    }
+
+    if (room !== undefined) {
+      data.room = room;
+    }
+
+    if (judgeUserId !== undefined) {
+      const user = await prisma.user.findUnique({ where: { id: judgeUserId } });
+      if (!user || !(user.role === 'JUDGE' || user.role === 'ADMIN')) {
+        throw new HttpError(400, 'Selected user is not an authorized judge');
+      }
+      data.judgeUserId = user.id;
+    }
+
+    const updatedAssignment = await prisma.assignment.update({
+      where: { id },
+      data,
+      include: {
+        competitor: { select: { id: true, name: true } },
+        judge: { select: { id: true, name: true } },
+        timeSlot: true,
+      },
+    });
+
+    res.json(updatedAssignment);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// CSV export of assignments for an event
+assignmentRouter.get('/event/:eventId/export.csv', requireAuth, requireRole('ADMIN'), async (req, res, next) => {
+  try {
+    const eventId = Number(req.params.eventId);
+    if (isNaN(eventId)) {
+      throw new HttpError(400, 'Invalid event ID');
+    }
+
+    const event = await prisma.event.findUnique({ where: { id: eventId } });
+    if (!event) {
+      throw new HttpError(404, 'Event not found');
+    }
+
+    const [assignments, competitorSignups] = await Promise.all([
+      prisma.assignment.findMany({
+        where: { eventId },
+        include: {
+          competitor: { select: { id: true, name: true } },
+          judge: { select: { id: true, name: true } },
+          timeSlot: true,
+        },
+      }),
+      prisma.signup.findMany({
+        where: { eventId, role: 'COMPETITOR' },
+        select: { userId: true, isTeam: true, teamName: true, teamMembers: true, chapter: true },
+      }),
+    ]);
+
+    const signupMap = new Map(competitorSignups.map((s) => [s.userId, s]));
+
+    const rows = assignments.map((a) => {
+      const signup = signupMap.get(a.competitorUserId) ?? { isTeam: false, teamName: null, teamMembers: [], chapter: null };
+      return [
+        a.room,
+        a.timeSlot?.startsAt?.toISOString() ?? '',
+        a.timeSlot?.endsAt?.toISOString() ?? '',
+        signup.isTeam ? 'Team' : 'Individual',
+        signup.teamName ?? '',
+        a.competitor?.name ?? '',
+        signup.chapter ?? '',
+        signup.teamMembers.join(', ') ?? '',
+        a.judge?.name ?? '',
+      ];
+    });
+
+    const csv = toCsv(['Room', 'Slot Start', 'Slot End', 'Entry Type', 'Team Name', 'Competitor', 'Chapter', 'Team Members', 'Judge'], rows);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="assignments-event-${eventId}.csv"`);
+    res.send(csv);
   } catch (err) {
     next(err);
   }
