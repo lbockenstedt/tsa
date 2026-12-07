@@ -7,6 +7,7 @@ import { EventDetail } from './pages/EventDetail.js';
 import { AdminEventCreate } from './pages/AdminEventCreate.js';
 import { JudgeScores } from './pages/JudgeScores.js';
 import { Results } from './pages/Results.js';
+import { AdminSystem } from './pages/AdminSystem.js';
 
 function NavBar() {
   const { user, logout } = useAuth();
@@ -17,6 +18,7 @@ function NavBar() {
         <div className="container">
           <Link to="/events">Events</Link>
           {user.role === 'ADMIN' && <Link to="/admin/new">Create event</Link>}
+          {user.role === 'ADMIN' && <Link to="/admin/system">System</Link>}
           <Link to="/judge">Scoring</Link>
         </div>
       </div>
@@ -28,6 +30,9 @@ function NavBar() {
           <NavLink to="/judge" className={({ isActive }) => isActive ? 'active' : ''}>Judge</NavLink>
           {user.role === 'ADMIN' && (
             <NavLink to="/admin/new" className={({ isActive }) => isActive ? 'active' : ''}>New event</NavLink>
+          )}
+          {user.role === 'ADMIN' && (
+            <NavLink to="/admin/system" className={({ isActive }) => isActive ? 'active' : ''}>System</NavLink>
           )}
           <span className="spacer" />
           <span className="who">{user.name} · {user.role}</span>
@@ -62,6 +67,14 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function RequireAdmin({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="centered">Loading…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== 'ADMIN') return <Navigate to="/events" replace />;
+  return <>{children}</>;
+}
+
 export function App() {
   const { user, loading } = useAuth();
   return (
@@ -77,7 +90,8 @@ export function App() {
           <Route path="/mine" element={<RequireAuth><MySignups /></RequireAuth>} />
           <Route path="/judge" element={<RequireAuth><JudgeScores /></RequireAuth>} />
           <Route path="/results/:id" element={<RequireAuth><Results /></RequireAuth>} />
-          <Route path="/admin/new" element={<RequireAuth><AdminEventCreate /></RequireAuth>} />
+          <Route path="/admin/new" element={<RequireAdmin><AdminEventCreate /></RequireAdmin>} />
+          <Route path="/admin/system" element={<RequireAdmin><AdminSystem /></RequireAdmin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

@@ -103,6 +103,9 @@ systemctl daemon-reload
 systemctl enable tsa >/dev/null
 systemctl restart tsa
 
+log "Installing and arming TSA watchdog timer…"
+bash "${APP_DIR}/scripts/install-tsa-watchdog.sh" || true
+
 log "Waiting for the service to come up…"
 for _ in $(seq 1 15); do
   if curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" >/dev/null 2>&1; then
