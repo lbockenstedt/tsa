@@ -63,6 +63,7 @@ describe('signup routes', () => {
   });
 
   it('POST /api/signups as unapproved COMPETITOR trying role: JUDGE -> 403', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 2, role: 'COMPETITOR', email: 'student@tsa.local', name: 'Student', chapter: null });
     const res = await request(app)
       .post('/api/signups')
       .set('Cookie', competitorCookie)
@@ -74,6 +75,8 @@ describe('signup routes', () => {
   });
 
   it('POST /api/signups as approved JUDGE -> 201', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 3, role: 'JUDGE', email: 'judge@tsa.local', name: 'Judge', chapter: null });
+    mockPrisma.signup.create.mockResolvedValue({ id: 1, eventId: 1, userId: 3, role: 'JUDGE' });
     const res = await request(app)
       .post('/api/signups')
       .set('Cookie', judgeCookie)
@@ -158,6 +161,8 @@ describe('signup routes', () => {
       participationMode: 'TEAM',
       maxTeamSize: 3,
     });
+    mockPrisma.signup.count.mockResolvedValue(0);
+    mockPrisma.signup.create.mockResolvedValue({ id: 2, eventId: 1, userId: 2, role: 'COMPETITOR', timeSlotId: 1, isTeam: true, teamName: 'Hawks', teamMembers: ['Alice', 'Bob'] });
 
     const res = await request(app)
       .post('/api/signups')
@@ -168,6 +173,7 @@ describe('signup routes', () => {
         isTeam: true,
         teamName: 'Hawks',
         teamMembers: ['Alice', 'Bob'],
+        timeSlotId: 1,
       });
     expect(res.status).toBe(201);
   });
@@ -205,6 +211,7 @@ describe('signup routes', () => {
       teamName: null,
       teamMembers: [],
       chapter: null,
+      event: { id: 1, status: 'OPEN' },
     });
 
     const res = await request(app)
@@ -223,6 +230,7 @@ describe('signup routes', () => {
       teamName: null,
       teamMembers: [],
       chapter: null,
+      event: { id: 1, status: 'OPEN' },
     });
 
     const res = await request(app)
@@ -250,6 +258,7 @@ describe('signup routes', () => {
       teamName: null,
       teamMembers: [],
       chapter: null,
+      event: { id: 1, status: 'CLOSED' },
     });
 
     const res = await request(app)

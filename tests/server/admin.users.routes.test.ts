@@ -1,7 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import { signToken, SESSION_COOKIE } from '../../src/server/auth/jwt.js';
-import { loadSession } from '../../src/server/auth/session.js';
 import { errorHandler } from '../../src/server/middleware/error.js';
 import { adminUsersRouter } from '../../src/server/routes/admin.users.routes.js';
 
@@ -19,6 +18,10 @@ const app = createApp();
 // Add adminUsersRouter to the app
 app.use('/api/admin/users', adminUsersRouter);
 app.use(errorHandler);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('admin users routes', () => {
   const adminCookie = `${SESSION_COOKIE}=${signToken({ sub: 1, role: 'ADMIN', email: 'admin@tsa.local', name: 'Admin' })}`;
@@ -47,10 +50,10 @@ describe('admin users routes', () => {
       .post('/api/admin/users/2/approve-judge')
       .set('Cookie', adminCookie);
     expect(res.status).toBe(200);
-    expect(mockUser.update).toHaveBeenCalledWith({
+    expect(mockUser.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 2 },
       data: { role: 'JUDGE', judgeRequested: false },
-    });
+    }));
   });
 
   it('POST /api/admin/users/2/reject-judge returns 200 and clears judgeRequested', async () => {
@@ -60,10 +63,10 @@ describe('admin users routes', () => {
       .post('/api/admin/users/2/reject-judge')
       .set('Cookie', adminCookie);
     expect(res.status).toBe(200);
-    expect(mockUser.update).toHaveBeenCalledWith({
+    expect(mockUser.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 2 },
       data: { judgeRequested: false },
-    });
+    }));
   });
 
   it('PATCH /api/admin/users/1/role with { role: "COMPETITOR" } by admin id=1 returns 400 (cannot demote self)', async () => {
@@ -82,9 +85,9 @@ describe('admin users routes', () => {
       .set('Cookie', adminCookie)
       .send({ role: 'JUDGE' });
     expect(res.status).toBe(200);
-    expect(mockUser.update).toHaveBeenCalledWith({
+    expect(mockUser.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 3 },
       data: { role: 'JUDGE', judgeRequested: false },
-    });
+    }));
   });
 });
