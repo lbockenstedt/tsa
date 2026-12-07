@@ -111,6 +111,7 @@ model Signup {
   userId     Int
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   role       SignupRole
+  approved   Boolean    @default(true)
   timeSlotId Int?
   timeSlot   TimeSlot?  @relation(fields: [timeSlotId], references: [id], onDelete: SetNull)
   isTeam     Boolean    @default(false)

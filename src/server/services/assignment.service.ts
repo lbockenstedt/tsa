@@ -182,11 +182,11 @@ export async function runAssignment(eventId: number): Promise<AssignmentRow[]> {
   }).then((rows) => rows.map((s) => ({ userId: s.userId, timeSlotId: s.timeSlotId })));
 
   const judgeSignups: JudgeSignupInput[] = await prisma.signup.findMany({
-    where: { eventId, role: 'JUDGE' },
+    where: { eventId, role: 'JUDGE', approved: true },
   }).then((rows) => rows.map((s) => ({ userId: s.userId })));
 
   if (competitorSignups.length === 0) throw new HttpError(400, 'No competitors signed up');
-  if (judgeSignups.length === 0) throw new HttpError(400, 'No judges signed up');
+  if (judgeSignups.length === 0) throw new HttpError(400, 'No authorized judges signed up');
 
   const competitorPlacements = placeCompetitors(slots, competitorSignups);
   const judgePlacements = assignJudgesToSlots(competitorPlacements, slots, judgeSignups);
