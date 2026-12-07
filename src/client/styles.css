@@ -218,3 +218,15 @@ ul.slots li { padding: 0.5rem 0; border-bottom: 1px dashed var(--border); }
 .footer .brand .dot { color: var(--tsa-red); }
 .footer a { color: #fff; }
 .footer .muted { color: #8fa3bd; }
+
+/* ---------- Print Styles ---------- */
+@media print {
+  .utility-bar, .navbar, .footer, .no-print, button {
+    display: none !important;
+  }
+  .card {
+    box-shadow: none !important;
+    border: 1px solid var(--border);
+    page-break-inside: avoid;
+  }
+}
