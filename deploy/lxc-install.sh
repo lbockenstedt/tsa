@@ -40,27 +40,42 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 log "Node $(node --version), npm $(npm --version)"
 
+read_env_key() {
+  local file="$1" key="$2"
+  grep -E "^${key}=" "$file" 2>/dev/null | head -n1 | cut -d'=' -f2- | sed -e 's/^"//' -e 's/"$//'
+}
+
 log "Starting PostgreSQL and creating the '${DB_NAME}' database…"
 service postgresql start || pg_ctlcluster 17 main start || pg_ctlcluster 16 main start || pg_ctlcluster 15 main start || true
 
-# Create the role if missing, and ALWAYS (re)set its password so re-runs match
-# the DATABASE_URL we build below (the role persists across runs; the random
-# password does not). Debian's default pg_hba allows 127.0.0.1 via scram-sha-256.
-if sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
-  sudo -u postgres psql -c "ALTER ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
-else
-  sudo -u postgres psql -c "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
+PRESERVED_ENV=0
+if [ -f "${APP_DIR}/.env" ]; then
+  PRESERVED_ENV=1
+  log "Preserving existing .env secrets…"
+  cp "${APP_DIR}/.env" /tmp/tsa-lxc-install-env.bak
+  EXISTING_DB_URL="$(read_env_key /tmp/tsa-lxc-install-env.bak DATABASE_URL)"
+  EXISTING_JWT="$(read_env_key /tmp/tsa-lxc-install-env.bak JWT_SECRET)"
+  if [ -n "$EXISTING_DB_URL" ]; then DATABASE_URL="$EXISTING_DB_URL"; fi
+  if [ -n "$EXISTING_JWT" ]; then JWT_SECRET="$EXISTING_JWT"; fi
+fi
+
+if [ "$PRESERVED_ENV" -eq 0 ] || [ -z "${DATABASE_URL:-}" ]; then
+  if sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
+    sudo -u postgres psql -c "ALTER ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
+  else
+    sudo -u postgres psql -c "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
+  fi
+  DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
 fi
 sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1 || \
   sudo -u postgres psql -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
 sudo -u postgres psql -c "ALTER DATABASE ${DB_NAME} OWNER TO ${DB_USER};" >/dev/null
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};" >/dev/null
 
-DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
-
 log "Cloning ${REPO}@${BRANCH} into ${APP_DIR}…"
 rm -rf "$APP_DIR"
 git clone --depth 1 -b "$BRANCH" "https://github.com/${REPO}.git" "$APP_DIR"
+rm -f /tmp/tsa-lxc-install-env.bak
 cd "$APP_DIR"
 
 log "Installing dependencies…"
@@ -91,6 +106,19 @@ SMTP_FROM=${SMTP_FROM:-TSA <no-reply@example.org>}
 APP_BASE_URL=${APP_BASE_URL}
 EOF
 
+# Create dedicated non-root system user if not present
+if id -u svc_tsa >/dev/null 2>&1; then
+  log "User svc_tsa already exists."
+else
+  log "Creating user svc_tsa…"
+  useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin --user-group svc_tsa
+fi
+
+# Set permissions
+chmod 0600 "${APP_DIR}/.env"
+chown -R svc_tsa:svc_tsa "$APP_DIR"
+mkdir -p /var/lib/tsa/state && chown svc_tsa:svc_tsa /var/lib/tsa/state && chmod 0775 /var/lib/tsa/state
+
 log "Installing + starting the tsa systemd service…"
 cat > /etc/systemd/system/tsa.service <<EOF
 [Unit]
@@ -100,6 +128,10 @@ Requires=postgresql.service
 
 [Service]
 Type=simple
+User=svc_tsa
+Group=svc_tsa
+NoNewPrivileges=true
+PrivateTmp=true
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
 ExecStart=$(which node) ${APP_DIR}/dist/server/index.js
@@ -112,6 +144,9 @@ EOF
 systemctl daemon-reload
 systemctl enable tsa >/dev/null
 systemctl restart tsa
+
+log "Installing and arming TSA watchdog timer…"
+bash "${APP_DIR}/scripts/install-tsa-watchdog.sh" || true
 
 log "Waiting for the service to come up…"
 for _ in $(seq 1 20); do

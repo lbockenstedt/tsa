@@ -24,10 +24,31 @@ From a root shell inside the container (`pct enter <vmid>`, `lxc-attach`, or ssh
 curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/deploy/lxc-install.sh | bash
 ```
 
+**Linux VM (Proxmox Dev VM or Existing Azure VM):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/install.sh | bash -s -- vm
+```
+or
+```bash
+sudo bash deploy/vm-setup.sh
+```
+
+**Azure Linux VM (Provision + Bootstrap via `az` CLI):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/install.sh | bash -s -- azure-vm
+```
+or
+```bash
+bash deploy/azure-vm.sh
+```
+
 Overrides pass through as env vars, e.g.:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/install.sh \
-  | RESOURCE_GROUP=tsa-rg LOCATION=eastus bash -s -- azure
+  | RESOURCE_GROUP=tsa-rg LOCATION=eastus NAME_PREFIX=tsa \
+SMTP_HOST=smtp.yourprovider.com SMTP_USER=apikey SMTP_PASS=secret \
+SMTP_FROM='TSA <no-reply@yourdomain.org>' \
+bash -s -- azure
 ```
 
 ## One-line Azure deploy (from a repo checkout)
@@ -99,6 +120,107 @@ journalctl -u tsa -f     # logs
 
 For HTTPS, put a reverse proxy (Caddy/Nginx) in front and set `COOKIE_SECURE=true`
 and `APP_BASE_URL` to the HTTPS URL in `/opt/tsa/.env`.
+
+## Linux VM Deployment (Proxmox Dev VM or Existing Azure VM)
+
+### Prerequisites
+
+- **Proxmox Dev VM**: Ensure the VM has internet access and is set up with a non-root user `svc_tsa`.
+- **Existing Azure VM**: Ensure the VM has internet access and is set up with a non-root user `svc_tsa`.
+
+### Deployment Steps
+
+1. **Clone the Repository**:
+   ```bash
+   git clone https://github.com/lbockenstedt/tsa.git
+   cd tsa
+   ```
+
+2. **Run the Deployment Script**:
+   ```bash
+   sudo bash deploy/vm-setup.sh
+   ```
+
+   Alternatively, you can use the one-liner:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/install.sh | sudo bash -s -- vm
+   ```
+
+3. **Environment Variables**:
+   - `ENABLE_NGINX=true` (optional): Enables Nginx as a reverse proxy.
+   - `DOMAIN=yourdomain.com` (required if `ENABLE_NGINX=true`): Your domain name.
+   - `ENABLE_CERTBOT=true` (optional): Enables automatic HTTPS via Certbot.
+
+   Example:
+   ```bash
+   sudo bash deploy/vm-setup.sh ENABLE_NGINX=true DOMAIN=yourdomain.com ENABLE_CERTBOT=true
+   ```
+
+### What it Does
+
+1. **User Setup**: Creates a non-root user `svc_tsa` if it doesn't exist.
+2. **PostgreSQL Setup**: Installs and configures PostgreSQL.
+3. **Node.js Setup**: Installs Node.js 20.
+4. **App Setup**: Clones the repository, installs dependencies, runs migrations, and seeds the database.
+5. **Auto-Updater**: Sets up `tsa-watchdog` to auto-update the app.
+6. **Nginx/Certbot Setup** (if enabled): Installs Nginx and Certbot, configures HTTPS.
+
+### Output
+
+- The app will be running on `http://<vm-ip>:3001` or `https://yourdomain.com` if Nginx and Certbot are enabled.
+
+## Azure Linux VM Deployment (Provision + Bootstrap via `az` CLI)
+
+### Prerequisites
+
+- Azure CLI (`az`) installed and `az login` done.
+
+### Deployment Steps
+
+1. **Clone the Repository**:
+   ```bash
+   git clone https://github.com/lbockenstedt/tsa.git
+   cd tsa
+   ```
+
+2. **Run the Deployment Script**:
+   ```bash
+   bash deploy/azure-vm.sh
+   ```
+
+   Alternatively, you can use the one-liner:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/install.sh | bash -s -- azure-vm
+   ```
+
+3. **Environment Variables**:
+   - `RESOURCE_GROUP=tsa-rg`: Azure resource group name.
+   - `LOCATION=eastus`: Azure region.
+   - `VM_NAME=tsa-vm`: Azure VM name.
+   - `VM_SIZE=Standard_DS1_v2`: Azure VM size.
+   - `DOMAIN=yourdomain.com`: Your domain name.
+   - `ENABLE_NGINX=true` (optional): Enables Nginx as a reverse proxy.
+   - `ENABLE_CERTBOT=true` (optional): Enables automatic HTTPS via Certbot.
+   - `SMTP_HOST=smtp.yourprovider.com`: SMTP host.
+   - `SMTP_USER=apikey`: SMTP user.
+   - `SMTP_PASS=secret`: SMTP password.
+   - `SMTP_FROM='TSA <no-reply@yourdomain.org>'`: SMTP sender.
+
+   Example:
+   ```bash
+   bash deploy/azure-vm.sh RESOURCE_GROUP=tsa-rg LOCATION=eastus VM_NAME=tsa-vm VM_SIZE=Standard_DS1_v2 DOMAIN=yourdomain.com ENABLE_NGINX=true ENABLE_CERTBOT=true SMTP_HOST=smtp.yourprovider.com SMTP_USER=apikey SMTP_PASS=secret SMTP_FROM='TSA <no-reply@yourdomain.org>'
+   ```
+
+### What it Does
+
+1. **Provisioning**: Creates an Azure VM with the specified size and region.
+2. **Bootstrap**: Sets up the VM with Node.js 20, PostgreSQL, and the TSA app.
+3. **Nginx/Certbot Setup** (if enabled): Installs Nginx and Certbot, configures HTTPS.
+4. **SMTP Configuration**: Configures SMTP settings for email notifications.
+
+### Output
+
+- The app will be running on `http://<vm-ip>:3001` or `https://yourdomain.com` if Nginx and Certbot are enabled.
 
 ## Local dev (for reference)
 
