@@ -10,6 +10,7 @@ interface AssignmentAsJudge {
   timeSlot: { id: number; startsAt: string; room: string };
   competitor: { id: number; name: string };
   scores: { criteriaName: string; score: number }[];
+  signup?: { isTeam: boolean; teamName: string | null; teamMembers: string[]; chapter: string | null } | null;
 }
 
 interface AssignmentsResponse { asCompetitor: unknown[]; asJudge: AssignmentAsJudge[] }
@@ -52,7 +53,10 @@ export function JudgeScores() {
   }, []);
 
   if (user?.role !== 'JUDGE' && user?.role !== 'ADMIN') {
-    return <p className="subtle">Only judges can enter scores.</p>;
+    if (user?.judgeRequested) {
+      return <p className="subtle">Your judge volunteer request is pending admin approval.</p>;
+    }
+    return <p className="subtle">Only approved judges can enter scores.</p>;
   }
   if (loading) return <p className="subtle">Loading…</p>;
   if (error) return <p className="error">{error}</p>;
@@ -65,6 +69,21 @@ export function JudgeScores() {
       .filter((c) => drafts[a.id]?.[c.name] !== undefined)
       .map((c) => ({ criteriaName: c.name, score: drafts[a.id][c.name] }));
     if (scores.length === 0) { setError('Enter at least one score.'); return; }
+
+    // Validate each entered score is a finite number within [0, maxScore].
+    for (const s of scores) {
+      const criterion = criteria.find((c) => c.name === s.criteriaName);
+      if (!criterion) continue;
+      if (!Number.isFinite(s.score)) {
+        setError(`Score for "${s.criteriaName}" must be a valid number.`);
+        return;
+      }
+      if (s.score < 0 || s.score > criterion.maxScore) {
+        setError(`Score for "${criterion.name}" must be between 0 and ${criterion.maxScore}`);
+        return;
+      }
+    }
+
     try {
       await apiPost('/scores', { assignmentId: a.id, scores });
       setSaved(a.id);
@@ -79,9 +98,22 @@ export function JudgeScores() {
       <h2>Scoring</h2>
       {assignments.map((a) => {
         const criteria = rubrics[a.eventId] ?? [];
+        const isTeam = a.signup?.isTeam && a.signup.teamName;
         return (
           <div className="card" key={a.id}>
-            <h3>{a.competitor.name}</h3>
+            {isTeam ? (
+              <>
+                <h3>{a.signup!.teamName} <span className="badge">Team</span></h3>
+                <div className="meta">
+                  Captain: {a.competitor.name} · Members: {a.signup!.teamMembers.join(', ')}{a.signup!.chapter ? ` · ${a.signup!.chapter}` : ''}
+                </div>
+              </>
+            ) : (
+              <>
+                <h3>{a.competitor.name}</h3>
+                {a.signup?.chapter && <div className="meta">{a.signup.chapter}</div>}
+              </>
+            )}
             <div className="meta">{a.event.name} · {a.timeSlot.room} · {new Date(a.timeSlot.startsAt).toLocaleString()}</div>
             <div className="col" style={{ marginTop: '0.5rem' }}>
               {criteria.map((c) => (

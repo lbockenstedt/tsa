@@ -55,15 +55,31 @@ assignmentRouter.post('/event/:eventId/run', requireAuth, requireRole('ADMIN'), 
 // List assignments for an event.
 assignmentRouter.get('/event/:eventId', requireAuth, async (req, res, next) => {
   try {
-    const assignments = await prisma.assignment.findMany({
-      where: { eventId: Number(req.params.eventId) },
-      include: {
-        competitor: { select: { id: true, name: true } },
-        judge: { select: { id: true, name: true } },
-        timeSlot: true,
-      },
-    });
-    res.json(assignments);
+    const eventId = Number(req.params.eventId);
+
+    const [assignments, competitorSignups] = await Promise.all([
+      prisma.assignment.findMany({
+        where: { eventId },
+        include: {
+          competitor: { select: { id: true, name: true } },
+          judge: { select: { id: true, name: true } },
+          timeSlot: true,
+        },
+      }),
+      prisma.signup.findMany({
+        where: { eventId, role: 'COMPETITOR' },
+        select: { userId: true, isTeam: true, teamName: true, teamMembers: true, chapter: true },
+      }),
+    ]);
+
+    const signupMap = new Map(competitorSignups.map((s) => [s.userId, s]));
+
+    const enriched = assignments.map((a) => ({
+      ...a,
+      signup: signupMap.get(a.competitorUserId) ?? null,
+    }));
+
+    res.json(enriched);
   } catch (err) {
     next(err);
   }
@@ -83,7 +99,54 @@ assignmentRouter.get('/me', requireAuth, async (req, res, next) => {
         include: { event: true, timeSlot: true, competitor: { select: { id: true, name: true } }, scores: true },
       }),
     ]);
-    res.json({ asCompetitor, asJudge });
+
+    // Collect all unique (eventId, competitorUserId) pairs from both lists
+    const pairs = new Set<string>();
+    for (const a of asCompetitor) {
+      pairs.add(`${a.eventId}:${a.competitorUserId}`);
+    }
+    for (const a of asJudge) {
+      pairs.add(`${a.eventId}:${a.competitorUserId}`);
+    }
+
+    // Query matching competitor Signup rows
+    let signupMap = new Map<string, { isTeam: boolean; teamName: string | null; teamMembers: string[]; chapter: string | null }>();
+    if (pairs.size > 0) {
+      const parsedPairs = Array.from(pairs).map((p) => {
+        const [evId, compId] = p.split(':').map(Number);
+        return { eventId: evId, competitorUserId: compId };
+      });
+
+      // Build where clauses for each pair
+      const orClauses = parsedPairs.map((p) => ({
+        eventId: p.eventId,
+        userId: p.competitorUserId,
+        role: 'COMPETITOR' as const,
+      }));
+
+      const signups = await prisma.signup.findMany({
+        where: { OR: orClauses },
+        select: { eventId: true, userId: true, isTeam: true, teamName: true, teamMembers: true, chapter: true },
+      });
+
+      signupMap = new Map(
+        signups.map((s) => [`${s.eventId}:${s.userId}`, s]),
+      );
+    }
+
+    // Enrich asCompetitor assignments with signup info
+    const enrichedAsCompetitor = asCompetitor.map((a) => ({
+      ...a,
+      signup: signupMap.get(`${a.eventId}:${a.competitorUserId}`) ?? null,
+    }));
+
+    // Enrich asJudge assignments with competitor's signup info
+    const enrichedAsJudge = asJudge.map((a) => ({
+      ...a,
+      signup: signupMap.get(`${a.eventId}:${a.competitorUserId}`) ?? null,
+    }));
+
+    res.json({ asCompetitor: enrichedAsCompetitor, asJudge: enrichedAsJudge });
   } catch (err) {
     next(err);
   }

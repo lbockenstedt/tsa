@@ -33,12 +33,21 @@ enum SignupRole {
   COMPETITOR
 }
 
+// How competitors participate in an event.
+enum ParticipationMode {
+  INDIVIDUAL
+  TEAM
+  BOTH
+}
+
 model User {
   id           Int        @id @default(autoincrement())
   email        String     @unique
   passwordHash String
   name         String
   role         Role       @default(COMPETITOR)
+  judgeRequested Boolean  @default(false)
+  chapter      String?
   createdAt    DateTime   @default(now())
 
   signups     Signup[]
@@ -57,6 +66,8 @@ model Event {
   endsAt        DateTime
   signupClosesAt DateTime
   status        EventStatus  @default(OPEN)
+  participationMode ParticipationMode @default(BOTH)
+  maxTeamSize   Int          @default(4)
   createdAt     DateTime     @default(now())
 
   rubric    Rubric?
@@ -102,6 +113,10 @@ model Signup {
   role       SignupRole
   timeSlotId Int?
   timeSlot   TimeSlot?  @relation(fields: [timeSlotId], references: [id], onDelete: SetNull)
+  isTeam     Boolean    @default(false)
+  teamName   String?
+  teamMembers String[]  @default([])
+  chapter    String?
   createdAt  DateTime   @default(now())
 
   // Prevent double-signup for the same role in the same event.
