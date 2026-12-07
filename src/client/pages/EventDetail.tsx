@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { apiGet, apiPost, apiPatch, apiDelete } from '../api.js';
 import { useAuth } from '../auth/AuthContext.js';
+import { AssignmentsPanel, AdminScoresPanel, type AssignmentItem } from '../components/AdminEventPanels.js';
 
 interface TimeSlot { id: number; startsAt: string; endsAt: string; capacity: number; room: string; }
 interface Rubric { id: number; criteria: { name: string; maxScore: number; weight: number }[]; }
@@ -14,22 +15,13 @@ interface EventDetail {
 }
 
 interface Signup {
-  id: number; role: string;
+  id: number; role: string; approved?: boolean;
   user: { id: number; name: string; email: string };
   timeSlot: TimeSlot | null;
   isTeam: boolean;
   teamName: string | null;
   teamMembers: string[];
   chapter: string | null;
-}
-
-interface AssignmentItem {
-  id: number;
-  room: string;
-  timeSlot: { id: number; startsAt: string; endsAt: string; room: string };
-  competitor: { id: number; name: string };
-  judge: { id: number; name: string };
-  signup?: { isTeam: boolean; teamName: string | null; teamMembers: string[]; chapter: string | null } | null;
 }
 
 export function EventDetail() {
@@ -169,6 +161,8 @@ export function EventDetail() {
 
   const showTeamInputs = isTeam || event.participationMode === 'TEAM';
 
+  const approvedJudges = judgeSignups.filter((j) => j.approved !== false).map((j) => ({ id: j.user.id, name: j.user.name }));
+
   return (
     <div>
       <h2>{event.name}</h2>
@@ -241,8 +235,8 @@ export function EventDetail() {
                 <button className="secondary" disabled={busy} onClick={() => signup('JUDGE')}>Sign up to judge</button>
               ) : (
                 <>
-                  <button className="secondary" disabled={!canJudge || busy}>Sign up to judge</button>
-                  <p className="subtle">An administrator must approve your judge account first.</p>
+                  <button className="secondary" disabled={busy} onClick={() => signup('JUDGE')}>Sign up to judge</button>
+                  <p className="subtle">Judge signups require admin authorization — admins will be notified by email.</p>
                 </>
               )}
             </div>
@@ -281,6 +275,11 @@ export function EventDetail() {
 
       <div className="card">
         <h3>Signups</h3>
+        {user?.role === 'ADMIN' && (
+          <a className="no-print" href={'/api/signups/event/' + event.id + '/export.csv'} download>
+            <button type="button" className="secondary">Export Signups CSV</button>
+          </a>
+        )}
         <p><strong>Competitors ({competitorSignups.length})</strong></p>
         <ul>
           {competitorSignups.map((s) => (
@@ -294,37 +293,32 @@ export function EventDetail() {
           ))}
         </ul>
         <p><strong>Judges ({judgeSignups.length})</strong></p>
-        <ul>{judgeSignups.map((s) => <li key={s.id}>{s.user.name}</li>)}</ul>
+        <ul>
+          {judgeSignups.map((s) => (
+            <li key={s.id}>
+              {s.user.name}
+              {s.approved === false && <span className="badge">Pending authorization</span>}
+              {user?.role === 'ADMIN' && (
+                <>
+                  <button className="no-print" onClick={() => apiPost('/signups/' + s.id + '/approve').then(load)}>Authorize</button>
+                  <button className="no-print" onClick={() => apiPost('/signups/' + s.id + '/reject').then(load)}>Reject</button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       </div>
 
       {assignments.length > 0 && (
-        <div className="card">
-          <h3>Assignments Schedule</h3>
-          <table>
-            <thead>
-              <tr><th>Time Slot</th><th>Room</th><th>Competitor / Team</th><th>Chapter</th><th>Judge</th></tr>
-            </thead>
-            <tbody>
-              {assignments.map((a) => (
-                <tr key={a.id}>
-                  <td>{new Date(a.timeSlot.startsAt).toLocaleString()} – {new Date(a.timeSlot.endsAt).toLocaleString()}</td>
-                  <td>{a.room}</td>
-                  <td>
-                    {a.signup?.isTeam && a.signup.teamName
-                      ? `Team "${a.signup.teamName}" (${a.signup.teamMembers.join(', ') || '—'})`
-                      : a.competitor.name}
-                  </td>
-                  <td>{a.signup?.chapter ?? '—'}</td>
-                  <td>{a.judge.name}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AssignmentsPanel eventId={event.id} assignments={assignments} slots={event.timeSlots} judges={approvedJudges} isAdmin={user?.role === 'ADMIN'} onUpdated={(msg) => { setNotice(msg); load(); }} />
       )}
 
       {user?.role === 'ADMIN' && (
-        <div className="card">
+        <AdminScoresPanel eventId={event.id} onRecompute={computeResults} busy={busy} />
+      )}
+
+      {user?.role === 'ADMIN' && (
+        <div className="card no-print">
           <h3>Admin — automation</h3>
           <div className="muted-btn-row">
             <button disabled={busy || event.status !== 'OPEN'} onClick={closeSignups}>Close signups</button>
