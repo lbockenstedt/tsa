@@ -1,12 +1,32 @@
-# tsa — Technical Support Assistant (Lab Manager Module)
+# TSA — Student Competition Signup & Judging Platform
 
-Technical Support Assistant (TSA) is an event coordination, scoring, and automated judge/competitor scheduling module for non-profit student competition organizations. Manages student competitor registrations, judge availability signups, capacity-constrained room and slot allocation, automated round-robin judge balancing, rubric-based evaluation scoring, real-time result ranking, and email notification dispatch.
+TSA (Student Competition Signup & Judging Platform) is a **standalone** full-stack TypeScript web application built for non-profit student competition organizations such as Technology Student Association (TSA). It provides end-to-end event coordination: individual and team competitor signups, admin-approved volunteer judge onboarding, capacity-constrained time-slot and room allocation, automated round-robin judge balancing, rubric-based scoring, weighted results ranking, SMTP email notifications, and automated self-updates with systemd watchdog recovery.
 
 ---
 
+## Repository layout
+
+| Path | What it holds |
+| :--- | :--- |
+| `.claude/` | Fleet-owned skills, synced from lm; edit them in lm. |
+| `.github/` | CI (`workflows/ci.yml`), the thin `promote`/`backmerge` callers, promotion scripts and fleet-owned agents. |
+| `azure/` | Azure Container App template (legacy). |
+| `deploy/` | Deployment scripts (Azure VM, Proxmox Linux VM, legacy Azure Container App / Proxmox LXC). |
+| `docker/` | Container build. |
+| `prisma/` | Database schema and seed data. |
+| `src/` | The TypeScript app: `server/` (API) and the client. |
+| `tests/` | vitest suite; CI runs it in the `test` job after a typecheck. |
+| `.env.example` | Template for the `.env` the installer writes (the real `.env` is never committed). |
+| `AGENTS.md` | Orientation for people and AI agents; the fleet rules block is synced from lm. |
+| `install.sh` | Installer (idempotent; safe to re-run). |
+| `package.json` | Node dependencies and the npm scripts (`test`, `typecheck`, `build`, ...). |
+| `README.md` | This file. |
+| `tsconfig.json` | TypeScript settings (`tsconfig.server.json` and `tsconfig.client.json` per side). |
+| `vite.config.ts` | Vite (client build) and vitest settings (`vitest.config.ts`). |
+
 ## Architecture & Overview
 
-TSA is structured as a full-stack TypeScript application deployable as a single container or an LXC micro-appliance.
+TSA is structured as a standalone full-stack TypeScript application deployable on a Linux VM or as a container.
 
 ```
  +---------------------------------------------------------------+
@@ -41,15 +61,19 @@ TSA is structured as a full-stack TypeScript application deployable as a single 
 
 ### Deployment Topologies
 
-1. **Azure Container App + Azure Database for PostgreSQL (Cloud Architecture):**
-   - Packaged via multi-stage `Dockerfile`.
-   - Express server serves API endpoints under `/api` and delivers the compiled React frontend SPA static bundle from `dist/client/`.
-   - Managed PostgreSQL Flexible Server handles relational data with automated backups and SSL connections.
+1. **Linux VM — Azure VM (Production):**
+   - Self-contained Debian/Ubuntu Linux virtual machine hosting Node.js, PostgreSQL, and the compiled SPA under `systemd` supervision.
+   - Automated self-update pipeline pulls latest code and restarts services; a systemd watchdog timer ensures recovery from unexpected crashes.
+2. **Linux VM — Proxmox (Dev / Test):**
+   - Self-contained Linux VM provisioned on a local Proxmox hypervisor for development and testing.
+   - Mirrors the production topology with identical `systemd` unit files and watchdog configuration.
+3. **Legacy — Azure Container App + Azure Database for PostgreSQL:**
+   - Packaged via multi-stage `Dockerfile`; Express serves API under `/api` and static SPA from `dist/client/`.
+   - Managed PostgreSQL Flexible Server with automated backups and SSL connections.
    - Orchestrated via Azure Bicep template (`azure/container-app.bicep`).
-2. **Proxmox LXC (On-Premises / Lab Infrastructure):**
+4. **Legacy — Proxmox LXC (On-Premises / Lab Infrastructure):**
    - Self-contained Debian 12 LXC container provisioned via `deploy/proxmox-lxc.sh`.
    - Bundles local PostgreSQL and NodeJS runtime under `systemd` supervision.
-   - Provides private, zero-cloud operations within internal lab environments.
 
 ---
 
@@ -59,10 +83,10 @@ TSA is structured as a full-stack TypeScript application deployable as a single 
   - Create and configure multi-day events with rich descriptions, physical or virtual room locations, and automated registration deadlines.
   - Multi-role access control for Administrators, Judges, Competitors (Students), and Check-in Volunteers.
 - **Competitor Registration & Time Slot Selection:**
-  - Self-service competitor signups with preferred time-slot reservations.
+  - Self-service individual and team competitor signups with preferred time-slot reservations.
   - Hard capacity limits per time slot and room to eliminate overbooking.
 - **Judge Availability Signups & Balancing Algorithms:**
-  - Fast volunteer judge onboarding and availability tracking.
+  - Admin-approved volunteer judge onboarding and availability tracking.
   - Automated auto-assignment engine (`placeCompetitors` & `balanceJudges`):
     * Fills time slots chronologically while honoring competitor preferences.
     * Balances volunteer judges round-robin across rooms to maintain uniform evaluation panel sizes (default 3 judges per room).
@@ -77,6 +101,9 @@ TSA is structured as a full-stack TypeScript application deployable as a single 
   - Event lifecycle alerts via Nodemailer SMTP.
   - Dispatches immediate confirmations upon signup, schedule announcements after room balancing, and finalized result publication.
   - Graceful dev-mode fallback to console logging when SMTP is unconfigured.
+- **Automated Self-Updates & Watchdog Recovery:**
+  - `systemd` timer triggers periodic code pulls and service restarts on Linux VM deployments.
+  - A dedicated watchdog unit monitors process health and recovers from unexpected crashes without operator intervention.
 
 ---
 

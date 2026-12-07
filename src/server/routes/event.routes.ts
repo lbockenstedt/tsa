@@ -28,8 +28,22 @@ const createEventSchema = z.object({
   startsAt: z.string().datetime(),
   endsAt: z.string().datetime(),
   signupClosesAt: z.string().datetime(),
+  participationMode: z.enum(['INDIVIDUAL', 'TEAM', 'BOTH']).default('BOTH'),
+  maxTeamSize: z.number().int().min(1).max(20).default(4),
   rubric: z.array(criterionSchema).min(1),
   timeSlots: z.array(timeSlotSchema).min(1),
+});
+
+const updateEventSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  location: z.string().optional(),
+  startsAt: z.string().datetime().optional(),
+  endsAt: z.string().datetime().optional(),
+  signupClosesAt: z.string().datetime().optional(),
+  participationMode: z.enum(['INDIVIDUAL', 'TEAM', 'BOTH']).optional(),
+  maxTeamSize: z.number().int().min(1).max(20).optional(),
+  status: z.enum(['OPEN', 'CLOSED', 'ASSIGNED', 'SCORED', 'FINALIZED']).optional(),
 });
 
 // List all events (any authenticated user).
@@ -96,6 +110,55 @@ eventRouter.patch('/:id/close', requireAuth, requireRole('ADMIN'), async (req, r
       data: { status: 'CLOSED' },
     });
     res.json(event);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Partial update an event (admin only).
+eventRouter.patch('/:id', requireAuth, requireRole('ADMIN'), validateBody(updateEventSchema), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, 'Invalid event id');
+
+    const existing = await prisma.event.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(404, 'Event not found');
+
+    const body = req.body as z.infer<typeof updateEventSchema>;
+    const data: Record<string, unknown> = {};
+
+    if (body.name !== undefined) data.name = body.name;
+    if (body.description !== undefined) data.description = body.description;
+    if (body.location !== undefined) data.location = body.location;
+    if (body.startsAt !== undefined) data.startsAt = new Date(body.startsAt);
+    if (body.endsAt !== undefined) data.endsAt = new Date(body.endsAt);
+    if (body.signupClosesAt !== undefined) data.signupClosesAt = new Date(body.signupClosesAt);
+    if (body.participationMode !== undefined) data.participationMode = body.participationMode;
+    if (body.maxTeamSize !== undefined) data.maxTeamSize = body.maxTeamSize;
+    if (body.status !== undefined) data.status = body.status;
+
+    const event = await prisma.event.update({
+      where: { id },
+      data,
+      include: { rubric: true, timeSlots: true },
+    });
+    res.json(event);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Delete an event (admin only).
+eventRouter.delete('/:id', requireAuth, requireRole('ADMIN'), async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new HttpError(400, 'Invalid event id');
+
+    const existing = await prisma.event.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(404, 'Event not found');
+
+    await prisma.event.delete({ where: { id } });
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
