@@ -72,7 +72,7 @@ capture_diagnostics() {
   f="${diag_dir}/${ts}"
   {
     echo "=== ps ==="
-    ps -eo pid,ppid,stat,etime,rss,comm,args | grep -E 'tsa|node' || true
+    ps -eo pid,ppid,stat,etime,rss,comm,args | grep -E 'tsa|python|uvicorn' || true
     echo "=== memory ==="
     free -h 2>/dev/null || true
     echo "=== listeners ==="

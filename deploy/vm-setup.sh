@@ -2,9 +2,9 @@
 #
 # TSA — unified Linux VM installer.
 # Works identically on a local Proxmox Linux VM (Debian 12 / Ubuntu 22.04 / 24.04)
-# and a production Azure Linux VM. Installs Node 20 + PostgreSQL, creates dedicated
-# non-root user svc_tsa, builds the app, applies Prisma schema, starts tsa.service,
-# arms tsa-watchdog, and optionally configures Nginx + Certbot HTTPS.
+# and a production Azure Linux VM. Installs Python 3.9+, FastAPI, Uvicorn, creates dedicated
+# non-root user svc_tsa, builds the app, starts tsa.service, arms tsa-watchdog, and optionally
+# configures Nginx + Certbot HTTPS.
 #
 # One line (run as root / sudo inside the VM):
 #   curl -fsSL https://raw.githubusercontent.com/lbockenstedt/tsa/main/deploy/vm-setup.sh | sudo bash
@@ -12,7 +12,6 @@
 # Overrides (env vars):
 #   APP_DIR=/opt/tsa REPO=lbockenstedt/tsa BRANCH=main APP_PORT=3001
 #   ENABLE_NGINX=false DOMAIN="" ENABLE_CERTBOT=false CERTBOT_EMAIL=""
-#   RUN_SEED=auto ALLOW_DATA_LOSS=false
 #   SMTP_HOST="" SMTP_PORT=587 SMTP_USER="" SMTP_PASS="" SMTP_FROM="TSA <no-reply@example.org>"
 #
 set -euo pipefail
@@ -20,6 +19,8 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 APP_DIR="${APP_DIR:-/opt/tsa}"
+DATA_DIR="${DATA_DIR:-/var/lib/tsa/data}"
+STATE_DIR="${STATE_DIR:-/var/lib/tsa/state}"
 REPO="${REPO:-lbockenstedt/tsa}"
 BRANCH="${BRANCH:-main}"
 APP_PORT="${APP_PORT:-3001}"
@@ -27,10 +28,13 @@ ENABLE_NGINX="${ENABLE_NGINX:-false}"
 DOMAIN="${DOMAIN:-}"
 ENABLE_CERTBOT="${ENABLE_CERTBOT:-false}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-}"
-RUN_SEED="${RUN_SEED:-auto}"
-ALLOW_DATA_LOSS="${ALLOW_DATA_LOSS:-false}"
-DB_USER="${DB_USER:-tsa}"
-DB_NAME="${DB_NAME:-tsa}"
+COOKIE_SECURE="${COOKIE_SECURE:-false}"
+APP_BASE_URL="${APP_BASE_URL:-http://localhost:${APP_PORT}}"
+SMTP_HOST="${SMTP_HOST:-}"
+SMTP_PORT="${SMTP_PORT:-587}"
+SMTP_USER="${SMTP_USER:-}"
+SMTP_PASS="${SMTP_PASS:-}"
+SMTP_FROM="${SMTP_FROM:-TSA <no-reply@example.org>}"
 
 log() { printf '\n\033[1;34m▶ %s\033[0m\n' "$*"; }
 err() { printf '\033[1;31m✖ %s\033[0m\n' "$*" >&2; exit 1; }
@@ -42,83 +46,73 @@ read_env_key() {
   grep -E "^${key}=" "$file" 2>/dev/null | head -n1 | cut -d'=' -f2- | sed -e 's/^"//' -e 's/"$//'
 }
 
-log "Installing system packages (git, Node 20, PostgreSQL, build tools)…"
+log "Installing system packages (git, Python 3.9+, pip)…"
 apt-get update -y
-apt-get install -y ca-certificates curl gnupg git build-essential sudo postgresql postgresql-contrib
-
-NODE_MAJOR=0
-if command -v node >/dev/null 2>&1; then
-  NODE_MAJOR="$(node --version | sed 's/^v//' | cut -d'.' -f1)"
-fi
-if [ "${NODE_MAJOR:-0}" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-  apt-get install -y nodejs
-fi
-log "Node $(node --version), npm $(npm --version)"
+apt-get install -y ca-certificates curl git python3 python3-venv python3-pip
 
 log "Ensuring non-root service user svc_tsa exists…"
 id -u svc_tsa >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin --user-group svc_tsa
 
-log "Starting PostgreSQL and configuring '${DB_NAME}' database…"
-systemctl enable --now postgresql >/dev/null 2>&1 || service postgresql start
-
 FIRST_INSTALL=1
-EXPLICIT_DB_PASS="${DB_PASS:-}"
 ENV_FILE="${APP_DIR}/.env"
 
 if [ -f "$ENV_FILE" ]; then
   FIRST_INSTALL=0
   log "Preserving existing secrets from ${ENV_FILE}…"
-  DATABASE_URL="$(read_env_key "$ENV_FILE" DATABASE_URL)"
-  JWT_SECRET="$(read_env_key "$ENV_FILE" JWT_SECRET)"
-  EXISTING_COOKIE="$(read_env_key "$ENV_FILE" COOKIE_SECURE)"
-  EXISTING_BASE_URL="$(read_env_key "$ENV_FILE" APP_BASE_URL)"
-  EXISTING_SMTP_HOST="$(read_env_key "$ENV_FILE" SMTP_HOST)"
-  EXISTING_SMTP_PORT="$(read_env_key "$ENV_FILE" SMTP_PORT)"
-  EXISTING_SMTP_USER="$(read_env_key "$ENV_FILE" SMTP_USER)"
-  EXISTING_SMTP_PASS="$(read_env_key "$ENV_FILE" SMTP_PASS)"
-  EXISTING_SMTP_FROM="$(read_env_key "$ENV_FILE" SMTP_FROM)"
-
-  COOKIE_SECURE="${COOKIE_SECURE:-${EXISTING_COOKIE:-false}}"
-  APP_BASE_URL="${APP_BASE_URL:-${EXISTING_BASE_URL:-http://localhost:${APP_PORT}}}"
-  SMTP_HOST="${SMTP_HOST:-${EXISTING_SMTP_HOST:-}}"
-  SMTP_PORT="${SMTP_PORT:-${EXISTING_SMTP_PORT:-587}}"
-  SMTP_USER="${SMTP_USER:-${EXISTING_SMTP_USER:-}}"
-  SMTP_PASS="${SMTP_PASS:-${EXISTING_SMTP_PASS:-}}"
-  SMTP_FROM="${SMTP_FROM:-${EXISTING_SMTP_FROM:-TSA <no-reply@example.org>}}"
-
-  if [ -z "$DATABASE_URL" ] || [ -z "$JWT_SECRET" ]; then
-    err "Existing ${ENV_FILE} is missing DATABASE_URL or JWT_SECRET."
-  fi
-
-  if [ -n "$EXPLICIT_DB_PASS" ]; then
-    sudo -u postgres psql -c "ALTER ROLE ${DB_USER} WITH LOGIN PASSWORD '${EXPLICIT_DB_PASS}';" >/dev/null
-    DATABASE_URL="postgresql://${DB_USER}:${EXPLICIT_DB_PASS}@127.0.0.1:5432/${DB_NAME}"
-  fi
-else
-  log "Generating new secrets for initial install…"
-  DB_PASS="${EXPLICIT_DB_PASS:-tsa_$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-16)}"
-  JWT_SECRET="${JWT_SECRET:-$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-40)}"
-  COOKIE_SECURE="${COOKIE_SECURE:-false}"
-  APP_BASE_URL="${APP_BASE_URL:-http://localhost:${APP_PORT}}"
+  APP_BASE_URL="$(read_env_key "$ENV_FILE" APP_BASE_URL)"
+  COOKIE_SECURE="$(read_env_key "$ENV_FILE" COOKIE_SECURE)"
+  SMTP_HOST="$(read_env_key "$ENV_FILE" SMTP_HOST)"
+  SMTP_PORT="$(read_env_key "$ENV_FILE" SMTP_PORT)"
+  SMTP_USER="$(read_env_key "$ENV_FILE" SMTP_USER)"
+  SMTP_PASS="$(read_env_key "$ENV_FILE" SMTP_PASS)"
+  SMTP_FROM="$(read_env_key "$ENV_FILE" SMTP_FROM)"
+  SESSION_SECRET="$(read_env_key "$ENV_FILE" SESSION_SECRET)"
+  TSA_FERNET_KEY="$(read_env_key "$ENV_FILE" TSA_FERNET_KEY)"
+  TSA_ADMIN_PASSWORD="$(read_env_key "$ENV_FILE" TSA_ADMIN_PASSWORD)"
+  AZURE_KEYVAULT_URL="$(read_env_key "$ENV_FILE" AZURE_KEYVAULT_URL)"
+  AZURE_USE_MANAGED_IDENTITY="$(read_env_key "$ENV_FILE" AZURE_USE_MANAGED_IDENTITY)"
+  AZURE_TENANT_ID="$(read_env_key "$ENV_FILE" AZURE_TENANT_ID)"
+  AZURE_CLIENT_ID="$(read_env_key "$ENV_FILE" AZURE_CLIENT_ID)"
+  AZURE_CLIENT_SECRET="$(read_env_key "$ENV_FILE" AZURE_CLIENT_SECRET)"
+  OCI_VAULT_OCID="$(read_env_key "$ENV_FILE" OCI_VAULT_OCID)"
+  OCI_REGION="$(read_env_key "$ENV_FILE" OCI_REGION)"
+  OCI_TENANCY_OCID="$(read_env_key "$ENV_FILE" OCI_TENANCY_OCID)"
+  OCI_USER_OCID="$(read_env_key "$ENV_FILE" OCI_USER_OCID)"
+  OCI_FINGERPRINT="$(read_env_key "$ENV_FILE" OCI_FINGERPRINT)"
+  OCI_KEY_PATH="$(read_env_key "$ENV_FILE" OCI_KEY_PATH)"
+  OCI_COMPARTMENT_OCID="$(read_env_key "$ENV_FILE" OCI_COMPARTMENT_OCID)"
+  OCI_KEY_OCID="$(read_env_key "$ENV_FILE" OCI_KEY_OCID)"
   SMTP_HOST="${SMTP_HOST:-}"
   SMTP_PORT="${SMTP_PORT:-587}"
   SMTP_USER="${SMTP_USER:-}"
   SMTP_PASS="${SMTP_PASS:-}"
   SMTP_FROM="${SMTP_FROM:-TSA <no-reply@example.org>}"
 
-  if sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
-    sudo -u postgres psql -c "ALTER ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
-  else
-    sudo -u postgres psql -c "CREATE ROLE ${DB_USER} WITH LOGIN PASSWORD '${DB_PASS}';" >/dev/null
-  fi
-  DATABASE_URL="postgresql://${DB_USER}:${DB_PASS}@127.0.0.1:5432/${DB_NAME}"
-fi
+  COOKIE_SECURE="${COOKIE_SECURE:-false}"
+  APP_BASE_URL="${APP_BASE_URL:-http://localhost:${APP_PORT}}"
 
-sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1 || \
-  sudo -u postgres psql -c "CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};"
-sudo -u postgres psql -c "ALTER DATABASE ${DB_NAME} OWNER TO ${DB_USER};" >/dev/null
-sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};" >/dev/null
+  if [ -z "$SESSION_SECRET" ]; then
+    SESSION_SECRET="$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-48)"
+  fi
+else
+  log "Generating new secrets for initial install…"
+  SESSION_SECRET="$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-48)"
+  TSA_FERNET_KEY=""
+  TSA_ADMIN_PASSWORD=""
+  AZURE_KEYVAULT_URL=""
+  AZURE_USE_MANAGED_IDENTITY="false"
+  AZURE_TENANT_ID=""
+  AZURE_CLIENT_ID=""
+  AZURE_CLIENT_SECRET=""
+  OCI_VAULT_OCID=""
+  OCI_REGION=""
+  OCI_TENANCY_OCID=""
+  OCI_USER_OCID=""
+  OCI_FINGERPRINT=""
+  OCI_KEY_PATH=""
+  OCI_COMPARTMENT_OCID=""
+  OCI_KEY_OCID=""
+fi
 
 log "Fetching ${REPO}@${BRANCH} into ${APP_DIR}…"
 if [ -d "${APP_DIR}/.git" ]; then
@@ -136,58 +130,61 @@ else
 fi
 cd "$APP_DIR"
 
-log "Installing dependencies…"
-npm install --no-audit --no-fund
+log "Setting up Python virtual environment…"
+python3 -m venv "${APP_DIR}/.venv"
+"${APP_DIR}/.venv/bin/pip" install --upgrade pip --quiet
+"${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" --quiet
 
 log "Writing environment file (${ENV_FILE})…"
 cat > "$ENV_FILE" <<EOF
-NODE_ENV=production
-PORT=${APP_PORT}
-DATABASE_URL=${DATABASE_URL}
-JWT_SECRET=${JWT_SECRET}
-JWT_EXPIRES_IN=7d
+APP_DIR=${APP_DIR}
+DATA_DIR=${DATA_DIR}
+STATE_DIR=${STATE_DIR}
+REPO=${REPO}
+BRANCH=${BRANCH}
+APP_PORT=${APP_PORT}
+ENABLE_NGINX=${ENABLE_NGINX}
+DOMAIN=${DOMAIN}
+ENABLE_CERTBOT=${ENABLE_CERTBOT}
+CERTBOT_EMAIL=${CERTBOT_EMAIL}
 COOKIE_SECURE=${COOKIE_SECURE}
+APP_BASE_URL=${APP_BASE_URL}
+SESSION_SECRET=${SESSION_SECRET}
+TSA_FERNET_KEY=${TSA_FERNET_KEY}
+TSA_ADMIN_PASSWORD=${TSA_ADMIN_PASSWORD}
+AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}
+AZURE_USE_MANAGED_IDENTITY=${AZURE_USE_MANAGED_IDENTITY}
+AZURE_TENANT_ID=${AZURE_TENANT_ID}
+AZURE_CLIENT_ID=${AZURE_CLIENT_ID}
+AZURE_CLIENT_SECRET=${AZURE_CLIENT_SECRET}
+OCI_VAULT_OCID=${OCI_VAULT_OCID}
+OCI_REGION=${OCI_REGION}
+OCI_TENANCY_OCID=${OCI_TENANCY_OCID}
+OCI_USER_OCID=${OCI_USER_OCID}
+OCI_FINGERPRINT=${OCI_FINGERPRINT}
+OCI_KEY_PATH=${OCI_KEY_PATH}
+OCI_COMPARTMENT_OCID=${OCI_COMPARTMENT_OCID}
+OCI_KEY_OCID=${OCI_KEY_OCID}
 SMTP_HOST=${SMTP_HOST}
 SMTP_PORT=${SMTP_PORT}
 SMTP_USER=${SMTP_USER}
 SMTP_PASS=${SMTP_PASS}
 SMTP_FROM="${SMTP_FROM}"
-APP_BASE_URL=${APP_BASE_URL}
 EOF
 chmod 0600 "$ENV_FILE"
 
-export DATABASE_URL
-log "Generating Prisma client and applying schema…"
-npx prisma generate
-if [ -d prisma/migrations ] && [ -n "$(ls -A prisma/migrations 2>/dev/null)" ]; then
-  npx prisma migrate deploy
-elif [ "$ALLOW_DATA_LOSS" = "true" ]; then
-  npx prisma db push --accept-data-loss
-else
-  npx prisma db push
-fi
-
-if [ "$RUN_SEED" = "true" ] || { [ "$RUN_SEED" = "auto" ] && [ "$FIRST_INSTALL" = "1" ]; }; then
-  log "Seeding database…"
-  npm run prisma:seed || true
-fi
-
-log "Building the app (server + client)…"
-npm run build
-
-chown -R svc_tsa:svc_tsa "$APP_DIR"
-
-log "Creating watchdog state directory…"
-mkdir -p /var/lib/tsa/state
-chown svc_tsa:svc_tsa /var/lib/tsa/state
-chmod 0775 /var/lib/tsa/state
+log "Creating encrypted data and watchdog directories…"
+mkdir -p "$DATA_DIR" "$STATE_DIR"
+chown -R svc_tsa:svc_tsa "$APP_DIR" "$DATA_DIR" "$STATE_DIR"
+chmod 0700 "$DATA_DIR"
+chmod 0775 "$STATE_DIR"
+chmod 0600 "$ENV_FILE"
 
 log "Installing hardened non-root tsa.service…"
 cat > /etc/systemd/system/tsa.service <<EOF
 [Unit]
 Description=TSA Student Competition Signup App
-After=network.target postgresql.service
-Requires=postgresql.service
+After=network.target
 
 [Service]
 Type=simple
@@ -195,12 +192,13 @@ User=svc_tsa
 Group=svc_tsa
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${APP_DIR}/.env
-ExecStart=$(command -v node) ${APP_DIR}/dist/server/index.js
+Environment=PYTHONPATH=${APP_DIR}/src
+ExecStart=${APP_DIR}/.venv/bin/python -m tsa
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${APP_DIR} /var/lib/tsa/state
+ReadWritePaths=${APP_DIR} ${DATA_DIR} ${STATE_DIR}
 Restart=on-failure
 RestartSec=5
 
@@ -272,14 +270,9 @@ for _ in $(seq 1 20); do
 
   App URL:        ${DISPLAY_URL}
   App dir:        ${APP_DIR}
-  Database:       ${DB_NAME} (user ${DB_USER}) — local PostgreSQL
+  Encrypted Data dir: ${DATA_DIR} (Fernet at-rest)
   Secrets file:   ${ENV_FILE} (chmod 0600, owner svc_tsa)
-
-  Seeded dev logins (initial install):
-    Admin:         admin@tsa.local / password
-    Judge:         judge1@tsa.local / password
-    Competitor:    student1@tsa.local / password
-    Pending Judge: pending.judge@tsa.local / password
+  Bootstrap Super Admin: admin@tsa.local / ${TSA_ADMIN_PASSWORD:-password} (log in to create States & State Admins!)
 
   Logs:           journalctl -u tsa -f
   Status:         systemctl status tsa tsa-watchdog.timer
