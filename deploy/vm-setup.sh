@@ -114,10 +114,15 @@ else
   OCI_KEY_OCID=""
 fi
 
+# Add system safe.directory idempotently
+if ! git config --system --get-all safe.directory 2>/dev/null | grep -Fxq "$APP_DIR"; then
+  git config --system --add safe.directory "$APP_DIR" || true
+fi
+
 log "Fetching ${REPO}@${BRANCH} into ${APP_DIR}…"
 if [ -d "${APP_DIR}/.git" ]; then
-  git -C "$APP_DIR" fetch origin "$BRANCH"
-  git -C "$APP_DIR" checkout -B "$BRANCH" "origin/$BRANCH"
+  git -c "safe.directory=${APP_DIR}" -C "$APP_DIR" fetch origin "$BRANCH"
+  git -c "safe.directory=${APP_DIR}" -C "$APP_DIR" checkout -B "$BRANCH" "origin/$BRANCH"
 else
   if [ -f "$ENV_FILE" ]; then
     cp "$ENV_FILE" /tmp/tsa-vm-env.bak
