@@ -257,4 +257,5 @@ async def check_update(
     request: Request,
     admin: dict = Depends(require_super_admin),
 ):
-    return fetch_update_status()
+    return fetch_update_status(fetch=True)
+

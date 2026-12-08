@@ -134,6 +134,31 @@ def test_super_admin_update_endpoints(client: TestClient) -> None:
     data = response.json()
     assert data["ok"] is True
 
+    response = client.post("/api/admin/update/check")
+    assert response.status_code == 200
+    data = response.json()
+    assert "localCommit" in data
+    assert "remoteCommit" in data
+    assert "branch" in data
+    assert "updateAvailable" in data
+
+    # Assert that scripts include safe.directory
+    scripts = [
+        "scripts/install-tsa-watchdog.sh",
+        "scripts/tsa-update-restart",
+        "deploy/vm-setup.sh"
+    ]
+    for script in scripts:
+        with open(script, "r") as f:
+            content = f.read()
+            assert "safe.directory" in content
+
+    # Assert that webui/js/pages/admin.js compares .bootId strings
+    with open("webui/js/pages/admin.js", "r") as f:
+        content = f.read()
+        assert ".bootId" in content
+        assert "healthResponse" not in content
+
 def test_webui_static_files_served(client: TestClient) -> None:
     response = client.get("/")
     assert response.status_code == 200

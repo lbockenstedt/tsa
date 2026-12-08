@@ -257,6 +257,7 @@ export async function renderAdminSystem(container, { user }) {
     <p>Watchdog Active: ${updateStatus.watchdogActive ? 'Yes' : 'No'}</p>
     <button id="btn-check-updates">Check for updates</button>
     <button id="btn-apply-update">Update now</button>
+    <p id="update-feedback"></p>
   `;
 
   document.getElementById('vault-provider').addEventListener('change', () => {
@@ -341,24 +342,46 @@ export async function renderAdminSystem(container, { user }) {
   }
 
   document.getElementById('btn-check-updates').addEventListener('click', async () => {
-    await apiPost('/admin/update/check');
-    renderAdminSystem(container, { user });
+    const btn = document.getElementById('btn-check-updates');
+    const fb = document.getElementById('update-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Checking GitHub for updates...';
+    try {
+      await apiPost('/admin/update/check');
+      renderAdminSystem(container, { user });
+    } catch (error) {
+      fb.innerText = `Update check failed: ${error.message}`;
+      btn.disabled = false;
+    }
   });
 
   document.getElementById('btn-apply-update').addEventListener('click', async () => {
-    const initialBootId = await apiGet('/health');
-    await apiPost('/admin/update/apply', { force: true });
-    let currentBootId = initialBootId;
-    let attempts = 0;
-    while (attempts < 75) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      currentBootId = await apiGet('/health');
-      if (currentBootId !== initialBootId) {
-        location.reload();
-        return;
+    const btn = document.getElementById('btn-apply-update');
+    const fb = document.getElementById('update-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Requesting update — waiting for watchdog to apply update and restart TSA (up to 2 minutes)...';
+    try {
+      const initialHealth = await apiGet('/health');
+      const initialBootId = initialHealth && initialHealth.bootId;
+      await apiPost('/admin/update/apply', { force: true });
+      for (let attempts = 0; attempts < 90; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        try {
+          const health = await apiGet('/health');
+          if (health && health.bootId && health.bootId !== initialBootId) {
+            fb.innerText = 'TSA restarted with the new version — reloading...';
+            location.reload();
+            return;
+          }
+        } catch (_) {
+          fb.innerText = 'TSA is restarting... waiting for service to come back online...';
+        }
       }
-      attempts++;
+      fb.innerText = 'Update did not finish restarting within 3 minutes. Check /var/log/tsa-watchdog.log and /var/log/tsa-update-restart.log on the VM.';
+      btn.disabled = false;
+    } catch (error) {
+      fb.innerText = `Update failed: ${error.message}`;
+      btn.disabled = false;
     }
-    alert('Update failed to complete within the allowed time.');
   });
 }

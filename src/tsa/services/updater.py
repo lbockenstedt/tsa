@@ -24,28 +24,36 @@ def _resolve_repo_dir() -> Path:
     return Path("/opt/tsa")
 
 def _git(args: list[str], cwd: Path) -> str:
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=15, check=True)
+    result = subprocess.run(["git", "-c", f"safe.directory={cwd}", *args], cwd=cwd, capture_output=True, text=True, timeout=15, check=True)
     return result.stdout.strip()
 
-def get_update_status() -> dict:
+def get_update_status(fetch: bool = False) -> dict:
     state_dir = _get_state_dir()
     repo_dir = _resolve_repo_dir()
     local_commit = ""
     branch = "main"
     remote_commit = local_commit
     try:
+        branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo_dir)
+    except Exception:
+        pass
+    if fetch and SAFE_BRANCH_RE.match(branch):
+        try:
+            _git(["fetch", "--quiet", "origin", branch], repo_dir)
+        except Exception:
+            pass
+    try:
         local_commit = _git(["rev-parse", "HEAD"], repo_dir)
     except Exception:
         pass
     try:
-        remote_commit = _git(["rev-parse", "@{u}"], repo_dir)
+        remote_commit = _git(["rev-parse", f"origin/{branch}"], repo_dir)
     except Exception:
-        pass
-    try:
-        branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo_dir)
-    except Exception:
-        pass
-    update_available = local_commit != remote_commit
+        try:
+            remote_commit = _git(["rev-parse", "@{u}"], repo_dir)
+        except Exception:
+            remote_commit = local_commit
+    update_available = bool(local_commit and remote_commit and local_commit != remote_commit)
     maintenance_window_active = datetime.now().hour == 2
     force_requested = (state_dir / "stale-restart-requested").is_file()
     last_good_commit = (state_dir / "last-good-commit").read_text().strip() if (state_dir / "last-good-commit").is_file() else ""
