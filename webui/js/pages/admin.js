@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete, esc } from '../api.js';
+import { mountSampleDataCard } from '../sample_panel.js';
 
 export async function renderAdminStates(container, { user }) {
   if (!user.isSuperAdmin) {
@@ -258,7 +259,10 @@ export async function renderAdminSystem(container, { user }) {
     <button id="btn-check-updates">Check for updates</button>
     <button id="btn-apply-update">Update now</button>
     <p id="update-feedback"></p>
+    <div id="sample-data-host"></div>
   `;
+
+  mountSampleDataCard(container.querySelector('#sample-data-host'));
 
   document.getElementById('vault-provider').addEventListener('change', () => {
     renderVaultConfigFields();

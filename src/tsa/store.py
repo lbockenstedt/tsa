@@ -106,6 +106,10 @@ class JsonStore:
         return state
 
     def delete_state(self, state_id: int) -> bool:
+        state_file = self.data_dir / f"states/state_{state_id}.json"
+        if not state_file.exists():
+            return False
+        state_file.unlink()
         shutil.rmtree(self.data_dir / f"events/state_{state_id}", ignore_errors=True)
         shutil.rmtree(self.data_dir / f"sessions/state_{state_id}", ignore_errors=True)
         (self.data_dir / f"users/state_{state_id}.json").unlink(missing_ok=True)
@@ -209,7 +213,7 @@ class JsonStore:
             users.extend(self._read_json(self.data_dir / f"users/state_{state_id}.json", []))
         else:
             for user_file in sorted((self.data_dir / "users").glob("*.json")):
-                if not include_super_admins and user_file.name == "super_admins.json":
+                if user_file.name == "super_admins.json":
                     continue
                 users.extend(self._read_json(user_file, []))
         return users
