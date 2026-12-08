@@ -51,4 +51,4 @@ jobs:
       - name: WebUI JS module syntax check
         run: for f in webui/js/*.js webui/js/pages/*.js; do node --input-type=module --check < "$f"; done
       - name: Run pytest suite
-        run: PYTHONPATH=src pytest -v
+        run: PYTHONPATH=.:src python -m pytest -v
