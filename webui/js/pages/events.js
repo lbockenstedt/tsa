@@ -248,7 +248,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
         <option value="TEAM">Team</option>
       </select>
       <label for="max-team-size">Max Team Size:</label>
-      <input type="number" id="max-team-size" min="1" required>
+      <input type="number" id="max-team-size" min="1" value="4" required>
       <div id="time-slots">
         <h4>Time Slots / Interview Windows</h4>
         <button type="button" id="add-time-slot">Add Time Slot</button>
@@ -260,7 +260,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
           <label for="end-time">End:</label>
           <input type="datetime-local" id="end-time">
           <label for="interval-minutes">Interval Minutes:</label>
-          <input type="number" id="interval-minutes" min="1">
+          <input type="number" id="interval-minutes" min="1" value="15">
           <label for="judge-slots-per-window">Judge Slots per Window:</label>
           <input type="number" id="judge-slots-per-window" min="0" value="2">
           <button type="button" id="generate-interview-windows">Generate Windows</button>
@@ -273,23 +273,56 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
 
   container.innerHTML = form;
 
+  function toLocalInputValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function addTimeSlot({ room = 'Room 101', startsAt = '', endsAt = '', capacity = 10, judgeCapacity = 2 } = {}) {
+    const sessionType = document.getElementById('session-type').value;
+    const isInterview = sessionType === 'INTERVIEW';
+    const list = document.getElementById('time-slots-list');
+    const li = document.createElement('li');
+    li.className = 'slot-row';
+    li.innerHTML = `
+      <input type="text" class="slot-room" placeholder="Room" value="${esc(room)}" required>
+      <input type="datetime-local" class="slot-start" value="${esc(startsAt)}" required>
+      <input type="datetime-local" class="slot-end" value="${esc(endsAt)}" required>
+      <label>Competitor Cap <input type="number" class="slot-capacity" min="1" value="${isInterview ? 1 : capacity}" ${isInterview ? 'readonly' : ''} required></label>
+      <label>Judge Slots <input type="number" class="slot-judge-cap" min="0" value="${judgeCapacity}" required></label>
+      <button type="button" class="btn btn-small slot-remove">Remove</button>
+    `;
+    li.querySelector('.slot-remove').addEventListener('click', () => li.remove());
+    list.appendChild(li);
+  }
+
   document.getElementById('session-create-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const eventId = parseInt(document.getElementById('parent-event').value);
-    const name = document.getElementById('session-name').value;
-    const description = document.getElementById('session-description').value;
-    const location = document.getElementById('session-location').value;
-    const starts = toIsoLocal(document.getElementById('session-starts').value);
-    const ends = toIsoLocal(document.getElementById('session-ends').value);
+    const errBox = document.getElementById('session-err');
+    errBox.textContent = '';
+    const eventId = parseInt(document.getElementById('parent-event').value, 10);
+    const name = document.getElementById('session-name').value.trim();
+    const description = document.getElementById('session-description').value.trim();
+    const location = document.getElementById('session-location').value.trim();
+    const startsAt = toIsoLocal(document.getElementById('session-starts').value);
+    const endsAt = toIsoLocal(document.getElementById('session-ends').value);
     const signupClosesAt = toIsoLocal(document.getElementById('session-signups-close').value);
     const sessionType = document.getElementById('session-type').value;
     const participationMode = document.getElementById('participation-mode').value;
-    const maxTeamSize = parseInt(document.getElementById('max-team-size').value);
+    const maxTeamSize = parseInt(document.getElementById('max-team-size').value, 10) || 4;
 
-    const timeSlots = Array.from(document.querySelectorAll('#time-slots-list li')).map(li => {
-      const [room, startsAt, endsAt, capacity] = li.textContent.split(' — ');
-      return { room, startsAt, endsAt, capacity: parseInt(capacity) };
-    });
+    const timeSlots = Array.from(document.querySelectorAll('#time-slots-list li.slot-row')).map((li) => ({
+      room: li.querySelector('.slot-room').value.trim() || 'Main',
+      startsAt: toIsoLocal(li.querySelector('.slot-start').value),
+      endsAt: toIsoLocal(li.querySelector('.slot-end').value),
+      capacity: sessionType === 'INTERVIEW' ? 1 : (parseInt(li.querySelector('.slot-capacity').value, 10) || 1),
+      judgeCapacity: parseInt(li.querySelector('.slot-judge-cap').value, 10) || 0,
+    }));
+
+    if (timeSlots.length === 0) {
+      errBox.textContent = 'Add at least one time slot before creating the session.';
+      return;
+    }
 
     const session = {
       eventId,
@@ -307,9 +340,9 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
 
     try {
       await apiPost('/sessions', session);
-      navigate('#/events');
+      navigate('events');
     } catch (error) {
-      document.getElementById('session-err').textContent = 'Failed to create session. Please try again.';
+      errBox.textContent = error.message || 'Failed to create session. Please try again.';
     }
   });
 
@@ -320,12 +353,15 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
   document.getElementById('generate-interview-windows').addEventListener('click', () => generateInterviewWindows());
 
   function updateSessionType() {
-    const sessionType = document.getElementById('session-type').value;
-    const maxTeamSizeInput = document.getElementById('max-team-size');
-    maxTeamSizeInput.disabled = sessionType === 'INTERVIEW';
-    if (sessionType === 'INTERVIEW') {
-      maxTeamSizeInput.value = 1;
-    }
+    const isInterview = document.getElementById('session-type').value === 'INTERVIEW';
+    document.querySelectorAll('#time-slots-list .slot-capacity').forEach((inp) => {
+      if (isInterview) {
+        inp.value = 1;
+        inp.readOnly = true;
+      } else {
+        inp.readOnly = false;
+      }
+    });
   }
 
   function updateParticipationMode() {
@@ -337,36 +373,30 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     }
   }
 
-  function addTimeSlot() {
-    const room = prompt('Enter room:');
-    const starts = prompt('Enter start time (ISO format):');
-    const ends = prompt('Enter end time (ISO format):');
-    const capacity = prompt('Enter capacity:');
-    if (room && starts && ends && capacity) {
-      const list = document.getElementById('time-slots-list');
-      const li = document.createElement('li');
-      li.textContent = `${esc(room)} — ${esc(starts)} — ${esc(ends)} — ${esc(capacity)}`;
-      list.appendChild(li);
-    }
-  }
-
   function generateInterviewWindows() {
     const startTime = document.getElementById('start-time').value;
     const endTime = document.getElementById('end-time').value;
-    const intervalMinutes = parseInt(document.getElementById('interval-minutes').value);
-    const judgeSlotsPerWindow = parseInt(document.getElementById('judge-slots-per-window').value);
+    const intervalMinutes = parseInt(document.getElementById('interval-minutes').value, 10);
+    const judgeSlotsPerWindow = parseInt(document.getElementById('judge-slots-per-window').value, 10) || 0;
 
-    if (startTime && endTime && intervalMinutes) {
+    if (startTime && endTime && intervalMinutes > 0) {
       const start = new Date(startTime);
       const end = new Date(endTime);
       const interval = intervalMinutes * 60 * 1000;
+      let cursor = new Date(start.getTime());
 
-      while (start < end) {
-        const slotEnd = new Date(start.getTime() + interval);
+      while (cursor < end) {
+        const slotEnd = new Date(cursor.getTime() + interval);
         if (slotEnd <= end) {
-          addTimeSlot('Interview Room', start.toISOString(), slotEnd.toISOString(), judgeSlotsPerWindow);
+          addTimeSlot({
+            room: 'Interview Room',
+            startsAt: toLocalInputValue(cursor),
+            endsAt: toLocalInputValue(slotEnd),
+            capacity: 1,
+            judgeCapacity: judgeSlotsPerWindow,
+          });
         }
-        start.setTime(slotEnd.getTime());
+        cursor = slotEnd;
       }
     }
   }
