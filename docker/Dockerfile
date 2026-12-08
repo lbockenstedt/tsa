@@ -1,41 +1,30 @@
-# TSA — single-container app (Express serves the built React client + the API).
-# Multi-stage build keeps the final image small: build deps + artifacts in one
-# stage, only production deps + compiled output in the runtime stage.
+# TSA — single-container app (FastAPI serves the API + the static frontend).
 
 # syntax=docker/dockerfile:1.6
 
-# ---- Build stage -----------------------------------------------------------
-FROM node:20-bookworm-slim AS build
-WORKDIR /app
-
-# Copy manifests and install all deps (including devDeps for the build).
-COPY package.json package-lock.json* ./
-COPY prisma ./prisma
-RUN npm ci || npm install
-
-# Copy source and build server + client.
-COPY tsconfig.json tsconfig.server.json tsconfig.client.json vite.config.ts vitest.config.ts ./
-COPY src ./src
-RUN npx prisma generate \
- && npm run build
-
 # ---- Runtime stage ---------------------------------------------------------
-FROM node:20-bookworm-slim AS runtime
-ENV NODE_ENV=production
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/src PORT=3001 DATA_DIR=/var/lib/tsa/data
 WORKDIR /app
 
-# Install only production dependencies.
-COPY package.json package-lock.json* ./
-COPY prisma ./prisma
-RUN npm ci --omit=dev || npm install --omit=dev
-RUN npx prisma generate
+# Create non-root user and directories
+RUN useradd -r svc_tsa && \
+    mkdir -p /var/lib/tsa/data /var/lib/tsa/state && \
+    chown -R svc_tsa:svc_tsa /var/lib/tsa/data /var/lib/tsa/state
 
-# Copy compiled server (dist/server) and built client (dist/client).
-COPY --from=build /app/dist ./dist
+# Install dependencies
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Express listens on PORT (default 3001). Map 8080 -> PORT in Azure.
-ENV PORT=3001
+# Copy application code
+COPY src ./src
+COPY webui ./webui
+
+# Switch to non-root user
+USER svc_tsa
+
+# Expose the port
 EXPOSE 3001
 
-# Push the schema to the DB at startup (no migration files yet), then start.
-CMD ["sh", "-c", "npx prisma db push --accept-data-loss && node dist/server/index.js"]
+# Run the application
+CMD ["python", "-m", "tsa"]

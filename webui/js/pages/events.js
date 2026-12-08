@@ -1,0 +1,373 @@
+import { apiGet, apiPost, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+
+export async function renderEvents(container, { user, navigate }) {
+  const [states, events, sessions] = await Promise.all([
+    apiGet('/states'),
+    apiGet('/events'),
+    apiGet('/sessions'),
+  ]);
+
+  const stateOptions = states.map(state => `<option value="${state.id}">${esc(state.name)}</option>`).join('');
+  const levelOptions = ['All levels', 'STATE', 'REGIONAL', 'CHAPTER', 'NATIONAL'].map(level => `<option value="${level}">${esc(level)}</option>`).join('');
+  const sessionTypeOptions = ['All types', 'COMPETITION', 'INTERVIEW'].map(type => `<option value="${type}">${esc(type)}</option>`).join('');
+
+  const filterBar = `
+    <div class="filter-bar">
+      <input type="search" id="session-search" placeholder="Search competitions & interviews (e.g. Graphics Design)...">
+      <label><input type="checkbox" id="only-open-judge"> Only show sessions with open judge slots</label>
+      <select id="state-filter">${stateOptions}</select>
+      <select id="level-filter">${levelOptions}</select>
+      <select id="session-type-filter">${sessionTypeOptions}</select>
+    </div>
+  `;
+
+  const adminButtons = user.role === 'ADMIN' ? `
+    <div class="admin-buttons">
+      <button id="new-event-btn">+ New Event (State/Regional)</button>
+      <button id="new-session-btn">+ New Competition / Interview Session</button>
+    </div>
+  ` : '';
+
+  const onboardingCard = user.isSuperAdmin && states.length === 0 ? `
+    <div class="onboarding-card">
+      <p>No states configured yet. Start by creating a State (e.g. Kansas, Missouri) on the <a href="#/admin/states">States page</a>.</p>
+    </div>
+  ` : '';
+
+  const eventCards = events.map(event => {
+    const eventSessions = sessions.filter(session => session.eventId === event.id);
+    const sessionsList = eventSessions.map(session => {
+      const sessionType = session.type === 'INTERVIEW' ? `Interview (${session.capacity} slot)` : 'Competition';
+      const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
+      const status = session.isCancelled ? 'Cancelled' : 'Active';
+      const timeSlots = session.timeSlots
+        .filter(sl => sl.judgeRemaining > 0)
+        .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
+        .join('');
+      return `
+        <li>
+          <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
+          <span class="badge">${esc(participationMode)}</span>
+          <span class="badge">${esc(status)}</span>
+          ${timeSlots}
+        </li>
+      `;
+    }).join('');
+
+    return `
+      <div class="event-card">
+        <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
+        <p>Location: ${esc(event.location)}</p>
+        <p>Dates: ${fmtDate(event.starts)} to ${fmtDate(event.ends)}</p>
+        ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
+        <ul>${sessionsList}</ul>
+      </div>
+    `;
+  }).join('');
+
+  container.innerHTML = `
+    ${filterBar}
+    ${adminButtons}
+    ${onboardingCard}
+    <div class="event-list">
+      ${eventCards}
+    </div>
+  `;
+
+  document.getElementById('state-filter').addEventListener('change', () => filterEvents());
+  document.getElementById('level-filter').addEventListener('change', () => filterEvents());
+  document.getElementById('session-type-filter').addEventListener('change', () => filterEvents());
+  document.getElementById('session-search').addEventListener('input', () => filterEvents());
+  document.getElementById('only-open-judge').addEventListener('change', () => filterEvents());
+
+  document.querySelectorAll('[data-delete-event]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const eventId = button.getAttribute('data-delete-event');
+      if (confirm('Are you sure you want to delete this event?')) {
+        await apiDelete(`/events/${eventId}`);
+        renderEvents(container, { user, navigate });
+      }
+    });
+  });
+
+  document.getElementById('new-event-btn').addEventListener('click', () => navigate('#/admin/event-new'));
+  document.getElementById('new-session-btn').addEventListener('click', () => navigate('#/admin/session-new'));
+
+  function filterEvents() {
+    const searchQuery = document.getElementById('session-search').value.toLowerCase();
+    const onlyOpenJudge = document.getElementById('only-open-judge').checked;
+    const stateFilter = document.getElementById('state-filter').value;
+    const levelFilter = document.getElementById('level-filter').value;
+    const sessionTypeFilter = document.getElementById('session-type-filter').value;
+
+    const filteredEvents = events.filter(event => {
+      const matchesState = stateFilter === 'All states' || event.stateId === Number(stateFilter);
+      const matchesLevel = levelFilter === 'All levels' || event.level === levelFilter;
+      const matchesSessionType = eventSessions.some(session => {
+        return sessionTypeFilter === 'All types' || session.type === sessionTypeFilter;
+      });
+
+      return matchesState && matchesLevel && matchesSessionType;
+    });
+
+    const filteredEventCards = filteredEvents.map(event => {
+      const eventSessions = sessions.filter(session => session.eventId === event.id);
+      const sessionsList = eventSessions
+        .filter(session => {
+          const matchesSearch = session.name.toLowerCase().includes(searchQuery) ||
+                              session.description.toLowerCase().includes(searchQuery) ||
+                              session.location.toLowerCase().includes(searchQuery) ||
+                              event.name.toLowerCase().includes(searchQuery) ||
+                              event.location.toLowerCase().includes(searchQuery);
+          const matchesOpenJudge = !onlyOpenJudge || (session.status === 'OPEN' && session.openJudgeSlots > 0);
+          return matchesSearch && matchesOpenJudge;
+        })
+        .map(session => {
+          const sessionType = session.type === 'INTERVIEW' ? `Interview (${session.capacity} slot)` : 'Competition';
+          const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
+          const status = session.isCancelled ? 'Cancelled' : 'Active';
+          const timeSlots = session.timeSlots
+            .filter(sl => sl.judgeRemaining > 0)
+            .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
+            .join('');
+          return `
+            <li>
+              <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
+              <span class="badge">${esc(participationMode)}</span>
+              <span class="badge">${esc(status)}</span>
+              ${timeSlots}
+            </li>
+          `;
+        }).join('');
+
+      return `
+        <div class="event-card">
+          <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
+          <p>Location: ${esc(event.location)}</p>
+          <p>Dates: ${fmtDate(event.starts)} to ${fmtDate(event.ends)}</p>
+          ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
+          <ul>${sessionsList}</ul>
+        </div>
+      `;
+    }).join('');
+
+    document.querySelector('.event-list').innerHTML = filteredEventCards;
+  }
+}
+
+export async function renderAdminEventCreate(container, { user, navigate }) {
+  const states = user.isSuperAdmin ? await apiGet('/states') : [{ id: user.stateId, name: user.stateName }];
+  const stateOptions = states.map(state => `<option value="${state.id}">${esc(state.name)} (${esc(state.code)})</option>`).join('');
+
+  const form = `
+    <form id="event-create-form">
+      <label for="state-id">State:</label>
+      <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'}>${stateOptions}</select>
+      <label for="event-name">Event Name:</label>
+      <input type="text" id="event-name" required>
+      <label for="event-level">Level:</label>
+      <select id="event-level" required>
+        <option value="STATE">State Event</option>
+        <option value="REGIONAL">Regional Event</option>
+        <option value="CHAPTER">Chapter Event</option>
+        <option value="NATIONAL">National Event</option>
+      </select>
+      <label for="event-location">Location:</label>
+      <input type="text" id="event-location" required>
+      <label for="event-description">Description:</label>
+      <textarea id="event-description"></textarea>
+      <label for="event-starts">Starts:</label>
+      <input type="datetime-local" id="event-starts" required>
+      <label for="event-ends">Ends:</label>
+      <input type="datetime-local" id="event-ends" required>
+      <button type="submit">Create Event</button>
+      <div id="event-err" class="alert alert-error"></div>
+    </form>
+  `;
+
+  container.innerHTML = form;
+
+  document.getElementById('event-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const stateId = document.getElementById('state-id').value;
+    const name = document.getElementById('event-name').value;
+    const level = document.getElementById('event-level').value;
+    const location = document.getElementById('event-location').value;
+    const description = document.getElementById('event-description').value;
+    const startsVal = document.getElementById('event-starts').value;
+    const endsVal = document.getElementById('event-ends').value;
+
+    const event = {
+      stateId: Number(stateId),
+      name,
+      level,
+      location,
+      description,
+      startsAt: toIsoLocal(startsVal),
+      endsAt: toIsoLocal(endsVal),
+    };
+
+    try {
+      await apiPost('/events', event);
+      navigate('#/events');
+    } catch (error) {
+      document.getElementById('event-err').textContent = 'Failed to create event. Please try again.';
+    }
+  });
+}
+
+export async function renderAdminSessionCreate(container, { user, navigate }) {
+  const events = await apiGet('/events');
+  const eventOptions = events.map(event => `<option value="${event.id}">${esc(event.stateName)} — ${esc(event.name)} (${levelLabel(event.level)})</option>`).join('');
+
+  const form = `
+    <form id="session-create-form">
+      <label for="parent-event">Parent Event:</label>
+      <select id="parent-event" required>${eventOptions}</select>
+      <label for="session-name">Session Name:</label>
+      <input type="text" id="session-name" required>
+      <label for="session-description">Description:</label>
+      <textarea id="session-description"></textarea>
+      <label for="session-location">Location:</label>
+      <input type="text" id="session-location" required>
+      <label for="session-starts">Starts:</label>
+      <input type="datetime-local" id="session-starts" required>
+      <label for="session-ends">Ends:</label>
+      <input type="datetime-local" id="session-ends" required>
+      <label for="session-signups-close">Signups Close:</label>
+      <input type="datetime-local" id="session-signups-close" required>
+      <label for="session-type">Session Type:</label>
+      <select id="session-type" required>
+        <option value="COMPETITION">Competition</option>
+        <option value="INTERVIEW">Interview</option>
+      </select>
+      <label for="participation-mode">Participation Mode:</label>
+      <select id="participation-mode" required>
+        <option value="BOTH">Individual/Team</option>
+        <option value="INDIVIDUAL">Individual</option>
+        <option value="TEAM">Team</option>
+      </select>
+      <label for="max-team-size">Max Team Size:</label>
+      <input type="number" id="max-team-size" min="1" required>
+      <div id="time-slots">
+        <h4>Time Slots / Interview Windows</h4>
+        <button type="button" id="add-time-slot">Add Time Slot</button>
+        <ul id="time-slots-list"></ul>
+        <div id="interview-window-generator">
+          <h5>Quick Interview Window Generator</h5>
+          <label for="start-time">Start:</label>
+          <input type="datetime-local" id="start-time">
+          <label for="end-time">End:</label>
+          <input type="datetime-local" id="end-time">
+          <label for="interval-minutes">Interval Minutes:</label>
+          <input type="number" id="interval-minutes" min="1">
+          <label for="judge-slots-per-window">Judge Slots per Window:</label>
+          <input type="number" id="judge-slots-per-window" min="0" value="2">
+          <button type="button" id="generate-interview-windows">Generate Windows</button>
+        </div>
+      </div>
+      <button type="submit">Create Session</button>
+      <div id="session-err" class="alert alert-error"></div>
+    </form>
+  `;
+
+  container.innerHTML = form;
+
+  document.getElementById('session-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const eventId = parseInt(document.getElementById('parent-event').value);
+    const name = document.getElementById('session-name').value;
+    const description = document.getElementById('session-description').value;
+    const location = document.getElementById('session-location').value;
+    const starts = toIsoLocal(document.getElementById('session-starts').value);
+    const ends = toIsoLocal(document.getElementById('session-ends').value);
+    const signupClosesAt = toIsoLocal(document.getElementById('session-signups-close').value);
+    const sessionType = document.getElementById('session-type').value;
+    const participationMode = document.getElementById('participation-mode').value;
+    const maxTeamSize = parseInt(document.getElementById('max-team-size').value);
+
+    const timeSlots = Array.from(document.querySelectorAll('#time-slots-list li')).map(li => {
+      const [room, startsAt, endsAt, capacity] = li.textContent.split(' — ');
+      return { room, startsAt, endsAt, capacity: parseInt(capacity) };
+    });
+
+    const session = {
+      eventId,
+      name,
+      description,
+      location,
+      startsAt,
+      endsAt,
+      signupClosesAt,
+      sessionType,
+      participationMode,
+      maxTeamSize,
+      timeSlots,
+    };
+
+    try {
+      await apiPost('/sessions', session);
+      navigate('#/events');
+    } catch (error) {
+      document.getElementById('session-err').textContent = 'Failed to create session. Please try again.';
+    }
+  });
+
+  document.getElementById('session-type').addEventListener('change', () => updateSessionType());
+  document.getElementById('participation-mode').addEventListener('change', () => updateParticipationMode());
+
+  document.getElementById('add-time-slot').addEventListener('click', () => addTimeSlot());
+  document.getElementById('generate-interview-windows').addEventListener('click', () => generateInterviewWindows());
+
+  function updateSessionType() {
+    const sessionType = document.getElementById('session-type').value;
+    const maxTeamSizeInput = document.getElementById('max-team-size');
+    maxTeamSizeInput.disabled = sessionType === 'INTERVIEW';
+    if (sessionType === 'INTERVIEW') {
+      maxTeamSizeInput.value = 1;
+    }
+  }
+
+  function updateParticipationMode() {
+    const participationMode = document.getElementById('participation-mode').value;
+    const maxTeamSizeInput = document.getElementById('max-team-size');
+    maxTeamSizeInput.disabled = participationMode === 'INDIVIDUAL';
+    if (participationMode === 'INDIVIDUAL') {
+      maxTeamSizeInput.value = 1;
+    }
+  }
+
+  function addTimeSlot() {
+    const room = prompt('Enter room:');
+    const starts = prompt('Enter start time (ISO format):');
+    const ends = prompt('Enter end time (ISO format):');
+    const capacity = prompt('Enter capacity:');
+    if (room && starts && ends && capacity) {
+      const list = document.getElementById('time-slots-list');
+      const li = document.createElement('li');
+      li.textContent = `${esc(room)} — ${esc(starts)} — ${esc(ends)} — ${esc(capacity)}`;
+      list.appendChild(li);
+    }
+  }
+
+  function generateInterviewWindows() {
+    const startTime = document.getElementById('start-time').value;
+    const endTime = document.getElementById('end-time').value;
+    const intervalMinutes = parseInt(document.getElementById('interval-minutes').value);
+    const judgeSlotsPerWindow = parseInt(document.getElementById('judge-slots-per-window').value);
+
+    if (startTime && endTime && intervalMinutes) {
+      const start = new Date(startTime);
+      const end = new Date(endTime);
+      const interval = intervalMinutes * 60 * 1000;
+
+      while (start < end) {
+        const slotEnd = new Date(start.getTime() + interval);
+        if (slotEnd <= end) {
+          addTimeSlot('Interview Room', start.toISOString(), slotEnd.toISOString(), judgeSlotsPerWindow);
+        }
+        start.setTime(slotEnd.getTime());
+      }
+    }
+  }
+}

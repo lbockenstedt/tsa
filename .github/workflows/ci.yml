@@ -40,16 +40,15 @@ jobs:
           echo "::error::A job this one needs failed (see 'checks'). Tests not run."
           exit 1
       - uses: actions/checkout@v4
-      # No package-lock.json is committed, so there is no npm cache key.
-      - uses: actions/setup-node@v4
-        with: { node-version: '20' }
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      # Generates the Prisma client the server code imports; needs no database.
-      - name: Generate Prisma client
-        run: npx prisma generate
-      # Typecheck first: it is quicker than the tests and catches most breakage.
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Run tests
-        run: npm test
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Install Python dependencies
+        run: pip install --no-cache-dir -r requirements-dev.txt
+      - name: Python syntax check
+        run: python -m compileall -q src tests
+      - name: Shell script syntax check
+        run: bash -n deploy/*.sh scripts/tsa-update-restart scripts/install-tsa-watchdog.sh
+      - name: WebUI JS module syntax check
+        run: for f in webui/js/*.js webui/js/pages/*.js; do node --input-type=module --check < "$f"; done
+      - name: Run pytest suite
+        run: PYTHONPATH=src pytest -v
