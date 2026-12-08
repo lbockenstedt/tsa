@@ -62,6 +62,8 @@ MAINT_END_HOUR=3
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [watchdog] $*" | tee -a "$WATCHDOG_LOG" 2>/dev/null || true; }
 
+git_repo() { git -c "safe.directory=${REPO_DIR}" -C "$REPO_DIR" "$@"; }
+
 in_maintenance_window() {
   local h
   h=$(date +%H | sed 's/^0//')
@@ -192,13 +194,6 @@ fi
 echo "armed $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${STATE_DIR}/watchdog-status" 2>/dev/null || true
 exit 0
 WATCHDOG_EOF
-
-# Define git_repo helper
-echo "git_repo() { git -c \"safe.directory=${REPO_DIR}\" -C \"\$REPO_DIR\" \"\$@\"; }" >> /usr/local/bin/tsa-watchdog
-
-# Replace git -C "$REPO_DIR" calls with git_repo
-sed -i 's/git -C "$REPO_DIR" /git_repo /g' /usr/local/bin/tsa-watchdog
-
 chmod 0755 /usr/local/bin/tsa-watchdog
 
 # 2. Install tsa-watchdog.service
