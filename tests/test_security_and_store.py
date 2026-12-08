@@ -208,3 +208,79 @@ def test_webui_es_module_imports_and_exports_valid(client: TestClient) -> None:
                             for sym in symbols:
                                 pattern = rf"^\s*export\s+(?:async\s+function|function|const|let|class)\s+{re.escape(sym)}\b"
                                 assert re.search(pattern, target_content, re.M), f"Imported name {sym} not found in exports of {target_path}"
+
+def test_sample_data_load_and_selective_purge(client: TestClient, tmp_path: Path) -> None:
+    login_as(client, "admin@tsa.local")
+    response = client.get("/api/admin/sample-data")
+    assert response.status_code == 200
+    sample_data = response.json()
+    assert not sample_data["loaded"]
+
+    response = client.get("/api/states")
+    assert response.status_code == 200
+    assert response.json() == []
+
+    state_data = {"name": "Nebraska", "code": "NE"}
+    response = client.post("/api/states", json=state_data)
+    assert response.status_code == 201
+
+    response = client.post("/api/admin/sample-data/load")
+    assert response.status_code == 200
+    sample_data = response.json()
+    assert sample_data["loaded"]
+    assert sample_data["counts"]["states"] == 2
+    assert sample_data["counts"]["events"] == 4
+    assert sample_data["counts"]["sessions"] == 6
+    assert sample_data["counts"]["users"] == 9
+
+    response = client.post("/api/admin/sample-data/load")
+    assert response.status_code == 200
+    sample_data = response.json()
+    assert sample_data["alreadyLoaded"]
+
+    response = client.get("/api/states")
+    assert response.status_code == 200
+    states = response.json()
+    assert len(states) == 3
+    assert any(state["name"] == "Nebraska" for state in states)
+    assert any(state["name"] == "Kansas" for state in states)
+    assert any(state["name"] == "Missouri" for state in states)
+
+    response = client.get("/api/sessions?q=Graphics+Design&onlyOpenJudgeSlots=true")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert any(session["name"] == "Graphics Design" for session in sessions)
+
+    data_dir = tmp_path / "data"
+    for root, _, files in os.walk(data_dir):
+        for file in files:
+            if file.endswith(".json"):
+                file_path = Path(root) / file
+                with open(file_path, "rb") as f:
+                    content = f.read()
+                    assert content.startswith(b"TSA_ENC_V1:")
+
+    response = client.post("/api/admin/sample-data/purge")
+    assert response.status_code == 200
+    sample_data = response.json()
+    assert not sample_data["loaded"]
+
+    response = client.get("/api/states")
+    assert response.status_code == 200
+    states = response.json()
+    assert len(states) == 1
+    assert states[0]["name"] == "Nebraska"
+
+    response = client.get("/api/events")
+    assert response.status_code == 200
+    assert response.json() == []
+
+    response = client.get("/api/sessions")
+    assert response.status_code == 200
+    assert response.json() == []
+
+    login_as(client, "admin@tsa.local")
+
+    with open("webui/js/app.js", "r") as f:
+        content = f.read()
+        assert "Encrypted At-Rest Storage" not in content
