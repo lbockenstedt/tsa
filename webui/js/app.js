@@ -80,7 +80,7 @@ function render() {
       <button class="logout-btn">Log out</button>
     `;
 
-    const logoutBtn = document.querySelector('.logout-btn');
+    const logoutBtn = navbar.querySelector('.logout-btn');
     logoutBtn.addEventListener('click', async () => {
       try {
         await apiPost('/auth/logout');
@@ -105,36 +105,40 @@ function render() {
   footer.innerHTML = 'TSA Competition &amp; Interview Platform · Encrypted At-Rest Storage';
   app.appendChild(footer);
 
+  const run = (fn) => Promise.resolve().then(fn).catch((err) => {
+    mainView.innerHTML = `<div class="alert alert-error">${esc(err && err.message ? err.message : 'Failed to load page')}</div>`;
+  });
+
   switch (path) {
     case 'login':
-      renderLogin(mainView, { onAuth, navigate });
+      run(() => renderLogin(mainView, { onAuth, navigate }));
       break;
     case 'register':
-      renderRegister(mainView, { onAuth, navigate });
+      run(() => renderRegister(mainView, { onAuth, navigate }));
       break;
     case 'events':
-      renderEvents(mainView, { user: currentUser, navigate });
+      run(() => renderEvents(mainView, { user: currentUser, navigate }));
       break;
     case 'mine':
-      renderMySignups(mainView, { user: currentUser });
+      run(() => renderMySignups(mainView, { user: currentUser }));
       break;
     case 'judge':
-      renderJudgeSchedule(mainView, { user: currentUser });
+      run(() => renderJudgeSchedule(mainView, { user: currentUser }));
       break;
     default:
       if (path.startsWith('sessions/')) {
         const sessionId = path.split('/')[1];
-        renderSessionDetail(mainView, { id: sessionId, user: currentUser, navigate });
+        run(() => renderSessionDetail(mainView, { id: sessionId, user: currentUser, navigate }));
       } else if (path.startsWith('admin/event-new')) {
-        renderAdminEventCreate(mainView, { user: currentUser, navigate });
+        run(() => renderAdminEventCreate(mainView, { user: currentUser, navigate }));
       } else if (path.startsWith('admin/session-new')) {
-        renderAdminSessionCreate(mainView, { user: currentUser, navigate });
+        run(() => renderAdminSessionCreate(mainView, { user: currentUser, navigate }));
       } else if (path.startsWith('admin/users')) {
-        renderAdminUsers(mainView, { user: currentUser });
+        run(() => renderAdminUsers(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/states')) {
-        renderAdminStates(mainView, { user: currentUser });
+        run(() => renderAdminStates(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/system')) {
-        renderAdminSystem(mainView, { user: currentUser });
+        run(() => renderAdminSystem(mainView, { user: currentUser }));
       } else {
         navigate(currentUser ? 'events' : 'login');
       }
