@@ -48,18 +48,32 @@ cd "$REPO_DIR"
 git fetch --quiet origin "$br" 2>/dev/null || true
 git reset --hard "origin/${br}" 2>/dev/null || true
 
+# Record old requirements hash
+old_req_hash=$(sha256sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}' || echo "")
+
 # Preflight: install deps, generate Prisma client, and build server + client
-log "building application (npm install && prisma generate && npm run build)"
-if ! { npm install --no-audit --no-fund >> "$LOG" 2>&1 \
-      && npx prisma generate >> "$LOG" 2>&1 \
-      && npm run build >> "$LOG" 2>&1; }; then
+log "building application (pip install && compileall)"
+if [ ! -f "${REPO_DIR}/.venv/bin/pip" ] || [ "$old_req_hash" != "$(sha256sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}' || echo "")" ]; then
+  log "requirements changed or venv missing — recreating venv"
+  rm -rf "${REPO_DIR}/.venv"
+  python3 -m venv "${REPO_DIR}/.venv"
+  "${REPO_DIR}/.venv/bin/pip" install -r "${REPO_DIR}/requirements.txt" >> "$LOG" 2>&1
+fi
+"${REPO_DIR}/.venv/bin/python" -m compileall -q "${REPO_DIR}/src" >> "$LOG" 2>&1
+chown -R svc_tsa:svc_tsa "$REPO_DIR" 2>/dev/null || true
+
+if ! "${REPO_DIR}/.venv/bin/python" -m compileall -q "${REPO_DIR}/src" >> "$LOG" 2>&1; then
   log "BUILD FAILED — rolling back to ${last_good:0:8}"
   rm -f "$FORCE_SENTINEL" 2>/dev/null || true
   if [ -n "$last_good" ]; then
     git reset --hard "$last_good" 2>/dev/null || true
-    npm install --no-audit --no-fund >> "$LOG" 2>&1 || true
-    npx prisma generate >> "$LOG" 2>&1 || true
-    npm run build >> "$LOG" 2>&1 || true
+    if [ ! -f "${REPO_DIR}/.venv/bin/pip" ] || [ "$old_req_hash" != "$(sha256sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}' || echo "")" ]; then
+      log "requirements changed or venv missing — recreating venv"
+      rm -rf "${REPO_DIR}/.venv"
+      python3 -m venv "${REPO_DIR}/.venv"
+      "${REPO_DIR}/.venv/bin/pip" install -r "${REPO_DIR}/requirements.txt" >> "$LOG" 2>&1
+    fi
+    "${REPO_DIR}/.venv/bin/python" -m compileall -q "${REPO_DIR}/src" >> "$LOG" 2>&1
   fi
   exit 1
 fi
@@ -96,9 +110,12 @@ fi
 log "health FAILED — rolling back to ${last_good:0:8}"
 if [ -n "$last_good" ]; then
   git reset --hard "$last_good" 2>/dev/null || true
-  npm install --no-audit --no-fund >> "$LOG" 2>&1 || true
-  npx prisma generate >> "$LOG" 2>&1 || true
-  npm run build >> "$LOG" 2>&1 || true
+  if [ ! -f "${REPO_DIR}/.venv/bin/pip" ] || [ "$old_req_hash" != "$(sha256sum "${REPO_DIR}/requirements.txt" 2>/dev/null | awk '{print $1}' || echo "")" ]; then
+    log "requirements changed or venv missing — recreating venv"
+    rm -rf "${REPO_DIR}/.venv"
+    python3 -m venv "${REPO_DIR}/.venv"
+    "${REPO_DIR}/.venv/bin/pip" install -r "${REPO_DIR}/requirements.txt" >> "$LOG" 2>&1
+  fi
   systemctl restart tsa.service 2>/dev/null || true
 
   # Verify rollback health

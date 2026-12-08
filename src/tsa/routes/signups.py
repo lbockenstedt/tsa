@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional, List
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, model_validator
+from tsa.store import JsonStore, utc_now_iso
+from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access
+from tsa.services.notifications import send_signup_confirmation, send_judge_approval_request, send_judge_authorization_decision
+from tsa.utils.csv_export import to_csv
+
+router = APIRouter(prefix="/api/sessions", tags=["signups"])
+
+
+class SignupIn(BaseModel):
+    role: Literal["JUDGE", "COMPETITOR"] = "COMPETITOR"
+    timeSlotId: Optional[int] = None
+    isTeam: bool = False
+    teamName: Optional[str] = None
+    teamMembers: Optional[List[str]] = None
+    chapter: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_team_fields(self) -> "SignupIn":
+        if self.isTeam:
+            if not (self.teamName and self.teamName.strip()):
+                raise ValueError("Team name must be provided for team signups")
+        return self
+
+
+@router.get("/me/signups")
+async def get_my_signups(request: Request, user: dict = Depends(require_auth)):
+    store: JsonStore = request.app.state.store
+    sessions = store.list_sessions(state_id=None if is_super_admin(user) else user.get("stateId"))
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    states_by_id = {s["id"]: s for s in store.list_states()}
+    signups = []
+    for session in sessions:
+        for signup in session.get("signups", []):
+            if signup["userId"] == user["sub"]:
+                signups.append({
+                    **signup,
+                    "session": {
+                        "id": session["id"],
+                        "name": session["name"],
+                        "sessionType": session.get("sessionType"),
+                        "status": session.get("status")
+                    },
+                    "eventName": events_by_id.get(session["eventId"], {}).get("name", ""),
+                    "stateName": states_by_id.get(session["stateId"], {}).get("name", ""),
+                    "timeSlot": next((ts for ts in session.get("timeSlots", []) if ts["id"] == signup.get("timeSlotId")), None)
+                })
+    signups.sort(key=lambda s: s["createdAt"], reverse=True)
+    return signups
+
+
+@router.post("/{session_id}/signups", status_code=201)
+async def create_signup(
+    request: Request,
+    session_id: int,
+    body: SignupIn,
+    user: dict = Depends(require_auth),
+):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        assert_state_access(user, session["stateId"])
+        if session["status"] != "OPEN":
+            raise HTTPException(status_code=409, detail="Session is not open")
+        if datetime.now(timezone.utc) > datetime.fromisoformat(session["signupClosesAt"].replace("Z", "+00:00")):
+            raise HTTPException(status_code=409, detail="Signup period has closed")
+
+        # Duplicate check
+        if body.role == "COMPETITOR":
+            if any(s["userId"] == user["sub"] and s["role"] == "COMPETITOR" for s in session.get("signups", [])):
+                raise HTTPException(status_code=409, detail="Duplicate signup")
+        elif body.role == "JUDGE":
+            if body.timeSlotId is None:
+                time_slots = session.get("timeSlots", [])
+                if len(time_slots) == 1:
+                    body.timeSlotId = time_slots[0]["id"]
+                else:
+                    raise HTTPException(status_code=400, detail="Please select a time slot to judge")
+            resolved_slot_id = body.timeSlotId
+            if any(s["userId"] == user["sub"] and s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id for s in session.get("signups", [])):
+                raise HTTPException(status_code=409, detail="Duplicate signup")
+
+            # Time slot validation and judge capacity check
+            slot = next((ts for ts in session.get("timeSlots", []) if ts["id"] == resolved_slot_id), None)
+            if not slot:
+                raise HTTPException(status_code=400, detail="Invalid time slot")
+            judge_cap = int(slot.get("judgeCapacity", 2))
+            judge_taken = sum(1 for s in session.get("signups", []) if s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id)
+            if judge_taken >= judge_cap:
+                raise HTTPException(status_code=409, detail="No judge slots remaining for that time window")
+
+        db_user = store.get_user(user["sub"])
+        approved = False
+
+        if body.role == "COMPETITOR":
+            if session.get("participationMode") == "INDIVIDUAL" and body.isTeam:
+                raise HTTPException(status_code=400, detail="Individual participants cannot sign up as a team")
+            if session.get("participationMode") == "TEAM" and not body.isTeam:
+                raise HTTPException(status_code=400, detail="Team participants must sign up as a team")
+            if body.isTeam:
+                members = [m.strip() for m in (body.teamMembers or []) if m.strip()]
+                if len(members) > session.get("maxTeamSize", 4):
+                    raise HTTPException(status_code=400, detail="Too many team members")
+            if body.timeSlotId is None:
+                raise HTTPException(status_code=400, detail="Time slot must be provided")
+            slot = next((ts for ts in session["timeSlots"] if ts["id"] == body.timeSlotId), None)
+            if not slot:
+                raise HTTPException(status_code=400, detail="Invalid time slot")
+            cap = 1 if session.get("sessionType") == "INTERVIEW" else int(slot["capacity"])
+            taken = sum(
+                1 for s in session.get("signups", [])
+                if s["role"] == "COMPETITOR" and s["timeSlotId"] == body.timeSlotId and s["approved"]
+            )
+            if taken >= cap:
+                detail = (
+                    "That interview time slot is already booked"
+                    if session.get("sessionType") == "INTERVIEW"
+                    else "That time slot is full"
+                )
+                raise HTTPException(status_code=409, detail=detail)
+            approved = True
+
+        if body.role == "JUDGE":
+            if db_user["role"] in ("JUDGE", "ADMIN"):
+                approved = True
+            else:
+                db_user["judgeRequested"] = True
+                store.save_user(db_user)
+                admin_emails = store.get_admin_emails(session["stateId"])
+                send_judge_approval_request(admin_emails, db_user["name"], db_user["email"], session["name"])
+
+        signup_id = store.next_id("signup")
+        signup = {
+            "id": signup_id,
+            "sessionId": session_id,
+            "userId": user["sub"],
+            "role": body.role,
+            "approved": approved,
+            "timeSlotId": body.timeSlotId,
+            "isTeam": body.isTeam,
+            "teamName": body.teamName,
+            "teamMembers": body.teamMembers,
+            "chapter": body.chapter,
+            "createdAt": utc_now_iso(),
+        }
+        session["signups"] = session.get("signups", []) + [signup]
+        store.save_session(session)
+        send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role)
+        return signup
+
+
+@router.delete("/{session_id}/signups/{signup_id}", status_code=204)
+async def delete_signup(
+    request: Request,
+    session_id: int,
+    signup_id: int,
+    user: dict = Depends(require_auth),
+):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        assert_state_access(user, session["stateId"])
+        if session["status"] != "OPEN":
+            raise HTTPException(status_code=409, detail="Session is not open")
+        signup = next((s for s in session.get("signups", []) if s["id"] == signup_id), None)
+        if not signup:
+            raise HTTPException(status_code=404, detail="Signup not found")
+        if signup["userId"] != user["sub"] and user["role"] != "ADMIN":
+            raise HTTPException(status_code=403, detail="Forbidden")
+        session["signups"] = [s for s in session["signups"] if s["id"] != signup_id]
+        store.save_session(session)
+
+
+@router.post("/{session_id}/signups/{signup_id}/approve", status_code=200)
+@router.patch("/{session_id}/signups/{signup_id}/approve", status_code=200)
+async def approve_signup(
+    request: Request,
+    session_id: int,
+    signup_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        assert_state_access(admin, session["stateId"])
+        signup = next((s for s in session.get("signups", []) if s["id"] == signup_id), None)
+        if not signup:
+            raise HTTPException(status_code=404, detail="Signup not found")
+        if signup["role"] != "JUDGE":
+            raise HTTPException(status_code=400, detail="Only judge signups can be approved")
+        signup["approved"] = True
+        db_user = store.get_user(signup["userId"])
+        if db_user["role"] != "ADMIN":
+            db_user["role"] = "JUDGE"
+            db_user["judgeRequested"] = False
+            store.save_user(db_user)
+        for s in session.get("signups", []):
+            if s["userId"] == signup["userId"] and s["role"] == "JUDGE" and not s["approved"]:
+                s["approved"] = True
+        store.save_session(session)
+        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=True)
+        return signup
+
+
+@router.post("/{session_id}/signups/{signup_id}/reject", status_code=204)
+@router.patch("/{session_id}/signups/{signup_id}/reject", status_code=204)
+async def reject_signup(
+    request: Request,
+    session_id: int,
+    signup_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        assert_state_access(admin, session["stateId"])
+        signup = next((s for s in session.get("signups", []) if s["id"] == signup_id), None)
+        if not signup:
+            raise HTTPException(status_code=404, detail="Signup not found")
+        if signup["role"] != "JUDGE":
+            raise HTTPException(status_code=400, detail="Only judge signups can be rejected")
+        session["signups"] = [s for s in session["signups"] if s["id"] != signup_id]
+        store.save_session(session)
+        db_user = store.get_user(signup["userId"])
+        pending_judge_signups = [
+            s for s in session.get("signups", [])
+            if s["userId"] == signup["userId"] and s["role"] == "JUDGE" and not s["approved"]
+        ]
+        if not pending_judge_signups:
+            db_user["judgeRequested"] = False
+            store.save_user(db_user)
+        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=False)
+
+
+@router.get("/{session_id}/signups/export.csv")
+async def export_signups(
+    request: Request,
+    session_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    session = store.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    assert_state_access(admin, session["stateId"])
+    signups = session.get("signups", [])
+    users_by_id = {u["id"]: u for u in store.list_users()}
+    slots_by_id = {ts["id"]: ts for ts in session.get("timeSlots", [])}
+    headers = [
+        "Signup ID", "Role", "Approved", "User Name", "User Email", "Is Team", "Team Name", "Team Members",
+        "Chapter", "Room", "Slot Start", "Slot End", "Created At"
+    ]
+    rows = []
+    for signup in signups:
+        user = users_by_id.get(signup["userId"])
+        slot = slots_by_id.get(signup["timeSlotId"])
+        rows.append([
+            signup["id"],
+            signup["role"],
+            signup["approved"],
+            user["name"] if user else "",
+            user["email"] if user else "",
+            signup["isTeam"],
+            signup["teamName"] if signup["isTeam"] else "",
+            ", ".join(signup["teamMembers"] or []) if signup["isTeam"] else "",
+            signup["chapter"] or "",
+            slot.get("room", "") if slot else "",
+            slot.get("startsAt", "") if slot else "",
+            slot.get("endsAt", "") if slot else "",
+            signup["createdAt"]
+        ])
+    csv_content = to_csv(headers, rows)
+    return Response(
+        content=csv_content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="signups-session-{session_id}.csv"'},
+    )
