@@ -2,8 +2,8 @@
 #
 # TSA — Azure Linux VM Provisioner.
 # Provisions an Ubuntu 24.04 LTS VM on Azure with NSG rules and bootstraps TSA
-# using the unified deploy/vm-setup.sh script (non-root svc_tsa, local PostgreSQL,
-# systemd watchdog, and Nginx reverse proxy).
+# using the unified deploy/vm-setup.sh script (non-root svc_tsa, FastAPI, Uvicorn,
+# Fernet encrypted flat JSON, systemd watchdog, and Nginx reverse proxy).
 #
 # Prerequisites:
 #   Azure CLI (`az`) installed and logged in (`az login`).
@@ -32,6 +32,8 @@ SMTP_PORT="${SMTP_PORT:-587}"
 SMTP_USER="${SMTP_USER:-}"
 SMTP_PASS="${SMTP_PASS:-}"
 SMTP_FROM="${SMTP_FROM:-TSA <no-reply@example.org>}"
+AZURE_KEYVAULT_URL="${AZURE_KEYVAULT_URL:-}"
+ENABLE_MANAGED_IDENTITY="${ENABLE_MANAGED_IDENTITY:-false}"
 
 log() { printf '\n\033[1;34m▶ %s\033[0m\n' "$*"; }
 err() { printf '\033[1;31m✖ %s\033[0m\n' "$*" >&2; exit 1; }
@@ -56,6 +58,11 @@ if ! az vm show -g "$RESOURCE_GROUP" -n "$VM_NAME" >/dev/null 2>&1; then
     --output none
 else
   log "VM '${VM_NAME}' already exists — proceeding to port & bootstrap sync…"
+fi
+
+if [ "$ENABLE_MANAGED_IDENTITY" = "true" ] || [ -n "$AZURE_KEYVAULT_URL" ]; then
+  log "Enabling System-Assigned Managed Identity for VM '${VM_NAME}'…"
+  az vm identity assign -g "$RESOURCE_GROUP" -n "$VM_NAME" --output none
 fi
 
 log "Configuring NSG ports…"
@@ -85,7 +92,7 @@ az vm run-command invoke \
   --name "$VM_NAME" \
   --command-id RunShellScript \
   --scripts 'set -euo pipefail
-export REPO="$1" BRANCH="$2" APP_PORT="$3" ENABLE_NGINX="$4" DOMAIN="$5" ENABLE_CERTBOT="$6" CERTBOT_EMAIL="$7" APP_BASE_URL="$8" SMTP_HOST="$9" SMTP_PORT="${10}" SMTP_USER="${11}" SMTP_PASS="${12}" SMTP_FROM="${13}"
+export REPO="$1" BRANCH="$2" APP_PORT="$3" ENABLE_NGINX="$4" DOMAIN="$5" ENABLE_CERTBOT="$6" CERTBOT_EMAIL="$7" APP_BASE_URL="$8" SMTP_HOST="$9" SMTP_PORT="${10}" SMTP_USER="${11}" SMTP_PASS="${12}" SMTP_FROM="${13}" AZURE_KEYVAULT_URL="${14}" ENABLE_MANAGED_IDENTITY="${15}"
 curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/vm-setup.sh" | bash' \
   --parameters \
     "$REPO" \
@@ -101,6 +108,8 @@ curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/deploy/vm-setup.
     "$SMTP_USER" \
     "$SMTP_PASS" \
     "$SMTP_FROM" \
+    "$AZURE_KEYVAULT_URL" \
+    "$ENABLE_MANAGED_IDENTITY" \
   --output none
 
 cat <<EOF
