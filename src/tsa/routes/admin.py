@@ -13,6 +13,7 @@ from tsa.auth import (
 from tsa.store import JsonStore, utc_now_iso
 from tsa.services.notifications import send_judge_authorization_decision
 from tsa.services.updater import get_update_status as fetch_update_status, trigger_update as run_trigger_update
+from tsa.services.sample_data import get_sample_data_status, load_sample_data, purge_sample_data
 import copy
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -259,3 +260,26 @@ async def check_update(
 ):
     return fetch_update_status(fetch=True)
 
+@router.get("/sample-data", response_model=Dict[str, Any])
+async def get_sample_data_status_endpoint(
+    request: Request,
+    admin: dict = Depends(require_super_admin),
+):
+    store: JsonStore = request.app.state.store
+    return get_sample_data_status(store)
+
+@router.post("/sample-data/load", response_model=Dict[str, Any])
+async def load_sample_data_endpoint(
+    request: Request,
+    admin: dict = Depends(require_super_admin),
+):
+    store: JsonStore = request.app.state.store
+    return load_sample_data(store)
+
+@router.post("/sample-data/purge", response_model=Dict[str, Any])
+async def purge_sample_data_endpoint(
+    request: Request,
+    admin: dict = Depends(require_super_admin),
+):
+    store: JsonStore = request.app.state.store
+    return purge_sample_data(store)
