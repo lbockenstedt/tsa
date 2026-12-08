@@ -1,0 +1,146 @@
+import { apiGet, apiPost, esc } from './api.js';
+import { renderLogin, renderRegister } from './pages/auth.js';
+import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/events.js';
+import { renderSessionDetail } from './pages/session_detail.js';
+import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
+import { renderAdminStates, renderAdminUsers, renderAdminSystem } from './pages/admin.js';
+
+let currentUser = null;
+
+async function boot() {
+  try {
+    currentUser = await apiGet('/auth/me');
+  } catch (_) {
+    currentUser = null;
+  }
+  render();
+}
+
+function navigate(path) {
+  const clean = String(path || 'events').replace(/^#?\/?/, '');
+  const target = '#/' + clean;
+  if (window.location.hash === target) {
+    render();
+  } else {
+    window.location.hash = target;
+  }
+}
+
+function onAuth(user) {
+  currentUser = user;
+  navigate('events');
+}
+
+function render() {
+  const path = (window.location.hash || '').replace(/^#\/?/, '');
+  const app = document.getElementById('app');
+  app.innerHTML = '';
+
+  if (!currentUser && path !== 'login' && path !== 'register') {
+    navigate('login');
+    return;
+  }
+
+  if (currentUser && (!path || path === 'login' || path === 'register')) {
+    navigate('events');
+    return;
+  }
+
+  const utilityBar = document.createElement('div');
+  utilityBar.className = 'utility-bar';
+
+  const navbar = document.createElement('nav');
+  navbar.className = 'navbar';
+
+  if (currentUser) {
+    navbar.innerHTML = `
+      <span class="brand">TSA·Signups</span>
+      <a href="#/events">Events</a>
+      <a href="#/mine">My signups</a>
+      <a href="#/judge">Judge Schedule</a>
+    `;
+
+    if (currentUser.role === 'ADMIN') {
+      navbar.innerHTML += `
+        <a href="#/admin/event-new">New Event</a>
+        <a href="#/admin/session-new">New Session</a>
+        <a href="#/admin/users">Users</a>
+      `;
+    }
+
+    if (currentUser.isSuperAdmin) {
+      navbar.innerHTML += `
+        <a href="#/admin/states">States</a>
+        <a href="#/admin/system">System</a>
+      `;
+    }
+
+    navbar.innerHTML += `
+      <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
+      <button class="logout-btn">Log out</button>
+    `;
+
+    const logoutBtn = document.querySelector('.logout-btn');
+    logoutBtn.addEventListener('click', async () => {
+      try {
+        await apiPost('/auth/logout');
+        currentUser = null;
+        navigate('login');
+      } catch (_) {
+        // Handle error
+      }
+    });
+  }
+
+  utilityBar.appendChild(navbar);
+  app.appendChild(utilityBar);
+
+  const mainView = document.createElement('main');
+  mainView.className = 'container';
+  mainView.id = 'main-view';
+  app.appendChild(mainView);
+
+  const footer = document.createElement('footer');
+  footer.className = 'footer';
+  footer.innerHTML = 'TSA Competition &amp; Interview Platform · Encrypted At-Rest Storage';
+  app.appendChild(footer);
+
+  switch (path) {
+    case 'login':
+      renderLogin(mainView, { onAuth, navigate });
+      break;
+    case 'register':
+      renderRegister(mainView, { onAuth, navigate });
+      break;
+    case 'events':
+      renderEvents(mainView, { user: currentUser, navigate });
+      break;
+    case 'mine':
+      renderMySignups(mainView, { user: currentUser });
+      break;
+    case 'judge':
+      renderJudgeSchedule(mainView, { user: currentUser });
+      break;
+    default:
+      if (path.startsWith('sessions/')) {
+        const sessionId = path.split('/')[1];
+        renderSessionDetail(mainView, { id: sessionId, user: currentUser, navigate });
+      } else if (path.startsWith('admin/event-new')) {
+        renderAdminEventCreate(mainView, { user: currentUser, navigate });
+      } else if (path.startsWith('admin/session-new')) {
+        renderAdminSessionCreate(mainView, { user: currentUser, navigate });
+      } else if (path.startsWith('admin/users')) {
+        renderAdminUsers(mainView, { user: currentUser });
+      } else if (path.startsWith('admin/states')) {
+        renderAdminStates(mainView, { user: currentUser });
+      } else if (path.startsWith('admin/system')) {
+        renderAdminSystem(mainView, { user: currentUser });
+      } else {
+        navigate(currentUser ? 'events' : 'login');
+      }
+      break;
+  }
+}
+
+window.addEventListener('hashchange', render);
+boot();

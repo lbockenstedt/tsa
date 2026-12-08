@@ -1,22 +1,8 @@
-node_modules/
-dist/
-
-# Env
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
 .env
-.env.local
-.env.*.local
-
-# Prisma
-prisma/migrations/dev.db*
-
-# Logs
-*.log
-npm-debug.log*
-
-# OS/editor
+data/
 .DS_Store
-.idea/
-.vscode/
-
-# Test
-coverage/
