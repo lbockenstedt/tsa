@@ -102,7 +102,7 @@ function render() {
 
   const footer = document.createElement('footer');
   footer.className = 'footer';
-  footer.innerHTML = 'TSA Competition &amp; Interview Platform · Encrypted At-Rest Storage';
+  footer.innerHTML = 'TSA Competition &amp; Interview Platform';
   app.appendChild(footer);
 
   const run = (fn) => Promise.resolve().then(fn).catch((err) => {

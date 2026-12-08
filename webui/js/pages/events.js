@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+import { mountSampleBanner } from '../sample_panel.js';
 
 export async function renderEvents(container, { user, navigate }) {
   const [states, events, sessions] = await Promise.all([
@@ -7,7 +8,7 @@ export async function renderEvents(container, { user, navigate }) {
     apiGet('/sessions'),
   ]);
 
-  const stateOptions = states.map(state => `<option value="${state.id}">${esc(state.name)}</option>`).join('');
+  const stateOptions = '<option value="">All states</option>' + states.map(state => `<option value="${state.id}">${esc(state.name)}</option>`).join('');
   const levelOptions = ['All levels', 'STATE', 'REGIONAL', 'CHAPTER', 'NATIONAL'].map(level => `<option value="${level}">${esc(level)}</option>`).join('');
   const sessionTypeOptions = ['All types', 'COMPETITION', 'INTERVIEW'].map(type => `<option value="${type}">${esc(type)}</option>`).join('');
 
@@ -37,9 +38,9 @@ export async function renderEvents(container, { user, navigate }) {
   const eventCards = events.map(event => {
     const eventSessions = sessions.filter(session => session.eventId === event.id);
     const sessionsList = eventSessions.map(session => {
-      const sessionType = session.type === 'INTERVIEW' ? `Interview (${session.capacity} slot)` : 'Competition';
+      const sessionType = session.sessionType === 'INTERVIEW' ? 'Interview (1 per slot)' : 'Competition';
       const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
-      const status = session.isCancelled ? 'Cancelled' : 'Active';
+      const status = session.status || 'OPEN';
       const timeSlots = session.timeSlots
         .filter(sl => sl.judgeRemaining > 0)
         .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
@@ -58,7 +59,7 @@ export async function renderEvents(container, { user, navigate }) {
       <div class="event-card">
         <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
         <p>Location: ${esc(event.location)}</p>
-        <p>Dates: ${fmtDate(event.starts)} to ${fmtDate(event.ends)}</p>
+        <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
         ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
         <ul>${sessionsList}</ul>
       </div>
@@ -66,6 +67,7 @@ export async function renderEvents(container, { user, navigate }) {
   }).join('');
 
   container.innerHTML = `
+    <div id="sample-banner-host"></div>
     ${filterBar}
     ${adminButtons}
     ${onboardingCard}
@@ -73,6 +75,11 @@ export async function renderEvents(container, { user, navigate }) {
       ${eventCards}
     </div>
   `;
+
+  mountSampleBanner(container.querySelector('#sample-banner-host'), {
+    user,
+    onChange: () => renderEvents(container, { user, navigate }),
+  });
 
   document.getElementById('state-filter').addEventListener('change', () => filterEvents());
   document.getElementById('level-filter').addEventListener('change', () => filterEvents());
@@ -144,7 +151,7 @@ export async function renderEvents(container, { user, navigate }) {
         <div class="event-card">
           <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
           <p>Location: ${esc(event.location)}</p>
-          <p>Dates: ${fmtDate(event.starts)} to ${fmtDate(event.ends)}</p>
+          <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
           ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
           <ul>${sessionsList}</ul>
         </div>
