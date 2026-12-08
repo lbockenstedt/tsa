@@ -20,6 +20,13 @@ MAINT_END_HOUR=3
 
 mkdir -p "$STATE_DIR" /var/log/tsa /usr/local/bin /opt/tsa/scripts
 
+# Ensure system git safe.directory includes $REPO_DIR idempotently
+if command -v git >/dev/null 2>&1; then
+  if ! git config --system --get-all safe.directory 2>/dev/null | grep -Fxq "$REPO_DIR"; then
+    git config --system --add safe.directory "$REPO_DIR" || true
+  fi
+fi
+
 # Ensure svc_tsa can write sentinel/state files without root
 if id -u svc_tsa >/dev/null 2>&1; then
   chown svc_tsa:svc_tsa "$STATE_DIR"
@@ -148,7 +155,7 @@ fi
 
 # Healthy: record / promote last-good-commit
 if [ -d "$REPO_DIR/.git" ]; then
-  current_commit=$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || true)
+  current_commit=$(git_repo rev-parse HEAD 2>/dev/null || true)
   last_good=$(cat "$LAST_GOOD_FILE" 2>/dev/null || echo "")
   if [ -n "$current_commit" ] && [ "$current_commit" != "$last_good" ]; then
     echo "$current_commit" > "$LAST_GOOD_FILE" 2>/dev/null || true
@@ -157,11 +164,15 @@ if [ -d "$REPO_DIR/.git" ]; then
 
   # Auto-update in maintenance window (02:00-03:00) or when force requested
   if in_maintenance_window || force_requested; then
-    br=$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
+    br=$(git_repo rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
     [ "$br" = "HEAD" ] && br="main"
-    git -C "$REPO_DIR" fetch --quiet origin "$br" 2>/dev/null || true
-    remote_commit=$(git -C "$REPO_DIR" rev-parse "origin/$br" 2>/dev/null || true)
-    if [ -n "$remote_commit" ] && [ "$remote_commit" != "$current_commit" ]; then
+    if ! git_repo fetch --quiet origin "$br"; then
+      log "ERROR: git fetch failed for branch $br"
+    fi
+    remote_commit=$(git_repo rev-parse "origin/$br" 2>/dev/null || true)
+    if [ -z "$current_commit" ] || [ -z "$remote_commit" ]; then
+      log "WARNING: unable to resolve git commits (local=${current_commit:-empty} remote=${remote_commit:-empty}) — keeping sentinel"
+    elif [ "$current_commit" != "$remote_commit" ]; then
       log "update available local=${current_commit:0:8} remote=${remote_commit:0:8} br=${br}"
       # Ensure sentinel exists so tsa-update-restart knows a force was requested
       echo "force $(date +%s)" > "$FORCE_SENTINEL" 2>/dev/null || true
@@ -181,6 +192,13 @@ fi
 echo "armed $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${STATE_DIR}/watchdog-status" 2>/dev/null || true
 exit 0
 WATCHDOG_EOF
+
+# Define git_repo helper
+echo "git_repo() { git -c \"safe.directory=${REPO_DIR}\" -C \"\$REPO_DIR\" \"\$@\"; }" >> /usr/local/bin/tsa-watchdog
+
+# Replace git -C "$REPO_DIR" calls with git_repo
+sed -i 's/git -C "$REPO_DIR" /git_repo /g' /usr/local/bin/tsa-watchdog
+
 chmod 0755 /usr/local/bin/tsa-watchdog
 
 # 2. Install tsa-watchdog.service
