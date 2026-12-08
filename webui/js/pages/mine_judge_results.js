@@ -24,7 +24,7 @@ export async function renderMySignups(container, { user }) {
         `<td>${esc(s.session?.name ?? '')}</td>` +
         `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
         `<td>${esc(s.role ?? '')}</td>` +
-        `<td>${esc(s.approvalStatus ?? 'PENDING')}</td>` +
+        `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
         `<td>${esc(s.teamName ?? s.chapterName ?? '')}</td>` +
         `<td>${timeStart} – ${timeEnd}</td>` +
         '<td>';
@@ -72,13 +72,13 @@ export async function renderMySignups(container, { user }) {
   });
 }
 
-export async function renderJudgeSchedule(container, { user }) {
+export async function renderJudgeSchedule(container, { user, initialQuery = '' }) {
   container.innerHTML = '<p>Loading…</p>';
 
   // --- Section 1: Find & Sign Up to Judge an Event ---
   let html = '';
   html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
-  html += '<input type="search" id="judge-event-search" placeholder="Search events (e.g. Graphics Design)...">';
+  html += `<input type="search" id="judge-event-search" placeholder="Search events (e.g. Graphics Design)..." value="${esc(initialQuery)}">`;
   html += '<div id="judge-search-msg"></div>';
   html += '<div id="judge-search-results"><p>Type to search for open judge slots.</p></div>';
 
@@ -102,7 +102,7 @@ export async function renderJudgeSchedule(container, { user }) {
       html += '<tr>' +
         `<td>${esc(s.session?.name ?? '')}</td>` +
         `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
-        `<td>${esc(s.approvalStatus ?? 'PENDING')}</td>` +
+        `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
         `<td>${timeStart} – ${timeEnd}</td><td>`;
       if (s.session?.status === 'OPEN') {
         html += `<button class="btn-danger" data-cancel-signup="${esc(String(s.id))}" ` +
@@ -125,12 +125,12 @@ export async function renderJudgeSchedule(container, { user }) {
       const timeStart = fmtDate(a.timeSlot?.startsAt);
       const timeEnd = fmtDate(a.timeSlot?.endsAt);
       html += '<tr>' +
-        `<td>${esc(a.session?.name ?? '')}</td>` +
+        `<td>${esc(a.sessionName ?? '')}</td>` +
         `<td>${esc(a.room ?? a.timeSlot?.room ?? '')}</td>` +
         `<td>${timeStart} – ${timeEnd}</td>` +
-        `<td>${esc(a.competitorName ?? a.teamName ?? '')}</td>` +
-        `<td>${esc(a.chapterName ?? '')}</td>` +
-        `<td>${esc(String(a.memberCount ?? ''))}</td>` +
+        `<td>${esc(a.signup?.isTeam ? a.signup.teamName : (a.competitor?.name ?? ''))}</td>` +
+        `<td>${esc(a.signup?.chapter ?? '')}</td>` +
+        `<td>${esc((a.signup?.teamMembers || []).join(', '))}</td>` +
         '</tr>';
     }
     html += '</tbody></table>';
@@ -150,7 +150,7 @@ export async function renderJudgeSchedule(container, { user }) {
       const signupId = btn.getAttribute('data-cancel-signup');
       const sessionId = btn.getAttribute('data-session-id');
       await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
-      await renderJudgeSchedule(container, { user });
+      await renderJudgeSchedule(container, { user, initialQuery: searchInput.value });
     });
   });
 
@@ -161,7 +161,7 @@ export async function renderJudgeSchedule(container, { user }) {
   const msgDiv = container.querySelector('#judge-search-msg');
 
   async function refreshJudgeSections() {
-    await renderJudgeSchedule(container, { user });
+    await renderJudgeSchedule(container, { user, initialQuery: searchInput.value });
   }
 
   searchInput.addEventListener('input', () => {
@@ -209,8 +209,6 @@ export async function renderJudgeSchedule(container, { user }) {
               timeSlotId: slotId
             });
             msgDiv.textContent = 'Signed up successfully!';
-            searchInput.value = '';
-            resultsDiv.innerHTML = '<p>Type to search for open judge slots.</p>';
             await refreshJudgeSections();
           });
         });
@@ -219,4 +217,9 @@ export async function renderJudgeSchedule(container, { user }) {
       }
     }, 300);
   });
+
+  // Run initial search if initialQuery is provided
+  if (initialQuery) {
+    searchInput.dispatchEvent(new Event('input'));
+  }
 }
