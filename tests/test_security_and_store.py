@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict
 import pytest
@@ -170,3 +171,40 @@ def test_webui_static_files_served(client: TestClient) -> None:
 
     response = client.get("/js/app.js")
     assert response.status_code == 200
+
+def test_webui_es_module_imports_and_exports_valid(client: TestClient) -> None:
+    webui_js_dir = Path("webui/js").resolve()
+    for root, _, files in os.walk(webui_js_dir):
+        for file in files:
+            if file.endswith(".js"):
+                file_path = (Path(root) / file).resolve()
+                with open(file_path, "r") as f:
+                    content = f.read()
+                    import_statements = [line.strip() for line in content.splitlines() if line.strip().startswith("import")]
+                    for import_statement in import_statements:
+                        parts = import_statement.split("from")
+                        if len(parts) != 2:
+                            continue
+                        imports, module_path = parts
+                        module_path = module_path.strip().rstrip(";").strip("'\"")
+                        if not (module_path.startswith("./") or module_path.startswith("../")):
+                            continue
+                        target_path = (file_path.parent / module_path).resolve()
+                        assert target_path.is_file(), f"Imported module {module_path} does not exist in {file_path}"
+                        assert str(target_path).startswith(str(webui_js_dir)), f"Imported module {module_path} escapes webui/js/ directory from {file_path}"
+                        rel_url = target_path.relative_to(webui_js_dir).as_posix()
+                        response = client.get(f"/js/{rel_url}")
+                        assert response.status_code == 200, f"GET /js/{rel_url} failed"
+                        assert "javascript" in response.headers["content-type"], f"GET /js/{rel_url} did not return javascript content-type"
+                        with open(target_path, "r") as target_file:
+                            target_content = target_file.read()
+                            # Extract named imports from { ... }
+                            brace_match = re.search(r"\{([^}]*)\}", imports)
+                            if brace_match:
+                                symbols = [s.strip().split(" as ")[0].strip() for s in brace_match.group(1).split(",") if s.strip()]
+                            else:
+                                # Default import (no braces) — skip symbol check
+                                continue
+                            for sym in symbols:
+                                pattern = rf"^\s*export\s+(?:async\s+function|function|const|let|class)\s+{re.escape(sym)}\b"
+                                assert re.search(pattern, target_content, re.M), f"Imported name {sym} not found in exports of {target_path}"
