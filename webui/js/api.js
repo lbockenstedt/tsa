@@ -5,12 +5,15 @@
  */
 export async function api(path, options = {}) {
   const res = await fetch('/api' + path, {
+    method: options.method || 'GET',
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {}),
     },
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    ...(options.body !== undefined && !['GET', 'HEAD'].includes(options.method || 'GET')
+      ? { body: typeof options.body === 'string' ? options.body : JSON.stringify(options.body) }
+      : {}),
   });
 
   if (!res.ok) {
@@ -110,4 +113,3 @@ export function toIsoLocal(val) {
   if (isNaN(d.getTime())) return '';
   return d.toISOString();
 }
-

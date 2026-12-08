@@ -34,7 +34,7 @@ export function renderLogin(container, { onAuth, navigate }) {
       navigate('/events');
     } catch (error) {
       const errorDiv = document.getElementById('error');
-      errorDiv.textContent = esc(error.message);
+      errorDiv.textContent = error.message || 'Request failed';
     }
   });
 }
@@ -102,7 +102,7 @@ export function renderRegister(container, { onAuth, navigate }) {
       navigate('/events');
     } catch (error) {
       const errorDiv = document.getElementById('error');
-      errorDiv.textContent = esc(error.message);
+      errorDiv.textContent = error.message || 'Request failed';
     }
   });
 }
