@@ -32,27 +32,37 @@ def get_update_status(fetch: bool = False) -> dict:
     repo_dir = _resolve_repo_dir()
     local_commit = ""
     branch = "main"
-    remote_commit = local_commit
+    remote_commit = ""
+    check_error = ""
     try:
         branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo_dir)
     except Exception:
         pass
     if fetch and SAFE_BRANCH_RE.match(branch):
         try:
-            _git(["fetch", "--quiet", "origin", branch], repo_dir)
+            out = _git(["ls-remote", "origin", f"refs/heads/{branch}"], repo_dir)
+            sha = out.split()[0] if out.strip() else ""
+            if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                remote_commit = sha
+        except Exception as exc:
+            check_error = str(exc)[:200]
+    if not remote_commit:
+        try:
+            local_commit = _git(["rev-parse", "HEAD"], repo_dir)
         except Exception:
             pass
-    try:
-        local_commit = _git(["rev-parse", "HEAD"], repo_dir)
-    except Exception:
-        pass
-    try:
-        remote_commit = _git(["rev-parse", f"origin/{branch}"], repo_dir)
-    except Exception:
         try:
-            remote_commit = _git(["rev-parse", "@{u}"], repo_dir)
+            remote_commit = _git(["rev-parse", f"origin/{branch}"], repo_dir)
         except Exception:
-            remote_commit = local_commit
+            try:
+                remote_commit = _git(["rev-parse", "@{u}"], repo_dir)
+            except Exception:
+                remote_commit = local_commit
+    else:
+        try:
+            local_commit = _git(["rev-parse", "HEAD"], repo_dir)
+        except Exception:
+            pass
     update_available = bool(local_commit and remote_commit and local_commit != remote_commit)
     maintenance_window_active = datetime.now().hour == 2
     force_requested = (state_dir / "stale-restart-requested").is_file()
@@ -70,7 +80,8 @@ def get_update_status(fetch: bool = False) -> dict:
         "maintenanceWindowActive": maintenance_window_active,
         "forceRequested": force_requested,
         "lastGoodCommit": last_good_commit,
-        "watchdogActive": watchdog_active
+        "watchdogActive": watchdog_active,
+        "checkError": check_error
     }
 
 def trigger_update(force: bool = False) -> dict:

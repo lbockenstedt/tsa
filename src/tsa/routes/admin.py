@@ -238,9 +238,10 @@ async def test_vault_connection(
 @router.get("/update/status", response_model=Dict[str, Any])
 async def get_update_status(
     request: Request,
+    fetch: bool = False,
     admin: dict = Depends(require_super_admin),
 ):
-    return fetch_update_status()
+    return fetch_update_status(fetch=fetch)
 
 @router.post("/update/apply", response_model=Dict[str, Any])
 async def apply_update(

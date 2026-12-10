@@ -196,13 +196,13 @@ export async function renderAdminUsers(container, { user }) {
   });
 }
 
-export async function renderAdminSystem(container, { user }) {
+export async function renderAdminSystem(container, { user }, preloadedStatus = null) {
   if (!user.isSuperAdmin) {
     container.innerHTML = '<p>Access denied.</p>';
     return;
   }
 
-  const [updateStatus, vaultConfig] = await Promise.all([apiGet('/admin/update/status'), apiGet('/admin/vault')]);
+  const [updateStatus, vaultConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault')]);
   container.innerHTML = `
     <h2>Admin System</h2>
     <h3>At-Rest Encryption & Cloud Vault</h3>
@@ -261,6 +261,10 @@ export async function renderAdminSystem(container, { user }) {
     <p id="update-feedback"></p>
     <div id="sample-data-host"></div>
   `;
+
+  if (updateStatus.checkError) {
+    document.getElementById('update-feedback').innerText = `Update check warning: ${updateStatus.checkError}`;
+  }
 
   mountSampleDataCard(container.querySelector('#sample-data-host'));
 
@@ -351,8 +355,8 @@ export async function renderAdminSystem(container, { user }) {
     btn.disabled = true;
     fb.innerText = 'Checking GitHub for updates...';
     try {
-      await apiPost('/admin/update/check');
-      renderAdminSystem(container, { user });
+      const fresh = await apiPost('/admin/update/check');
+      renderAdminSystem(container, { user }, fresh);
     } catch (error) {
       fb.innerText = `Update check failed: ${error.message}`;
       btn.disabled = false;

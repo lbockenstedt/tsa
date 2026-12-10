@@ -165,6 +165,38 @@ def test_super_admin_update_endpoints(client: TestClient) -> None:
         assert ".bootId" in content
         assert "healthResponse" not in content
 
+def test_updater_ls_remote_detects_new_commit(client: TestClient, monkeypatch) -> None:
+    import tsa.services.updater as updater_mod
+
+    calls = []
+
+    def fake_git(args, cwd):
+        calls.append(args)
+        if args == ["rev-parse", "--abbrev-ref", "HEAD"]:
+            return "main"
+        if args == ["rev-parse", "HEAD"]:
+            return "b" * 40
+        if args == ["ls-remote", "origin", "refs/heads/main"]:
+            return f"{'a' * 40}\trefs/heads/main"
+        raise RuntimeError(f"unexpected git call: {args}")
+
+    monkeypatch.setattr(updater_mod, "_git", fake_git)
+
+    result = updater_mod.get_update_status(fetch=True)
+    assert "fetch" not in [c[0] for c in calls], "fetch must never be called"
+    assert result["updateAvailable"] is True
+    assert result["remoteCommit"] == "a" * 40
+    assert result["localCommit"] == "b" * 40
+    assert result["checkError"] == ""
+
+    login_as(client, "admin@tsa.local")
+    monkeypatch.setattr(updater_mod, "_git", fake_git)
+    response = client.get("/api/admin/update/status?fetch=true")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["updateAvailable"] is True
+    assert data["remoteCommit"] == "a" * 40
+
 def test_webui_static_files_served(client: TestClient) -> None:
     response = client.get("/")
     assert response.status_code == 200
