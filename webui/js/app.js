@@ -6,6 +6,7 @@ import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results
 import { renderAdminStates, renderAdminUsers, renderAdminSystem } from './pages/admin.js';
 
 let currentUser = null;
+let pendingJudgeOpts = null;
 
 async function boot() {
   try {
@@ -31,12 +32,18 @@ function onAuth(user) {
   navigate('events');
 }
 
+function onJudgeAuth(user, { rerender = true, ...opts } = {}) {
+  currentUser = user;
+  if (Object.keys(opts).length) pendingJudgeOpts = opts;
+  if (rerender) render();
+}
+
 function render() {
   const path = (window.location.hash || '').replace(/^#\/?/, '');
   const app = document.getElementById('app');
   app.innerHTML = '';
 
-  if (!currentUser && path !== 'login' && path !== 'register') {
+  if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge') {
     navigate('login');
     return;
   }
@@ -93,6 +100,7 @@ function render() {
   } else {
     navbar.innerHTML = `
       <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> TSA Signups</span>
+      <a href="#/judge">Judge Schedule</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
     `;
@@ -133,9 +141,12 @@ function render() {
     case 'mine':
       run(() => renderMySignups(mainView, { user: currentUser }));
       break;
-    case 'judge':
-      run(() => renderJudgeSchedule(mainView, { user: currentUser }));
+    case 'judge': {
+      const opts = pendingJudgeOpts || {};
+      pendingJudgeOpts = null;
+      run(() => renderJudgeSchedule(mainView, { user: currentUser, onAuth: onJudgeAuth, ...opts }));
       break;
+    }
     default:
       if (path.startsWith('sessions/')) {
         const sessionId = path.split('/')[1];

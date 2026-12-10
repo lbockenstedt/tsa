@@ -18,6 +18,7 @@ export function renderLogin(container, { onAuth, navigate }) {
         </div>
         <button type="submit">Log in</button>
         <p>Don't have an account? <a href="#/register">Create an account</a></p>
+        <p><a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
   `;
@@ -64,18 +65,19 @@ export function renderRegister(container, { onAuth, navigate }) {
           <label for="role">I want to…</label>
           <select id="role" name="role" required>
             <option value="COMPETITOR">Compete (individual or team captain)</option>
-            <option value="JUDGE">Volunteer to Judge / Interview (requires admin authorization)</option>
+            <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
           </select>
         </div>
         <div class="form-group">
           <div id="judgeNote" class="note" style="display: none;">
-            <p>Note: An admin must authorize judge accounts. You will be notified by email.</p>
+            <p>Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
           </div>
         </div>
         <div class="form-group">
           <div id="error" class="error"></div>
         </div>
         <button type="submit">Register</button>
+        <p><a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
   `;

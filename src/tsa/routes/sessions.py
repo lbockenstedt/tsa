@@ -89,6 +89,31 @@ def _enrich_summary(session: dict, events: list, states: list) -> dict:
     }
 
 
+def _public_session_summary(session: dict, events: list, states: list) -> dict:
+    summary = _enrich_summary(session, events, states)
+    slot_keys = ("id", "startsAt", "endsAt", "room", "judgeCapacity", "judgeTaken", "judgeRemaining")
+    return {
+        "id": summary.get("id"),
+        "eventId": summary.get("eventId"),
+        "stateId": summary.get("stateId"),
+        "eventName": summary.get("eventName", ""),
+        "eventLevel": summary.get("eventLevel", ""),
+        "stateName": summary.get("stateName", ""),
+        "name": summary.get("name", ""),
+        "description": summary.get("description", ""),
+        "location": summary.get("location", ""),
+        "sessionType": summary.get("sessionType"),
+        "status": summary.get("status"),
+        "startsAt": summary.get("startsAt"),
+        "endsAt": summary.get("endsAt"),
+        "signupClosesAt": summary.get("signupClosesAt"),
+        "slotCount": summary.get("slotCount", 0),
+        "timeSlots": [{k: sl.get(k) for k in slot_keys} for sl in summary.get("timeSlots", [])],
+        "availableJudgeSlots": [{k: sl.get(k) for k in slot_keys} for sl in summary.get("availableJudgeSlots", [])],
+        "openJudgeSlots": summary.get("openJudgeSlots", 0),
+    }
+
+
 def _slot_matches_schedule(slot: dict, date_filter: Optional[str], schedule_filter: Optional[str]) -> bool:
     """Check a single time slot against date/schedule filters (AND when both provided)."""
     if date_filter and date_filter.strip():
@@ -187,6 +212,60 @@ async def list_sessions(
     events = store.list_events()
     states = store.list_states()
     enriched = [_enrich_summary(s, events, states) for s in sessions]
+
+    if q:
+        q_low = q.strip().lower()
+        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "location", "eventName", "stateName"))]
+
+    if onlyOpenJudgeSlots:
+        enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
+
+    if date or (schedule and schedule.strip()):
+        enriched = [s for s in enriched if _matches_schedule(s, date, schedule, only_open_judge=onlyOpenJudgeSlots)]
+
+    if user.get("role") == "ADMIN":
+        users_by_id = {u["id"]: u for u in store.list_users()}
+        for s in enriched:
+            s["judgeSignups"] = [
+                {
+                    "id": su["id"],
+                    "userId": su["userId"],
+                    "userName": (users_by_id.get(su["userId"]) or {}).get("name", ""),
+                    "userEmail": (users_by_id.get(su["userId"]) or {}).get("email", ""),
+                    "timeSlotId": su.get("timeSlotId"),
+                    "approved": bool(su.get("approved")),
+                }
+                for su in s.get("signups", [])
+                if su.get("role") == "JUDGE"
+            ]
+
+    return enriched
+
+
+@router.get("/public")
+async def list_public_sessions(
+    request: Request,
+    stateId: Optional[int] = Query(None),
+    eventId: Optional[int] = Query(None),
+    sessionType: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    onlyOpenJudgeSlots: bool = Query(True),
+    date: Optional[str] = Query(None),
+    schedule: Optional[str] = Query(None),
+):
+    store: JsonStore = request.app.state.store
+    sessions = store.list_sessions(state_id=stateId, event_id=eventId)
+
+    if stateId is not None:
+        sessions = [s for s in sessions if s.get("stateId") == stateId]
+    if eventId is not None:
+        sessions = [s for s in sessions if s.get("eventId") == eventId]
+    if sessionType is not None:
+        sessions = [s for s in sessions if s.get("sessionType") == sessionType]
+
+    events = store.list_events()
+    states = store.list_states()
+    enriched = [_public_session_summary(s, events, states) for s in sessions]
 
     if q:
         q_low = q.strip().lower()

@@ -391,3 +391,96 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   padding: 0.45rem 0;
   border-bottom: 1px dashed var(--border);
 }
+.btn-small {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+}
+.judge-admin-signups {
+  margin: 0.35rem 0 0.65rem 1rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.judge-admin-signup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.88rem;
+}
+.judge-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(1, 45, 83, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 1000;
+}
+.judge-modal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--tsa-blue);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  max-width: 460px;
+  width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1.25rem 1.4rem;
+}
+.judge-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.judge-modal-close {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  border-left: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0.15rem 0.45rem;
+  text-transform: none;
+}
+.judge-modal-close:hover {
+  background: var(--section-alt);
+  color: var(--ink);
+}
+.judge-modal-context {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin: 0 0 0.75rem;
+}
+.judge-modal-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+}
+.judge-modal-tab {
+  background: var(--panel);
+  color: var(--tsa-blue);
+  border: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  padding: 0.45rem 0.9rem;
+}
+.judge-modal-tab.active {
+  background: var(--tsa-blue);
+  color: #fff;
+  border-color: var(--tsa-blue);
+  border-left: 4px solid var(--tsa-red);
+}
+.judge-modal .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}

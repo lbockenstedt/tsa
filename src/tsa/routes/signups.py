@@ -5,7 +5,7 @@ from typing import Any, Literal, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from tsa.store import JsonStore, utc_now_iso
-from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access
+from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access, set_session_cookie
 from tsa.services.notifications import send_signup_confirmation, send_judge_approval_request, send_judge_authorization_decision
 from tsa.utils.csv_export import to_csv
 
@@ -57,6 +57,7 @@ async def get_my_signups(request: Request, user: dict = Depends(require_auth)):
 @router.post("/{session_id}/signups", status_code=201)
 async def create_signup(
     request: Request,
+    response: Response,
     session_id: int,
     body: SignupIn,
     user: dict = Depends(require_auth),
@@ -127,14 +128,19 @@ async def create_signup(
                 raise HTTPException(status_code=409, detail=detail)
             approved = True
 
+        cookie_needs_refresh = False
         if body.role == "JUDGE":
-            if db_user["role"] in ("JUDGE", "ADMIN"):
-                approved = True
-            else:
-                db_user["judgeRequested"] = True
+            approved = True
+            cookie_needs_refresh = False
+            if db_user["role"] != "ADMIN":
+                if db_user.get("role") != "JUDGE":
+                    db_user["role"] = "JUDGE"
+                    cookie_needs_refresh = True
+                db_user["judgeRequested"] = False
+                if db_user.get("stateId") is None:
+                    db_user["stateId"] = session["stateId"]
+                    cookie_needs_refresh = True
                 store.save_user(db_user)
-                admin_emails = store.get_admin_emails(session["stateId"])
-                send_judge_approval_request(admin_emails, db_user["name"], db_user["email"], session["name"])
 
         signup_id = store.next_id("signup")
         signup = {
@@ -153,6 +159,8 @@ async def create_signup(
         session["signups"] = session.get("signups", []) + [signup]
         store.save_session(session)
         send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role)
+        if cookie_needs_refresh:
+            set_session_cookie(response, db_user)
         return signup
 
 
@@ -233,6 +241,9 @@ async def reject_signup(
         if signup["role"] != "JUDGE":
             raise HTTPException(status_code=400, detail="Only judge signups can be rejected")
         session["signups"] = [s for s in session["signups"] if s["id"] != signup_id]
+        for a in session.get("assignments", []):
+            if a.get("judgeUserId") == signup["userId"] and (signup.get("timeSlotId") is None or a.get("timeSlotId") == signup.get("timeSlotId")):
+                a["judgeUserId"] = None
         store.save_session(session)
         db_user = store.get_user(signup["userId"])
         pending_judge_signups = [

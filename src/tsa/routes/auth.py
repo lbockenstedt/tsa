@@ -77,16 +77,13 @@ async def register(request: Request, response: Response, body: RegisterIn):
             "email": email,
             "passwordHash": hash_password(body.password),
             "name": body.name,
-            "role": "COMPETITOR",
+            "role": "JUDGE" if judge_requested else "COMPETITOR",
             "stateId": body.stateId,
-            "judgeRequested": judge_requested,
+            "judgeRequested": False,
             "chapter": (body.chapter or "").strip() or None,
             "createdAt": utc_now_iso()
         }
         store.save_user(user)
-        if judge_requested:
-            admin_emails = store.get_admin_emails(body.stateId)
-            send_judge_approval_request(admin_emails, user["name"], user["email"])
     set_session_cookie(response, user)
     state_name = store.get_state(user["stateId"])["name"] if user.get("stateId") else None
     return _public_user(user, state_name)

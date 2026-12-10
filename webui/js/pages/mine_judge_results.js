@@ -72,15 +72,25 @@ export async function renderMySignups(container, { user }) {
   });
 }
 
-export async function renderJudgeSchedule(container, { user, initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false } = {}) {
+export async function renderJudgeSchedule(container, { user = null, onAuth = null, initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
   container.innerHTML = '<p>Loading…</p>';
 
-  // --- Fetch events, signups, and assignments concurrently ---
-  const [events, allSignups, assignments] = await Promise.all([
-    apiGet('/events'),
-    apiGet('/sessions/me/signups'),
-    apiGet('/sessions/me/assignments')
-  ]);
+  const isAuthed = Boolean(user);
+  const isAdmin = Boolean(user && user.role === 'ADMIN');
+
+  // --- Fetch data (public endpoints when logged out) ---
+  let events, allSignups, assignments;
+  if (isAuthed) {
+    [events, allSignups, assignments] = await Promise.all([
+      apiGet('/events'),
+      apiGet('/sessions/me/signups'),
+      apiGet('/sessions/me/assignments')
+    ]);
+  } else {
+    events = await apiGet('/events/public');
+    allSignups = [];
+    assignments = { asJudge: [] };
+  }
   const judgeSignups = allSignups.filter(s => s.role === 'JUDGE');
   const judgeAssignments = assignments.asJudge || [];
 
@@ -110,52 +120,55 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
   html += '<div id="judge-search-msg"></div>';
   html += '<div id="judge-search-results"></div>';
 
-  // --- Section 2: My Judge Signups & Assigned Schedule ---
-
-  html += '<h2>My Judge Signups</h2>';
-  if (!judgeSignups.length) {
-    html += '<p>No judge signups yet.</p>';
-  } else {
-    html += '<table class="data-table"><thead><tr>' +
-      '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th></th></tr></thead><tbody>';
-    for (const s of judgeSignups) {
-      const timeStart = fmtDate(s.timeSlot?.startsAt);
-      const timeEnd = fmtDate(s.timeSlot?.endsAt);
-      html += '<tr>' +
-        `<td>${esc(s.session?.name ?? '')}</td>` +
-        `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
-        `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
-        `<td>${timeStart} – ${timeEnd}</td><td>`;
-      if (s.session?.status === 'OPEN') {
-        html += `<button class="btn-danger" data-cancel-signup="${esc(String(s.id))}" ` +
-          `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
+  // --- Section 2: My Judge Signups & Assigned Schedule (authed only) ---
+  if (isAuthed) {
+    html += '<h2>My Judge Signups</h2>';
+    if (!judgeSignups.length) {
+      html += '<p>No judge signups yet.</p>';
+    } else {
+      html += '<table class="data-table"><thead><tr>' +
+        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th></th></tr></thead><tbody>';
+      for (const s of judgeSignups) {
+        const timeStart = fmtDate(s.timeSlot?.startsAt);
+        const timeEnd = fmtDate(s.timeSlot?.endsAt);
+        html += '<tr>' +
+          `<td>${esc(s.session?.name ?? '')}</td>` +
+          `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
+          `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
+          `<td>${timeStart} – ${timeEnd}</td><td>`;
+        if (s.session?.status === 'OPEN') {
+          html += `<button class="btn-danger" data-cancel-signup="${esc(String(s.id))}" ` +
+            `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
+        }
+        html += '</td></tr>';
       }
-      html += '</td></tr>';
+      html += '</tbody></table>';
     }
-    html += '</tbody></table>';
-  }
 
-  html += '<h2>My Judge Schedule</h2>';
-  if (!judgeAssignments.length) {
-    html += '<p>No judge assignments yet.</p>';
-  } else {
-    html += '<button id="print-schedule-btn" class="btn-primary">Print Schedule</button>';
-    html += '<table class="data-table"><thead><tr>' +
-      '<th>Session</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
-      '<th>Chapter</th><th>Members</th></tr></thead><tbody>';
-    for (const a of judgeAssignments) {
-      const timeStart = fmtDate(a.timeSlot?.startsAt);
-      const timeEnd = fmtDate(a.timeSlot?.endsAt);
-      html += '<tr>' +
-        `<td>${esc(a.sessionName ?? '')}</td>` +
-        `<td>${esc(a.room ?? a.timeSlot?.room ?? '')}</td>` +
-        `<td>${timeStart} – ${timeEnd}</td>` +
-        `<td>${esc(a.signup?.isTeam ? a.signup.teamName : (a.competitor?.name ?? ''))}</td>` +
-        `<td>${esc(a.signup?.chapter ?? '')}</td>` +
-        `<td>${esc((a.signup?.teamMembers || []).join(', '))}</td>` +
-        '</tr>';
+    html += '<h2>My Judge Schedule</h2>';
+    if (!judgeAssignments.length) {
+      html += '<p>No judge assignments yet.</p>';
+    } else {
+      html += '<button id="print-schedule-btn" class="btn-primary">Print Schedule</button>';
+      html += '<table class="data-table"><thead><tr>' +
+        '<th>Session</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
+        '<th>Chapter</th><th>Members</th></tr></thead><tbody>';
+      for (const a of judgeAssignments) {
+        const timeStart = fmtDate(a.timeSlot?.startsAt);
+        const timeEnd = fmtDate(a.timeSlot?.endsAt);
+        html += '<tr>' +
+          `<td>${esc(a.sessionName ?? '')}</td>` +
+          `<td>${esc(a.room ?? a.timeSlot?.room ?? '')}</td>` +
+          `<td>${timeStart} – ${timeEnd}</td>` +
+          `<td>${esc(a.signup?.isTeam ? a.signup.teamName : (a.competitor?.name ?? ''))}</td>` +
+          `<td>${esc(a.signup?.chapter ?? '')}</td>` +
+          `<td>${esc((a.signup?.teamMembers || []).join(', '))}</td>` +
+          '</tr>';
+      }
+      html += '</tbody></table>';
     }
-    html += '</tbody></table>';
+  } else {
+    html += '<div class="card"><p class="subtle">Log in or create an account when signing up for a slot to view and manage your judge schedule.</p></div>';
   }
 
   container.innerHTML = html;
@@ -185,8 +198,8 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
     };
   }
 
-  async function refreshJudgeSections() {
-    await renderJudgeSchedule(container, { user, ...currentFilterState() });
+  async function refreshJudgeSections(notice = '') {
+    await renderJudgeSchedule(container, { user, onAuth, ...currentFilterState(), initialNotice: notice });
   }
 
   // --- Wire print button ---
@@ -206,21 +219,22 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
   });
 
   // --- Load & browse open judge sessions (no empty-query early return) ---
-  async function loadJudgeEvents() {
+  async function loadJudgeEvents({ keepMsg = false } = {}) {
     const query = searchInput.value.trim();
     const eventIdFilter = eventSelect.value;
     const dateFilter = scheduleDate.value.trim();
     const scheduleFilter = scheduleSearch.value.trim();
     const onlyOpen = onlyOpenCheck.checked;
 
-    msgDiv.textContent = 'Loading…';
+    if (!keepMsg) msgDiv.textContent = 'Loading…';
     try {
       const params = new URLSearchParams();
-      params.set('onlyOpenJudgeSlots', 'true');
+      params.set('onlyOpenJudgeSlots', (!isAdmin || onlyOpen) ? 'true' : 'false');
       if (eventIdFilter) params.set('eventId', eventIdFilter);
       if (dateFilter) params.set('date', dateFilter);
       if (scheduleFilter) params.set('schedule', scheduleFilter);
-      const sessions = await apiGet('/sessions?' + params.toString());
+      const sessionsEndpoint = isAuthed ? '/sessions' : '/sessions/public';
+      const sessions = await apiGet(sessionsEndpoint + '?' + params.toString());
 
       // Group open sessions by eventId
       const sessionsByEvent = {};
@@ -261,7 +275,9 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
         let eventOpenCount = 0;
         let sessionHtml = '';
         for (const s of evSessions) {
-          let openSlots = (s.timeSlots || []).filter(sl => (sl.judgeRemaining ?? 0) > 0);
+          let openSlots = (!isAdmin || onlyOpen)
+            ? (s.timeSlots || []).filter(sl => (sl.judgeRemaining ?? 0) > 0)
+            : (s.timeSlots || []);
           if (dateFilter || scheduleFilter) {
             openSlots = openSlots.filter(sl => {
               if (dateFilter) {
@@ -288,9 +304,30 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
             sessionHtml += '<div class="slot-row">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span> ` +
               `<span>Room: ${esc(sl.room ?? '')}</span> ` +
-              `<strong>${sl.judgeRemaining} slot(s) available</strong>` +
-              `<button class="btn-primary" data-signup-session="${esc(String(s.id))}" ` +
-              `data-slot-id="${esc(String(sl.id))}">Sign Up for This Slot</button></div>`;
+              `<strong>${sl.judgeRemaining} slot(s) available</strong>`;
+            if ((sl.judgeRemaining ?? 0) > 0) {
+              sessionHtml +=
+                `<button class="btn-primary" data-signup-session="${esc(String(s.id))}" ` +
+                `data-slot-id="${esc(String(sl.id))}" ` +
+                `data-state-id="${esc(String(s.stateId ?? ev.stateId ?? ''))}" ` +
+                `data-session-name="${esc(String(s.name || ev.name || ''))}">Sign Up for This Slot</button>`;
+            }
+            sessionHtml += '</div>';
+            if (isAdmin) {
+              const slotJudges = (s.judgeSignups || []).filter(js => String(js.timeSlotId ?? '') === String(sl.id));
+              if (slotJudges.length) {
+                sessionHtml += '<div class="judge-admin-signups">';
+                for (const js of slotJudges) {
+                  sessionHtml += '<div class="judge-admin-signup-row">' +
+                    `<span>${esc(js.userName || js.userEmail)}</span> ` +
+                    `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span> ` +
+                    `<button class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
+                    `data-deny-signup="${esc(String(js.id))}">Deny Approval</button>` +
+                    '</div>';
+                }
+                sessionHtml += '</div>';
+              }
+            }
           }
           sessionHtml += '</div>';
         }
@@ -311,22 +348,41 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
       }
       resultsDiv.innerHTML = rHtml;
       summaryDiv.textContent = `${filteredEvents.length} event(s) shown · ${totalOpen} open judge slot(s)`;
-      msgDiv.textContent = '';
+      if (!keepMsg) msgDiv.textContent = '';
 
-      // Wire sign-up buttons
+      // Wire sign-up buttons (auth modal when logged out)
       resultsDiv.querySelectorAll('[data-signup-session]').forEach(btn => {
         btn.addEventListener('click', async () => {
           const sid = btn.getAttribute('data-signup-session');
-          const slotId = Number(btn.getAttribute('data-slot-id'));
+          const slotId = btn.getAttribute('data-slot-id');
+          const stateId = btn.getAttribute('data-state-id');
+          const sessionName = btn.getAttribute('data-session-name');
+          if (!isAuthed) {
+            openAuthModal({ sessionId: sid, slotId, stateId, sessionName });
+            return;
+          }
           try {
             await apiPost('/sessions/' + encodeURIComponent(sid) + '/signups', {
               role: 'JUDGE',
-              timeSlotId: slotId
+              timeSlotId: Number(slotId)
             });
-            msgDiv.textContent = 'Signed up successfully!';
-            await refreshJudgeSections();
+            await refreshJudgeSections('Signed up & approved!');
           } catch (err) {
             msgDiv.textContent = 'Sign up failed: ' + (err.message || String(err));
+          }
+        });
+      });
+
+      // Wire admin deny-approval buttons
+      resultsDiv.querySelectorAll('[data-deny-signup]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const sid = btn.getAttribute('data-deny-session');
+          const signupId = btn.getAttribute('data-deny-signup');
+          try {
+            await apiPost('/sessions/' + encodeURIComponent(sid) + '/signups/' + encodeURIComponent(signupId) + '/reject');
+            await refreshJudgeSections('Judge approval denied and slot freed.');
+          } catch (err) {
+            msgDiv.textContent = 'Deny failed: ' + (err.message || String(err));
           }
         });
       });
@@ -360,6 +416,158 @@ export async function renderJudgeSchedule(container, { user, initialQuery = '', 
     loadJudgeEvents();
   });
 
-  // --- Initial load: browse ALL events on page load ---
-  await loadJudgeEvents();
+  // --- Initial load: browse ALL events on page load (preserve initial notice) ---
+  msgDiv.textContent = initialNotice || '';
+  await loadJudgeEvents({ keepMsg: Boolean(initialNotice) });
+
+  // --- Frictionless auth modal for logged-out visitors ---
+  function openAuthModal({ sessionId, slotId, stateId, sessionName }) {
+    const existing = document.getElementById('judge-auth-modal');
+    if (existing) existing.remove();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'judge-auth-modal';
+    backdrop.className = 'judge-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="judge-modal" role="dialog" aria-modal="true" aria-labelledby="judge-modal-title">
+        <div class="judge-modal-header">
+          <h3 id="judge-modal-title">Sign Up to Judge</h3>
+          <button type="button" class="judge-modal-close" aria-label="Close">&times;</button>
+        </div>
+        <p class="judge-modal-context">Selected slot: ${esc(sessionName)}</p>
+        <div class="judge-modal-tabs">
+          <button type="button" class="judge-modal-tab active" data-tab="login">Log In</button>
+          <button type="button" class="judge-modal-tab" data-tab="register">Create Account</button>
+        </div>
+        <div data-panel="login">
+          <form id="judge-modal-login-form">
+            <div class="form-group">
+              <label for="modal-login-email">Email</label>
+              <input type="email" id="modal-login-email" required>
+            </div>
+            <div class="form-group">
+              <label for="modal-login-password">Password</label>
+              <input type="password" id="modal-login-password" required>
+            </div>
+            <button type="submit" class="btn-primary">Log In &amp; Sign Up</button>
+          </form>
+        </div>
+        <div data-panel="register" style="display:none;">
+          <form id="judge-modal-register-form">
+            <div class="form-group">
+              <label for="modal-reg-name">Name</label>
+              <input type="text" id="modal-reg-name" required>
+            </div>
+            <div class="form-group">
+              <label for="modal-reg-email">Email</label>
+              <input type="email" id="modal-reg-email" required>
+            </div>
+            <div class="form-group">
+              <label for="modal-reg-password">Password</label>
+              <input type="password" id="modal-reg-password" minlength="8" required>
+            </div>
+            <div class="form-group">
+              <label for="modal-reg-chapter">School / Organization (optional)</label>
+              <input type="text" id="modal-reg-chapter">
+            </div>
+            <p class="subtle">Judges are automatically approved. An admin can review the schedule and deny approval if needed.</p>
+            <button type="submit" class="btn-primary">Create Account &amp; Sign Up</button>
+          </form>
+        </div>
+        <div id="judge-modal-error" class="error" style="display:none;"></div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const errorBox = backdrop.querySelector('#judge-modal-error');
+    let authCompleted = null;
+
+    const showError = (message) => {
+      errorBox.textContent = message || '';
+      errorBox.style.display = message ? 'block' : 'none';
+    };
+
+    const closeModal = () => {
+      backdrop.remove();
+      if (authCompleted && onAuth) onAuth(authCompleted, { rerender: true });
+    };
+
+    backdrop.querySelector('.judge-modal-close').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+
+    backdrop.querySelectorAll('.judge-modal-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        backdrop.querySelectorAll('.judge-modal-tab').forEach(t => t.classList.toggle('active', t === tab));
+        const name = tab.getAttribute('data-tab');
+        backdrop.querySelectorAll('[data-panel]').forEach(p => {
+          p.style.display = p.getAttribute('data-panel') === name ? 'block' : 'none';
+        });
+        showError('');
+      });
+    });
+
+    const completeAuth = async (authedUser) => {
+      user = authedUser;
+      if (onAuth) onAuth(authedUser, { rerender: false });
+      try {
+        await apiPost('/sessions/' + encodeURIComponent(sessionId) + '/signups', {
+          role: 'JUDGE',
+          timeSlotId: Number(slotId)
+        });
+        backdrop.remove();
+        if (onAuth) {
+          onAuth(authedUser, {
+            rerender: true,
+            ...currentFilterState(),
+            initialNotice: 'Signed up & approved for ' + sessionName + '!'
+          });
+        } else {
+          await renderJudgeSchedule(container, {
+            user: authedUser,
+            onAuth,
+            ...currentFilterState(),
+            initialNotice: 'Signed up & approved for ' + sessionName + '!'
+          });
+        }
+      } catch (err) {
+        authCompleted = authedUser;
+        showError('Sign up failed: ' + (err.message || String(err)));
+      }
+    };
+
+    backdrop.querySelector('#judge-modal-login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showError('');
+      try {
+        const authedUser = await apiPost('/auth/login', {
+          email: backdrop.querySelector('#modal-login-email').value,
+          password: backdrop.querySelector('#modal-login-password').value
+        });
+        await completeAuth(authedUser);
+      } catch (err) {
+        showError(err.message || 'Log in failed');
+      }
+    });
+
+    backdrop.querySelector('#judge-modal-register-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showError('');
+      try {
+        const authedUser = await apiPost('/auth/register', {
+          name: backdrop.querySelector('#modal-reg-name').value,
+          email: backdrop.querySelector('#modal-reg-email').value,
+          password: backdrop.querySelector('#modal-reg-password').value,
+          role: 'JUDGE',
+          stateId: stateId ? Number(stateId) : undefined,
+          requestJudge: true,
+          chapter: backdrop.querySelector('#modal-reg-chapter').value || undefined
+        });
+        await completeAuth(authedUser);
+      } catch (err) {
+        showError(err.message || 'Registration failed');
+      }
+    });
+  }
 }

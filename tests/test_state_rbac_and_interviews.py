@@ -501,3 +501,98 @@ def test_sessions_judge_browse_and_schedule_filters(client: TestClient):
     sessions = response.json()
     assert len(sessions) == 1
     assert sessions[0]["name"] == "Webmaster Finals"
+
+
+def test_public_judge_schedule_auto_approve_and_admin_deny(client: TestClient):
+    # Admin creates state, event, session
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.post("/api/states", json={"name": "Nebraska", "code": "NE"})
+    assert r.status_code == 201
+    ne_id = r.json()["id"]
+
+    r = client.post("/api/events", json={"name": "Coding", "level": "STATE", "stateId": ne_id, "startsAt": "2099-07-01T08:00:00Z", "endsAt": "2099-07-01T18:00:00Z"})
+    assert r.status_code == 201
+    ev_id = r.json()["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": ev_id,
+        "name": "Coding Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Lab 1",
+                "startsAt": "2099-07-01T10:00:00Z",
+                "endsAt": "2099-07-01T12:00:00Z",
+                "capacity": 10,
+                "judgeCapacity": 1,
+            }
+        ],
+    })
+    assert r.status_code == 201
+    sid = r.json()["id"]
+    slot_id = r.json()["timeSlots"][0]["id"]
+
+    # Log out
+    client.post("/api/auth/logout")
+
+    # Logged out: protected endpoints return 401
+    r = client.get("/api/events")
+    assert r.status_code == 401
+    r = client.get("/api/sessions")
+    assert r.status_code == 401
+
+    # Logged out: public endpoints work
+    r = client.get("/api/events/public")
+    assert r.status_code == 200
+    assert any(e["name"] == "Coding" for e in r.json())
+
+    r = client.get("/api/sessions/public?onlyOpenJudgeSlots=true&date=2099-07-01&schedule=Lab+1")
+    assert r.status_code == 200
+    public_sessions = r.json()
+    assert len(public_sessions) == 1
+    s = public_sessions[0]
+    assert s["name"] == "Coding Judging"
+    assert "signups" not in s
+    assert "assignments" not in s
+    assert s["openJudgeSlots"] == 1
+
+    # Register a new judge (logged out)
+    r = client.post("/api/auth/register", json={
+        "email": "new.judge@ne.local",
+        "password": "password123",
+        "name": "New Judge",
+        "role": "JUDGE",
+        "requestJudge": True,
+        "stateId": ne_id,
+    })
+    assert r.status_code == 201
+    assert r.json()["role"] == "JUDGE"
+    assert r.json()["judgeRequested"] is False
+
+    # Immediately sign up as judge (cookie set by register)
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id})
+    assert r.status_code == 201
+    assert r.json()["approved"] is True
+    signup_id = r.json()["id"]
+
+    # Admin logs in and verifies
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.get(f"/api/sessions?eventId={ev_id}")
+    assert r.status_code == 200
+    judge_signups = r.json()[0]["judgeSignups"]
+    matching = [js for js in judge_signups if js["id"] == signup_id]
+    assert len(matching) == 1
+    assert matching[0]["approved"] is True
+    assert matching[0]["userEmail"] == "new.judge@ne.local"
+
+    # Admin denies the judge signup
+    r = client.post(f"/api/sessions/{sid}/signups/{signup_id}/reject")
+    assert r.status_code == 204
+
+    # Public endpoint shows openJudgeSlots == 1 again
+    client.post("/api/auth/logout")
+    r = client.get(f"/api/sessions/public?eventId={ev_id}")
+    assert r.status_code == 200
+    assert r.json()[0]["openJudgeSlots"] == 1

@@ -139,7 +139,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     )
     assert r.status_code == 201, f"Valid team signup failed: {r.text}"
 
-    # --- Step 7: Volunteer signs up as JUDGE (pending approval) ---
+    # --- Step 7: Volunteer signs up as JUDGE (auto-approved) ---
     login_as(client, "volunteer@ks.local", "password123")
 
     r = client.post(
@@ -148,26 +148,46 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     )
     assert r.status_code == 201, f"Judge signup failed: {r.text}"
     judge_signup_data = r.json()
-    assert judge_signup_data.get("approved") is False, "Judge should start unapproved"
+    assert judge_signup_data.get("approved") is True, "Judge should be auto-approved"
     judge_signup_id = judge_signup_data["id"]
 
-    # --- Step 8: Admin closes signups, runs assignments, approves judge, re-runs ---
+    # Confirm role is JUDGE
+    me = client.get("/api/auth/me").json()
+    assert me["role"] == "JUDGE"
+
+    # --- Step 8: Admin denies judge, re-opens, volunteer re-signs up, assignments run ---
     login_as(client, "admin@tsa.local", "password")
 
-    # Close signups
+    # Admin denies the approved judge signup
+    r = client.post(f"/api/sessions/{session_id}/signups/{judge_signup_id}/reject")
+    assert r.status_code == 204, f"Reject judge signup failed: {r.text}"
+
+    # Admin closes signups
     r = client.patch(f"/api/sessions/{session_id}/close")
     assert r.status_code == 200, f"Close signups failed: {r.text}"
 
-    # Run assignments BEFORE approving judge -> should fail (no judges available)
+    # Run assignments -> should fail (no approved judge remains)
     r = client.post(f"/api/sessions/{session_id}/assignments/run")
     assert r.status_code == 400, f"Assignment run without approved judge should fail: {r.text}"
 
-    # Approve the judge signup
-    r = client.post(f"/api/sessions/{session_id}/signups/{judge_signup_id}/approve")
-    assert r.status_code == 200, f"Approve judge failed: {r.text}"
-    assert r.json().get("approved") is True, "Judge should be approved after PATCH"
+    # Admin re-opens signups
+    r = client.patch(f"/api/sessions/{session_id}", json={"status": "OPEN"})
+    assert r.status_code == 200, f"Re-open signups failed: {r.text}"
 
-    # Run assignments now that a judge exists
+    # Volunteer logs in again and signs up
+    login_as(client, "volunteer@ks.local", "password123")
+    r = client.post(
+        f"/api/sessions/{session_id}/signups",
+        json={"role": "JUDGE", "timeSlotId": slot1_id},
+    )
+    assert r.status_code == 201, f"Judge re-signup failed: {r.text}"
+    assert r.json().get("approved") is True, "Judge should be auto-approved on re-signup"
+
+    # Admin logs in, closes signups, runs assignments
+    login_as(client, "admin@tsa.local", "password")
+    r = client.patch(f"/api/sessions/{session_id}/close")
+    assert r.status_code == 200, f"Close signups failed: {r.text}"
+
     r = client.post(f"/api/sessions/{session_id}/assignments/run")
     assert r.status_code == 200, f"Assignment run failed: {r.text}"
     assign_data = r.json()

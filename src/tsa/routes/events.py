@@ -55,6 +55,37 @@ async def list_events(
     return events
 
 
+@router.get("/public", response_model=List[Dict[str, Any]])
+async def list_public_events(
+    request: Request,
+    stateId: Optional[int] = Query(None),
+    level: Optional[str] = Query(None)
+):
+    store: JsonStore = request.app.state.store
+
+    events = store.list_events(state_id=stateId)
+    if level:
+        events = [e for e in events if e.get("level") == level]
+
+    states = {s["id"]: s["name"] for s in store.list_states()}
+    public_events = []
+    for event in events:
+        public_events.append({
+            "id": event["id"],
+            "stateId": event.get("stateId"),
+            "stateName": states.get(event.get("stateId"), "Unknown"),
+            "name": event.get("name", ""),
+            "level": event.get("level", ""),
+            "description": event.get("description", ""),
+            "location": event.get("location", ""),
+            "startsAt": event.get("startsAt"),
+            "endsAt": event.get("endsAt"),
+            "sessionCount": len(store.list_sessions(state_id=event.get("stateId"), event_id=event["id"])),
+        })
+
+    return public_events
+
+
 @router.get("/{event_id}", response_model=Dict[str, Any])
 async def get_event(
     request: Request,

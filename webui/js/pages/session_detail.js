@@ -132,10 +132,12 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                                 <td>${esc([s.teamName, s.chapter].filter(Boolean).join(' / ') || '—')}</td>
                                 <td>${fmtDate(s.timeSlot?.startsAt)} – ${fmtDate(s.timeSlot?.endsAt)}</td>
                                 <td>
-                                    ${!s.approved && s.role === 'JUDGE' ? `
-                                        <button class="btn btn-small" data-approve="${s.id}">Approve</button>
-                                        <button class="btn btn-small" data-reject="${s.id}">Reject</button>
-                                    ` : ''}
+                                    ${s.role === 'JUDGE' ? (
+                                      !s.approved
+                                        ? `<button class="btn btn-small" data-approve="${s.id}">Approve</button>
+                                           <button class="btn btn-small danger" data-reject="${s.id}">Deny</button>`
+                                        : `<button class="btn btn-small danger" data-reject="${s.id}">Deny Approval</button>`
+                                    ) : ''}
                                 </td>
                             </tr>
                         `).join('')}
