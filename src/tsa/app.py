@@ -45,6 +45,8 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
     webui_dir = Path(__file__).resolve().parents[2] / "webui"
     if (webui_dir / "js").is_dir():
         app.mount("/js", StaticFiles(directory=str(webui_dir / "js")), name="js")
+    if (webui_dir / "img").is_dir():
+        app.mount("/img", StaticFiles(directory=str(webui_dir / "img")), name="img")
 
     @app.get("/styles.css")
     async def styles():

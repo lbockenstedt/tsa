@@ -121,6 +121,11 @@ def test_cloud_vault_dispatcher_and_config_exclusivity(
     assert vault.resolve_ref("literal") == "literal"
     assert CloudVault({"provider": "none"}).resolve_ref("kv:secret") is None
 
+def test_logo_static_mount(client: TestClient) -> None:
+    response = client.get("/img/TSA_logo.png")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/png")
+
 def test_super_admin_update_endpoints(client: TestClient) -> None:
     login_as(client, "admin@tsa.local")
     response = client.get("/api/admin/update/status")

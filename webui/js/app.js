@@ -54,7 +54,7 @@ function render() {
 
   if (currentUser) {
     navbar.innerHTML = `
-      <span class="brand">TSA·Signups</span>
+      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> TSA Signups</span>
       <a href="#/events">Events</a>
       <a href="#/mine">My signups</a>
       <a href="#/judge">Judge Schedule</a>
@@ -90,6 +90,12 @@ function render() {
         // Handle error
       }
     });
+  } else {
+    navbar.innerHTML = `
+      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> TSA Signups</span>
+      <a class="user-info" href="#/login">Log in</a>
+      <a href="#/register">Register</a>
+    `;
   }
 
   utilityBar.appendChild(navbar);
@@ -102,7 +108,12 @@ function render() {
 
   const footer = document.createElement('footer');
   footer.className = 'footer';
-  footer.innerHTML = 'TSA Competition &amp; Interview Platform';
+  footer.innerHTML = `
+    <div class="container">
+      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> Technology Student Association</span>
+      <span class="muted">TSA Competition &amp; Interview Platform</span>
+    </div>
+  `;
   app.appendChild(footer);
 
   const run = (fn) => Promise.resolve().then(fn).catch((err) => {
