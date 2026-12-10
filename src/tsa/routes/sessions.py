@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -88,6 +89,70 @@ def _enrich_summary(session: dict, events: list, states: list) -> dict:
     }
 
 
+def _slot_matches_schedule(slot: dict, date_filter: Optional[str], schedule_filter: Optional[str]) -> bool:
+    """Check a single time slot against date/schedule filters (AND when both provided)."""
+    if date_filter and date_filter.strip():
+        df = date_filter.strip()[:10]
+        starts_at = str(slot.get("startsAt") or "")
+        ends_at = str(slot.get("endsAt") or "")
+        start_d, end_d = starts_at[:10], ends_at[:10]
+        date_ok = (
+            df == start_d
+            or df == end_d
+            or (len(start_d) == 10 and len(end_d) == 10 and start_d <= df <= end_d)
+        )
+        if not date_ok:
+            return False
+    if schedule_filter and schedule_filter.strip():
+        sf = schedule_filter.strip().lower()
+        candidates = []
+        for key in ("startsAt", "endsAt", "room"):
+            val = slot.get(key)
+            if val:
+                candidates.append(str(val))
+        for ts_key in ("startsAt", "endsAt"):
+            ts = slot.get(ts_key)
+            if not ts:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            candidates.append(dt.strftime("%Y-%m-%d %H:%M"))
+            candidates.append(dt.strftime("%b %d"))
+            candidates.append(dt.strftime("%I:%M %p"))
+            # strip leading zeros variants (e.g. "05" -> "5", "09:00" -> "9:00")
+            candidates.append(dt.strftime("%Y-%m-%d %H:%M").replace("-0", "-"))
+            candidates.append(dt.strftime("%I:%M %p").replace(" 0", " "))
+        for cand in candidates:
+            if sf in cand.lower():
+                return True
+        return False
+    return True
+
+
+def _matches_schedule(session: dict, date_filter: Optional[str], schedule_filter: Optional[str], only_open_judge: bool = False) -> bool:
+    """Check a session (with enriched timeSlots) against date/schedule filters."""
+    has_date = bool(date_filter and date_filter.strip())
+    has_schedule = bool(schedule_filter and schedule_filter.strip())
+    if not has_date and not has_schedule:
+        return True
+
+    slots = session.get("timeSlots", []) or []
+    if only_open_judge:
+        slots = [sl for sl in slots if sl.get("judgeRemaining", 0) > 0]
+    for sl in slots:
+        if _slot_matches_schedule(sl, date_filter, schedule_filter):
+            return True
+
+    if not only_open_judge or not slots:
+        # Fallback: check session top-level fields
+        top = {"startsAt": session.get("startsAt"), "endsAt": session.get("endsAt"), "room": session.get("location")}
+        if _slot_matches_schedule(top, date_filter, schedule_filter):
+            return True
+    return False
+
+
 # ── Routes ────────────────────────────────────────────────────────────────
 
 @router.get("")
@@ -98,6 +163,8 @@ async def list_sessions(
     sessionType: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
     onlyOpenJudgeSlots: bool = Query(False),
+    date: Optional[str] = Query(None),
+    schedule: Optional[str] = Query(None),
     user: dict = Depends(require_auth),
 ):
     store: JsonStore = request.app.state.store
@@ -127,6 +194,9 @@ async def list_sessions(
 
     if onlyOpenJudgeSlots:
         enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
+
+    if date or (schedule and schedule.strip()):
+        enriched = [s for s in enriched if _matches_schedule(s, date, schedule, only_open_judge=onlyOpenJudgeSlots)]
 
     return enriched
 

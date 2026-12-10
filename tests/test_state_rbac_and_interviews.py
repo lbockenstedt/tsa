@@ -358,3 +358,146 @@ def test_judge_search_and_slot_allocation(client: TestClient):
     assert len(sessions) == 1
     assert sessions[0]["name"] == "Graphics Design"
     assert sessions[0]["openJudgeSlots"] == 1
+
+def test_sessions_judge_browse_and_schedule_filters(client: TestClient):
+    # Log in as super admin
+    login_as(client, "admin@tsa.local", "password")
+
+    # Super Admin creates State "Iowa" (IA)
+    response = client.post("/api/states", json={"name": "Iowa", "code": "IA"})
+    assert response.status_code == 201
+    ia_id = response.json()["id"]
+
+    # Super Admin creates ia.admin@tsa.local (role ADMIN, stateId=ia_id)
+    response = client.post("/api/admin/users", json={
+        "name": "IA Admin",
+        "email": "ia.admin@tsa.local",
+        "password": "password123",
+        "role": "ADMIN",
+        "stateId": ia_id
+    })
+    assert response.status_code == 201
+
+    # Log in as ia.admin@tsa.local
+    login_as(client, "ia.admin@tsa.local", "password123")
+
+    # Create two Iowa events: Robotics and Webmaster
+    response = client.post("/api/events", json={
+        "name": "Robotics",
+        "level": "STATE",
+        "stateId": ia_id,
+        "startsAt": "2099-06-10T08:00:00Z",
+        "endsAt": "2099-06-11T18:00:00Z"
+    })
+    assert response.status_code == 201
+    robotics_id = response.json()["id"]
+
+    response = client.post("/api/events", json={
+        "name": "Webmaster",
+        "level": "STATE",
+        "stateId": ia_id,
+        "startsAt": "2099-06-11T08:00:00Z",
+        "endsAt": "2099-06-11T18:00:00Z"
+    })
+    assert response.status_code == 201
+    webmaster_id = response.json()["id"]
+
+    # Create judge user ia.judge@tsa.local
+    response = client.post("/api/admin/users", json={
+        "name": "IA Judge",
+        "email": "ia.judge@tsa.local",
+        "password": "password123",
+        "role": "JUDGE",
+        "stateId": ia_id
+    })
+    assert response.status_code == 201
+
+    # Create two open competition sessions
+    response = client.post("/api/sessions", json={
+        "eventId": robotics_id,
+        "name": "Robotics Prelims",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Room 101",
+                "startsAt": "2099-06-10T09:00:00Z",
+                "endsAt": "2099-06-10T11:00:00Z",
+                "capacity": 10,
+                "judgeCapacity": 2
+            }
+        ]
+    })
+    assert response.status_code == 201
+
+    response = client.post("/api/sessions", json={
+        "eventId": webmaster_id,
+        "name": "Webmaster Finals",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Room 202",
+                "startsAt": "2099-06-11T14:30:00Z",
+                "endsAt": "2099-06-11T16:30:00Z",
+                "capacity": 10,
+                "judgeCapacity": 1
+            }
+        ]
+    })
+    assert response.status_code == 201
+
+    # Log in as ia.judge@tsa.local
+    login_as(client, "ia.judge@tsa.local", "password123")
+
+    # GET /api/events returns both events for browsing
+    response = client.get("/api/events")
+    assert response.status_code == 200
+    events = response.json()
+    event_names = {e["name"] for e in events}
+    assert "Robotics" in event_names
+    assert "Webmaster" in event_names
+
+    # GET /api/sessions?onlyOpenJudgeSlots=true (no q) returns both open judge sessions
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert len(sessions) == 2
+
+    # Filter by date=2099-06-11 returns only Webmaster Finals
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&date=2099-06-11")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert len(sessions) == 1
+    assert sessions[0]["name"] == "Webmaster Finals"
+
+    # Filter by schedule=14:30 returns only Webmaster Finals
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&schedule=14:30")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert len(sessions) == 1
+    assert sessions[0]["name"] == "Webmaster Finals"
+
+    # Filter by schedule=Room+202 returns only Webmaster Finals
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&schedule=Room+202")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert len(sessions) == 1
+    assert sessions[0]["name"] == "Webmaster Finals"
+
+    # Filter by schedule=19:00 returns []
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&schedule=19:00")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert sessions == []
+
+    # Combined date + schedule: date=2099-06-11 & schedule=19:00 returns [] (AND semantics)
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&date=2099-06-11&schedule=19:00")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert sessions == []
+
+    # Combined date + schedule: date=2099-06-11 & schedule=14:30 returns [Webmaster Finals]
+    response = client.get("/api/sessions?onlyOpenJudgeSlots=true&date=2099-06-11&schedule=14:30")
+    assert response.status_code == 200
+    sessions = response.json()
+    assert len(sessions) == 1
+    assert sessions[0]["name"] == "Webmaster Finals"
