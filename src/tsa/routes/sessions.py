@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -10,6 +10,8 @@ from tsa.auth import assert_state_access, require_auth, is_super_admin, require_
 from tsa.store import JsonStore
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+
+JUDGE_HOLD_TTL_SECONDS = 15 * 60
 
 
 # ── Pydantic input models ────────────────────────────────────────────────
@@ -49,16 +51,41 @@ class SessionUpdateIn(BaseModel):
     status: Optional[Literal["OPEN", "CLOSED", "ASSIGNED"]] = None
 
 
+class JudgeHoldIn(BaseModel):
+    timeSlotId: int
+    holdToken: str = Field(..., min_length=4, max_length=128)
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────
 
-def _enrich_slots(session: dict) -> list[dict]:
+def active_judge_holds(session: dict, now: Optional[datetime] = None) -> list[dict]:
+    now_dt = now or datetime.now(timezone.utc)
+    active = []
+    for h in session.get("judgeSlotHolds", []) or []:
+        exp = h.get("expiresAt")
+        if not exp:
+            continue
+        try:
+            exp_dt = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if exp_dt > now_dt:
+            active.append(h)
+    return active
+
+def _enrich_slots(session: dict, hold_token: Optional[str] = None) -> list[dict]:
     enriched_slots = []
+    holds = active_judge_holds(session)
     for slot in session.get("timeSlots", []):
         sid = slot["id"]
         comp_cap = 1 if session.get("sessionType") == "INTERVIEW" else int(slot.get("capacity", 1))
         judge_cap = int(slot.get("judgeCapacity", 2))
         comp_taken = sum(1 for su in session.get("signups", []) if su.get("role") == "COMPETITOR" and su.get("timeSlotId") == sid)
         judge_taken = sum(1 for su in session.get("signups", []) if su.get("role") == "JUDGE" and su.get("timeSlotId") == sid)
+        slot_holds = [h for h in holds if h.get("timeSlotId") == sid]
+        my_hold = next((h for h in slot_holds if hold_token and h.get("holdToken") == hold_token), None)
+        other_holds = [h for h in slot_holds if not hold_token or h.get("holdToken") != hold_token]
+        judge_remaining = max(0, judge_cap - judge_taken - len(other_holds))
         enriched_slots.append({
             **slot,
             "capacity": comp_cap,
@@ -66,15 +93,18 @@ def _enrich_slots(session: dict) -> list[dict]:
             "competitorTaken": comp_taken,
             "competitorRemaining": max(0, comp_cap - comp_taken),
             "judgeTaken": judge_taken,
-            "judgeRemaining": max(0, judge_cap - judge_taken)
+            "judgeRemaining": judge_remaining,
+            "heldByMe": my_hold is not None,
+            "heldByOther": len(other_holds) > 0,
+            "holdExpiresAt": my_hold["expiresAt"] if my_hold else (other_holds[0]["expiresAt"] if other_holds else None),
         })
     return enriched_slots
 
 
-def _enrich_summary(session: dict, events: list, states: list) -> dict:
+def _enrich_summary(session: dict, events: list, states: list, hold_token: Optional[str] = None) -> dict:
     ev = next((e for e in events if e["id"] == session.get("eventId")), {})
     st = next((s for s in states if s["id"] == session.get("stateId")), {})
-    enriched_slots = _enrich_slots(session)
+    enriched_slots = _enrich_slots(session, hold_token=hold_token)
     return {
         **session,
         "eventName": ev.get("name", ""),
@@ -89,9 +119,9 @@ def _enrich_summary(session: dict, events: list, states: list) -> dict:
     }
 
 
-def _public_session_summary(session: dict, events: list, states: list) -> dict:
-    summary = _enrich_summary(session, events, states)
-    slot_keys = ("id", "startsAt", "endsAt", "room", "judgeCapacity", "judgeTaken", "judgeRemaining")
+def _public_session_summary(session: dict, events: list, states: list, hold_token: Optional[str] = None) -> dict:
+    summary = _enrich_summary(session, events, states, hold_token=hold_token)
+    slot_keys = ("id", "startsAt", "endsAt", "room", "judgeCapacity", "judgeTaken", "judgeRemaining", "heldByMe", "heldByOther", "holdExpiresAt")
     return {
         "id": summary.get("id"),
         "eventId": summary.get("eventId"),
@@ -190,6 +220,7 @@ async def list_sessions(
     onlyOpenJudgeSlots: bool = Query(False),
     date: Optional[str] = Query(None),
     schedule: Optional[str] = Query(None),
+    holdToken: Optional[str] = Query(None),
     user: dict = Depends(require_auth),
 ):
     store: JsonStore = request.app.state.store
@@ -211,7 +242,7 @@ async def list_sessions(
 
     events = store.list_events()
     states = store.list_states()
-    enriched = [_enrich_summary(s, events, states) for s in sessions]
+    enriched = [_enrich_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
     if q:
         q_low = q.strip().lower()
@@ -252,6 +283,7 @@ async def list_public_sessions(
     onlyOpenJudgeSlots: bool = Query(True),
     date: Optional[str] = Query(None),
     schedule: Optional[str] = Query(None),
+    holdToken: Optional[str] = Query(None),
 ):
     store: JsonStore = request.app.state.store
     sessions = store.list_sessions(state_id=stateId, event_id=eventId)
@@ -265,7 +297,7 @@ async def list_public_sessions(
 
     events = store.list_events()
     states = store.list_states()
-    enriched = [_public_session_summary(s, events, states) for s in sessions]
+    enriched = [_public_session_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
     if q:
         q_low = q.strip().lower()
@@ -278,6 +310,102 @@ async def list_public_sessions(
         enriched = [s for s in enriched if _matches_schedule(s, date, schedule, only_open_judge=onlyOpenJudgeSlots)]
 
     return enriched
+
+
+@router.post("/{session_id}/judge-holds")
+async def acquire_judge_hold(session_id: int, body: JudgeHoldIn, request: Request):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        if session.get("status") != "OPEN":
+            raise HTTPException(status_code=409, detail="Session is not open.")
+        now = datetime.now(timezone.utc)
+        closes_at = session.get("signupClosesAt")
+        if closes_at:
+            try:
+                if now > datetime.fromisoformat(str(closes_at).replace("Z", "+00:00")):
+                    raise HTTPException(status_code=409, detail="Signup period has closed.")
+            except ValueError:
+                pass
+        slot = next((ts for ts in session.get("timeSlots", []) if ts["id"] == body.timeSlotId), None)
+        if slot is None:
+            raise HTTPException(status_code=400, detail="Invalid time slot.")
+        raw_holds = session.get("judgeSlotHolds", []) or []
+        holds = active_judge_holds(session, now)
+        if len(holds) != len(raw_holds):
+            session["judgeSlotHolds"] = holds
+            store.save_session(session)
+        judge_cap = int(slot.get("judgeCapacity", 2))
+        judge_taken = sum(
+            1 for su in session.get("signups", [])
+            if su.get("role") == "JUDGE" and su.get("timeSlotId") == body.timeSlotId
+        )
+        base_remaining = max(0, judge_cap - judge_taken)
+        if base_remaining <= 0:
+            raise HTTPException(status_code=409, detail="No judge slots remaining for that time window.")
+        if base_remaining > 1:
+            return {
+                "locked": False,
+                "reason": "multiple_slots_available",
+                "timeSlotId": body.timeSlotId,
+                "judgeRemaining": base_remaining,
+                "expiresAt": None,
+                "remainingSeconds": 0,
+            }
+        slot_holds = [h for h in holds if h.get("timeSlotId") == body.timeSlotId]
+        my_hold = next((h for h in slot_holds if h.get("holdToken") == body.holdToken), None)
+        if my_hold:
+            exp_dt = datetime.fromisoformat(str(my_hold["expiresAt"]).replace("Z", "+00:00"))
+            rem_sec = max(1, int((exp_dt - now).total_seconds()))
+            return {
+                "locked": True,
+                "timeSlotId": body.timeSlotId,
+                "expiresAt": my_hold["expiresAt"],
+                "remainingSeconds": rem_sec,
+                "judgeRemaining": 1,
+            }
+        if slot_holds:
+            raise HTTPException(
+                status_code=409,
+                detail="This last judge slot is currently held by another volunteer completing signup. Please try again shortly.",
+            )
+        expires_at = (now + timedelta(seconds=JUDGE_HOLD_TTL_SECONDS)).isoformat().replace("+00:00", "Z")
+        holds.append({
+            "timeSlotId": body.timeSlotId,
+            "holdToken": body.holdToken,
+            "createdAt": now.isoformat().replace("+00:00", "Z"),
+            "expiresAt": expires_at,
+        })
+        session["judgeSlotHolds"] = holds
+        store.save_session(session)
+        return {
+            "locked": True,
+            "timeSlotId": body.timeSlotId,
+            "expiresAt": expires_at,
+            "remainingSeconds": JUDGE_HOLD_TTL_SECONDS,
+            "judgeRemaining": 1,
+        }
+
+
+@router.post("/{session_id}/judge-holds/release")
+async def release_judge_hold(session_id: int, body: JudgeHoldIn, request: Request):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        session = store.get_session(session_id)
+        if session is None:
+            return {"released": False}
+        holds = active_judge_holds(session)
+        new_holds = [
+            h for h in holds
+            if not (h.get("timeSlotId") == body.timeSlotId and h.get("holdToken") == body.holdToken)
+        ]
+        released = len(new_holds) < len(holds)
+        if released or len(holds) != len(session.get("judgeSlotHolds", []) or []):
+            session["judgeSlotHolds"] = new_holds
+            store.save_session(session)
+        return {"released": released}
 
 
 @router.get("/{session_id}")

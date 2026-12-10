@@ -72,7 +72,31 @@ export async function renderMySignups(container, { user }) {
   });
 }
 
+function getHoldToken() {
+  const KEY = 'tsa_judge_hold_token';
+  try {
+    let tok = sessionStorage.getItem(KEY);
+    if (tok && tok.length >= 8) return tok;
+    tok = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ('hold-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
+    sessionStorage.setItem(KEY, tok);
+    return tok;
+  } catch (_) {
+    return 'hold-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+}
+
+function formatCountdown(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export async function renderJudgeSchedule(container, { user = null, onAuth = null, initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
+  if (container._judgeHoldInterval) { clearInterval(container._judgeHoldInterval); container._judgeHoldInterval = null; }
+  const holdToken = getHoldToken();
   container.innerHTML = '<p>Loading…</p>';
 
   const isAuthed = Boolean(user);
@@ -126,6 +150,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     '<div class="judge-submit-summary">' +
     '<span data-selection-summary>Select one or more judge slots below, then click Submit My Signups.</span>' +
     '<button type="button" class="secondary btn-small judge-clear-selection" data-clear-selection style="display:none;">Clear Selection</button>' +
+    '<span class="judge-hold-timer" data-hold-banner style="display:none;"></span>' +
     '</div>' +
     '<button type="button" class="btn-primary judge-submit-btn" data-submit-signups disabled>Submit My Signups</button>' +
     '</div>'
@@ -233,6 +258,56 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     });
   }
 
+  let handlingHoldExpiry = false;
+  function syncHoldTimers() {
+    const now = Date.now();
+    let earliestMs = null;
+    const expiredKeys = [];
+    for (const [key, item] of selectedSlots.entries()) {
+      if (!item.holdExpiresAt) continue;
+      const expMs = Date.parse(item.holdExpiresAt);
+      if (Number.isNaN(expMs)) continue;
+      const rem = expMs - now;
+      if (rem <= 0) {
+        expiredKeys.push(key);
+      } else {
+        if (earliestMs === null || rem < earliestMs) earliestMs = rem;
+        const badge = container.querySelector(`[data-slot-timer="${CSS.escape ? CSS.escape(key) : key}"]`);
+        if (badge) badge.textContent = `⏱ Held: ${formatCountdown(rem)}`;
+      }
+    }
+    if (expiredKeys.length && !handlingHoldExpiry) {
+      handlingHoldExpiry = true;
+      for (const key of expiredKeys) {
+        selectedSlots.delete(key);
+      }
+      updateSubmitBars();
+      msgDiv.textContent = 'Your 15-minute reservation expired. Please re-select the slot if it is still available.';
+      loadJudgeEvents({ keepMsg: true }).finally(() => { handlingHoldExpiry = false; });
+      return;
+    }
+    const bannerText = earliestMs !== null
+      ? `⏱ Last slot reserved — complete signup within ${formatCountdown(earliestMs)}`
+      : '';
+    container.querySelectorAll('[data-hold-banner]').forEach(el => {
+      el.textContent = bannerText;
+      el.style.display = bannerText ? 'inline-block' : 'none';
+    });
+    const modalTimer = document.getElementById('judge-modal-hold-timer');
+    if (modalTimer) {
+      modalTimer.textContent = bannerText;
+      modalTimer.style.display = bannerText ? 'block' : 'none';
+    }
+  }
+  container._judgeHoldInterval = setInterval(() => {
+    if (!document.body.contains(container)) {
+      clearInterval(container._judgeHoldInterval);
+      container._judgeHoldInterval = null;
+      return;
+    }
+    syncHoldTimers();
+  }, 1000);
+
   async function submitSelectedSlots() {
     const failedMessages = [];
     let succeededCount = 0;
@@ -240,7 +315,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       try {
         await apiPost('/sessions/' + encodeURIComponent(item.sessionId) + '/signups', {
           role: 'JUDGE',
-          timeSlotId: Number(item.slotId)
+          timeSlotId: Number(item.slotId),
+          holdToken
         });
         selectedSlots.delete(key);
         succeededCount += 1;
@@ -253,7 +329,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
 
   // --- Wire clear-selection buttons (once) ---
   container.querySelectorAll('[data-clear-selection]').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
+      await Promise.all([...selectedSlots.values()].filter(i => i.holdExpiresAt).map(i => apiPost('/sessions/' + encodeURIComponent(i.sessionId) + '/judge-holds/release', { timeSlotId: Number(i.slotId), holdToken }).catch(() => {})));
       selectedSlots.clear();
       container.querySelectorAll('[data-select-slot]').forEach(cb => {
         cb.checked = false;
@@ -264,9 +341,14 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           if (label) label.textContent = 'Sign Up';
         }
         const row = cb.closest('.slot-row');
-        if (row) row.classList.remove('slot-selected');
+        if (row) {
+          row.classList.remove('slot-selected');
+          const badge = row.querySelector('.slot-hold-badge');
+          if (badge) badge.remove();
+        }
       });
       updateSubmitBars();
+      syncHoldTimers();
     });
   });
 
@@ -321,6 +403,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     try {
       const params = new URLSearchParams();
       params.set('onlyOpenJudgeSlots', (!isAdmin || onlyOpen) ? 'true' : 'false');
+      params.set('holdToken', holdToken);
       if (eventIdFilter) params.set('eventId', eventIdFilter);
       if (dateFilter) params.set('date', dateFilter);
       if (scheduleFilter) params.set('schedule', scheduleFilter);
@@ -393,12 +476,32 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             `<p>Event: ${esc(s.eventName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
           for (const sl of openSlots) {
             const slotKey = `${s.id}:${sl.id}`;
+            if (sl.heldByMe && sl.holdExpiresAt) {
+              if (!selectedSlots.has(slotKey)) {
+                selectedSlots.set(slotKey, {
+                  sessionId: String(s.id),
+                  slotId: String(sl.id),
+                  stateId: String(s.stateId ?? ev.stateId ?? ''),
+                  sessionName: String(s.name || ev.name || ''),
+                  timeLabel: `${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}`,
+                  room: sl.room ?? '',
+                  holdExpiresAt: sl.holdExpiresAt
+                });
+              } else {
+                selectedSlots.get(slotKey).holdExpiresAt = sl.holdExpiresAt;
+              }
+            }
             const isSelected = selectedSlots.has(slotKey);
             sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}">` +
               '<div class="slot-info">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
               `<span>Room: ${esc(sl.room ?? '')}</span>` +
               `<strong>${sl.judgeRemaining} slot(s) available</strong>` +
+              (isSelected && selectedSlots.get(slotKey)?.holdExpiresAt
+                ? ` <span class="slot-hold-badge" data-slot-timer="${esc(slotKey)}">⏱ Held: ${formatCountdown(Date.parse(selectedSlots.get(slotKey).holdExpiresAt) - Date.now())}</span>`
+                : (sl.heldByOther && !sl.heldByMe && (sl.judgeRemaining ?? 0) === 0
+                  ? ' <span class="slot-held-other">Temporarily held by another volunteer</span>'
+                  : '')) +
               '</div>';
             if ((sl.judgeRemaining ?? 0) > 0) {
               sessionHtml += '<div class="slot-action">' +
@@ -451,32 +554,79 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       resultsDiv.innerHTML = rHtml;
       summaryDiv.textContent = `${filteredEvents.length} event(s) shown · ${totalOpen} open judge slot(s)`;
       if (!keepMsg) msgDiv.textContent = '';
+      updateSubmitBars();
+      syncHoldTimers();
 
-      // Wire slot selection checkboxes (multi-slot selection, no API call)
+      // Wire slot selection checkboxes (multi-slot selection with 15-minute hold lock)
       resultsDiv.querySelectorAll('[data-select-slot]').forEach(cb => {
-        cb.addEventListener('change', () => {
+        cb.addEventListener('change', async () => {
           const key = cb.getAttribute('data-select-slot');
+          const sid = cb.getAttribute('data-signup-session');
+          const slotId = cb.getAttribute('data-slot-id');
           if (cb.checked) {
-            selectedSlots.set(key, {
-              sessionId: cb.getAttribute('data-signup-session'),
-              slotId: cb.getAttribute('data-slot-id'),
-              stateId: cb.getAttribute('data-state-id'),
-              sessionName: cb.getAttribute('data-session-name'),
-              timeLabel: cb.getAttribute('data-time-label'),
-              room: cb.getAttribute('data-room')
-            });
+            cb.disabled = true;
+            try {
+              const res = await apiPost('/sessions/' + encodeURIComponent(sid) + '/judge-holds', { timeSlotId: Number(slotId), holdToken });
+              selectedSlots.set(key, {
+                sessionId: sid,
+                slotId,
+                stateId: cb.getAttribute('data-state-id'),
+                sessionName: cb.getAttribute('data-session-name'),
+                timeLabel: cb.getAttribute('data-time-label'),
+                room: cb.getAttribute('data-room'),
+                holdExpiresAt: res.locked ? res.expiresAt : null
+              });
+              const box = cb.closest('.slot-select-box');
+              if (box) {
+                box.classList.add('selected');
+                const label = box.querySelector('.slot-select-label');
+                if (label) label.textContent = 'Selected';
+              }
+              const row = cb.closest('.slot-row');
+              if (row) {
+                row.classList.add('slot-selected');
+                if (res.locked && res.expiresAt) {
+                  const info = row.querySelector('.slot-info');
+                  if (info && !info.querySelector('.slot-hold-badge')) {
+                    const badge = document.createElement('span');
+                    badge.className = 'slot-hold-badge';
+                    badge.setAttribute('data-slot-timer', key);
+                    badge.textContent = `⏱ Held: ${formatCountdown(Date.parse(res.expiresAt) - Date.now())}`;
+                    info.appendChild(badge);
+                  }
+                }
+              }
+              updateSubmitBars();
+              syncHoldTimers();
+            } catch (err) {
+              cb.checked = false;
+              selectedSlots.delete(key);
+              msgDiv.textContent = err.message || 'Slot is currently held by another volunteer.';
+              await loadJudgeEvents({ keepMsg: true });
+            } finally {
+              cb.disabled = false;
+            }
           } else {
+            const prev = selectedSlots.get(key);
             selectedSlots.delete(key);
+            const box = cb.closest('.slot-select-box');
+            if (box) {
+              box.classList.remove('selected');
+              const label = box.querySelector('.slot-select-label');
+              if (label) label.textContent = 'Sign Up';
+            }
+            const row = cb.closest('.slot-row');
+            if (row) {
+              row.classList.remove('slot-selected');
+              const badge = row.querySelector('.slot-hold-badge');
+              if (badge) badge.remove();
+            }
+            updateSubmitBars();
+            syncHoldTimers();
+            if (prev && prev.holdExpiresAt) {
+              apiPost('/sessions/' + encodeURIComponent(prev.sessionId) + '/judge-holds/release', { timeSlotId: Number(prev.slotId), holdToken }).catch(() => {});
+            }
           }
-          const box = cb.closest('.slot-select-box');
-          if (box) {
-            box.classList.toggle('selected', cb.checked);
-            const label = box.querySelector('.slot-select-label');
-            if (label) label.textContent = cb.checked ? 'Selected' : 'Sign Up';
-          }
-          const row = cb.closest('.slot-row');
-          if (row) row.classList.toggle('slot-selected', cb.checked);
-          updateSubmitBars();
         });
       });
 
@@ -545,6 +695,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           <button type="button" class="judge-modal-close" aria-label="Close">&times;</button>
         </div>
         <p class="judge-modal-context">Selected ${count} judge slot(s): ${esc(items.map(i => i.sessionName).join(', '))}</p>
+        <div id="judge-modal-hold-timer" class="judge-hold-timer" style="display:none;"></div>
         <div class="judge-modal-tabs">
           <button type="button" class="judge-modal-tab active" data-tab="login">Log In</button>
           <button type="button" class="judge-modal-tab" data-tab="register">Create Account</button>

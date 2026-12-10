@@ -596,3 +596,142 @@ def test_public_judge_schedule_auto_approve_and_admin_deny(client: TestClient):
     r = client.get(f"/api/sessions/public?eventId={ev_id}")
     assert r.status_code == 200
     assert r.json()[0]["openJudgeSlots"] == 1
+
+
+def test_judge_last_slot_15min_hold_lock_and_expiry(client: TestClient):
+    # Admin creates state, event, session with 2 judge slots
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.post("/api/states", json={"name": "Texas", "code": "TX"})
+    assert r.status_code == 201
+    tx_id = r.json()["id"]
+
+    r = client.post("/api/events", json={"name": "CAD", "level": "STATE", "stateId": tx_id, "startsAt": "2099-08-01T08:00:00Z", "endsAt": "2099-08-01T18:00:00Z"})
+    assert r.status_code == 201
+    ev_id = r.json()["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": ev_id,
+        "name": "CAD Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Lab 1",
+                "startsAt": "2099-08-01T10:00:00Z",
+                "endsAt": "2099-08-01T12:00:00Z",
+                "capacity": 10,
+                "judgeCapacity": 2,
+            }
+        ],
+    })
+    assert r.status_code == 201
+    sid = r.json()["id"]
+    slot_id = r.json()["timeSlots"][0]["id"]
+
+    r = client.post("/api/admin/users", json={"name": "Judge One", "email": "judge1@tx.local", "password": "password123", "role": "JUDGE", "stateId": tx_id})
+    assert r.status_code == 201
+    r = client.post("/api/admin/users", json={"name": "Judge Two", "email": "judge2@tx.local", "password": "password123", "role": "JUDGE", "stateId": tx_id})
+    assert r.status_code == 201
+
+    # With 2 open slots left, hold request does not lock
+    r = client.post(f"/api/sessions/{sid}/judge-holds", json={"timeSlotId": slot_id, "holdToken": "visitor-a-token"})
+    assert r.status_code == 200
+    assert r.json()["locked"] is False
+
+    # judge1 signs up -> leaves 1 slot remaining
+    login_as(client, "judge1@tx.local", "password123")
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id})
+    assert r.status_code == 201
+    client.post("/api/auth/logout")
+
+    # Visitor A locks the last slot
+    r = client.post(f"/api/sessions/{sid}/judge-holds", json={"timeSlotId": slot_id, "holdToken": "visitor-a-token"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["locked"] is True
+    assert body["expiresAt"]
+    assert 890 <= body["remainingSeconds"] <= 900
+
+    # Visitor B cannot lock the held slot
+    r = client.post(f"/api/sessions/{sid}/judge-holds", json={"timeSlotId": slot_id, "holdToken": "visitor-b-token"})
+    assert r.status_code == 409
+
+    # Public view for Visitor B: slot appears full, no hold leakage
+    r = client.get("/api/sessions/public?onlyOpenJudgeSlots=false&holdToken=visitor-b-token")
+    assert r.status_code == 200
+    s = next(x for x in r.json() if x["id"] == sid)
+    sl = next(x for x in s["timeSlots"] if x["id"] == slot_id)
+    assert sl["judgeRemaining"] == 0
+    assert sl["heldByOther"] is True
+    assert sl["heldByMe"] is False
+    assert "judgeSlotHolds" not in s
+    assert "visitor-a-token" not in str(s)
+
+    # judge2 cannot sign up while slot is held by Visitor A
+    login_as(client, "judge2@tx.local", "password123")
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "holdToken": "visitor-b-token"})
+    assert r.status_code == 409
+    client.post("/api/auth/logout")
+
+    # Public view for Visitor A: heldByMe, remaining 1
+    r = client.get("/api/sessions/public?holdToken=visitor-a-token")
+    assert r.status_code == 200
+    s = next(x for x in r.json() if x["id"] == sid)
+    sl = next(x for x in s["timeSlots"] if x["id"] == slot_id)
+    assert sl["judgeRemaining"] == 1
+    assert sl["heldByMe"] is True
+
+    # Visitor A releases early
+    r = client.post(f"/api/sessions/{sid}/judge-holds/release", json={"timeSlotId": slot_id, "holdToken": "visitor-a-token"})
+    assert r.status_code == 200
+    assert r.json()["released"] is True
+
+    # Visitor A re-locks, then judge2 signs up with that hold token
+    r = client.post(f"/api/sessions/{sid}/judge-holds", json={"timeSlotId": slot_id, "holdToken": "visitor-a-token"})
+    assert r.status_code == 200
+    assert r.json()["locked"] is True
+
+    login_as(client, "judge2@tx.local", "password123")
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "holdToken": "visitor-a-token"})
+    assert r.status_code == 201
+    assert r.json()["approved"] is True
+    client.post("/api/auth/logout")
+
+    login_as(client, "admin@tsa.local", "password")
+
+    # Expired hold pruning: new session with 1 judge slot and an expired hold
+    r = client.post("/api/sessions", json={
+        "eventId": ev_id,
+        "name": "Robotics Final",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Lab 2",
+                "startsAt": "2099-08-01T13:00:00Z",
+                "endsAt": "2099-08-01T15:00:00Z",
+                "capacity": 10,
+                "judgeCapacity": 1,
+            }
+        ],
+    })
+    assert r.status_code == 201
+    sid2 = r.json()["id"]
+    slot_id2 = r.json()["timeSlots"][0]["id"]
+
+    store = client.app.state.store
+    session2 = store.get_session(sid2)
+    session2["judgeSlotHolds"] = [
+        {
+            "timeSlotId": slot_id2,
+            "holdToken": "expired-token",
+            "createdAt": "2020-01-01T00:00:00Z",
+            "expiresAt": "2020-01-01T00:00:00Z",
+        }
+    ]
+    store.save_session(session2)
+    client.post("/api/auth/logout")
+
+    # A fresh visitor can immediately lock the slot (expired hold pruned)
+    r = client.post(f"/api/sessions/{sid2}/judge-holds", json={"timeSlotId": slot_id2, "holdToken": "fresh-token"})
+    assert r.status_code == 200
+    assert r.json()["locked"] is True

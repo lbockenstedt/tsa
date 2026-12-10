@@ -556,3 +556,32 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   gap: 0.25rem;
   margin-bottom: 0.75rem;
 }
+.judge-hold-timer {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid #f59e0b;
+  border-radius: var(--radius);
+  padding: 0.25rem 0.65rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.slot-hold-badge {
+  display: inline-block;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.slot-held-other {
+  display: inline-block;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+}

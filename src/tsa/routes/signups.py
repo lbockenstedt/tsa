@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from tsa.store import JsonStore, utc_now_iso
 from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access, set_session_cookie
 from tsa.services.notifications import send_signup_confirmation, send_judge_approval_request, send_judge_authorization_decision
+from tsa.routes.sessions import active_judge_holds
 from tsa.utils.csv_export import to_csv
 
 router = APIRouter(prefix="/api/sessions", tags=["signups"])
@@ -19,6 +20,7 @@ class SignupIn(BaseModel):
     teamName: Optional[str] = None
     teamMembers: Optional[List[str]] = None
     chapter: Optional[str] = None
+    holdToken: Optional[str] = None
 
     @model_validator(mode="after")
     def validate_team_fields(self) -> "SignupIn":
@@ -94,8 +96,15 @@ async def create_signup(
                 raise HTTPException(status_code=400, detail="Invalid time slot")
             judge_cap = int(slot.get("judgeCapacity", 2))
             judge_taken = sum(1 for s in session.get("signups", []) if s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id)
-            if judge_taken >= judge_cap:
-                raise HTTPException(status_code=409, detail="No judge slots remaining for that time window")
+            holds = active_judge_holds(session)
+            other_holds = sum(1 for h in holds if h.get("timeSlotId") == resolved_slot_id and (not body.holdToken or h.get("holdToken") != body.holdToken))
+            if judge_taken + other_holds >= judge_cap:
+                detail = (
+                    "This last judge slot is currently held by another volunteer"
+                    if judge_taken < judge_cap and other_holds > 0
+                    else "No judge slots remaining for that time window"
+                )
+                raise HTTPException(status_code=409, detail=detail)
 
         db_user = store.get_user(user["sub"])
         approved = False
@@ -157,6 +166,11 @@ async def create_signup(
             "createdAt": utc_now_iso(),
         }
         session["signups"] = session.get("signups", []) + [signup]
+        if body.role == "JUDGE":
+            session["judgeSlotHolds"] = [
+                h for h in holds
+                if not (h.get("timeSlotId") == resolved_slot_id and body.holdToken and h.get("holdToken") == body.holdToken)
+            ]
         store.save_session(session)
         send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role)
         if cookie_needs_refresh:
