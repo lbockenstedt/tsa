@@ -16,7 +16,7 @@ LOG="/var/log/tsa-update-restart.log"
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [restart] $*" | tee -a "$LOG" 2>/dev/null || true; }
 
-git_repo() { git -c "safe.directory=${REPO_DIR}" -C "$REPO_DIR" "$@"; }
+git_repo() { GIT_TERMINAL_PROMPT=0 git -c "safe.directory=${REPO_DIR}" -C "$REPO_DIR" "$@"; }
 
 # Re-exec under transient systemd unit if systemd-run is available and not yet guarded
 if [ -z "${TSA_RESTART_GUARD:-}" ] && command -v systemd-run >/dev/null 2>&1; then

@@ -62,7 +62,7 @@ MAINT_END_HOUR=3
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [watchdog] $*" | tee -a "$WATCHDOG_LOG" 2>/dev/null || true; }
 
-git_repo() { git -c "safe.directory=${REPO_DIR}" -C "$REPO_DIR" "$@"; }
+git_repo() { GIT_TERMINAL_PROMPT=0 git -c "safe.directory=${REPO_DIR}" -C "$REPO_DIR" "$@"; }
 
 in_maintenance_window() {
   local h
@@ -169,23 +169,24 @@ if [ -d "$REPO_DIR/.git" ]; then
     br=$(git_repo rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
     [ "$br" = "HEAD" ] && br="main"
     if ! git_repo fetch --quiet origin "$br"; then
-      log "ERROR: git fetch failed for branch $br"
-    fi
-    remote_commit=$(git_repo rev-parse "origin/$br" 2>/dev/null || true)
-    if [ -z "$current_commit" ] || [ -z "$remote_commit" ]; then
-      log "WARNING: unable to resolve git commits (local=${current_commit:-empty} remote=${remote_commit:-empty}) — keeping sentinel"
-    elif [ "$current_commit" != "$remote_commit" ]; then
-      log "update available local=${current_commit:0:8} remote=${remote_commit:0:8} br=${br}"
-      # Ensure sentinel exists so tsa-update-restart knows a force was requested
-      echo "force $(date +%s)" > "$FORCE_SENTINEL" 2>/dev/null || true
-      if [ -x /usr/local/bin/tsa-update-restart ]; then
-        # Invoke synchronously — tsa-update-restart self-detaches via systemd-run --no-block
-        /usr/local/bin/tsa-update-restart
-        log "invoked tsa-update-restart (self-detached)"
+      log "ERROR: git fetch failed for branch $br — skipping update check (keeping sentinel if set)"
+    else
+      remote_commit=$(git_repo rev-parse "origin/$br" 2>/dev/null || true)
+      if [ -z "$current_commit" ] || [ -z "$remote_commit" ]; then
+        log "WARNING: unable to resolve git commits (local=${current_commit:-empty} remote=${remote_commit:-empty}) — keeping sentinel"
+      elif [ "$current_commit" != "$remote_commit" ]; then
+        log "update available local=${current_commit:0:8} remote=${remote_commit:0:8} br=${br}"
+        # Ensure sentinel exists so tsa-update-restart knows a force was requested
+        echo "force $(date +%s)" > "$FORCE_SENTINEL" 2>/dev/null || true
+        if [ -x /usr/local/bin/tsa-update-restart ]; then
+          # Invoke synchronously — tsa-update-restart self-detaches via systemd-run --no-block
+          /usr/local/bin/tsa-update-restart
+          log "invoked tsa-update-restart (self-detached)"
+        fi
+      elif force_requested; then
+        log "force requested but already at latest commit (${current_commit:0:8}) — clearing sentinel"
+        rm -f "$FORCE_SENTINEL" 2>/dev/null || true
       fi
-    elif force_requested; then
-      log "force requested but already at latest commit (${current_commit:0:8}) — clearing sentinel"
-      rm -f "$FORCE_SENTINEL" 2>/dev/null || true
     fi
   fi
 fi
