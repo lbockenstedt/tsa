@@ -387,9 +387,81 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
   padding: 0.45rem 0;
   border-bottom: 1px dashed var(--border);
+}
+.slot-row.slot-selected {
+  background: rgba(0, 82, 155, 0.08);
+  border-radius: 4px;
+}
+.slot-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+.slot-action {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.slot-select-box {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.8rem;
+  border: 2px solid var(--tsa-blue);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--tsa-blue);
+  font-family: var(--font-head);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  user-select: none;
+}
+.slot-select-box input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--tsa-blue);
+  cursor: pointer;
+}
+.slot-select-box.selected {
+  border-color: var(--tsa-blue);
+  border-left: 5px solid var(--tsa-red);
+  background: var(--tsa-blue);
+  color: #fff;
+}
+.judge-submit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--tsa-red);
+  border-radius: 4px;
+  background: #fff;
+}
+.judge-submit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
 }
 .btn-small {
   padding: 0.3rem 0.65rem;

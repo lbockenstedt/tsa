@@ -78,6 +78,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   const isAuthed = Boolean(user);
   const isAdmin = Boolean(user && user.role === 'ADMIN');
 
+  // --- Multi-slot selection state (persists across filter changes) ---
+  const selectedSlots = new Map();
+
   // --- Fetch data (public endpoints when logged out) ---
   let events, allSignups, assignments;
   if (isAuthed) {
@@ -118,7 +121,18 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '</div></div>';
   html += '<div id="judge-results-summary" class="judge-results-summary"></div>';
   html += '<div id="judge-search-msg"></div>';
+  const submitBarHtml = (id) => (
+    `<div id="${id}" class="judge-submit-bar">` +
+    '<div class="judge-submit-summary">' +
+    '<span data-selection-summary>Select one or more judge slots below, then click Submit My Signups.</span>' +
+    '<button type="button" class="secondary btn-small judge-clear-selection" data-clear-selection style="display:none;">Clear Selection</button>' +
+    '</div>' +
+    '<button type="button" class="btn-primary judge-submit-btn" data-submit-signups disabled>Submit My Signups</button>' +
+    '</div>'
+  );
+  html += submitBarHtml('judge-submit-bar-top');
   html += '<div id="judge-search-results"></div>';
+  html += submitBarHtml('judge-submit-bar-bottom');
 
   // --- Section 2: My Judge Signups & Assigned Schedule (authed only) ---
   if (isAuthed) {
@@ -201,6 +215,83 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   async function refreshJudgeSections(notice = '') {
     await renderJudgeSchedule(container, { user, onAuth, ...currentFilterState(), initialNotice: notice });
   }
+
+  // --- Submit bar state sync ---
+  function updateSubmitBars() {
+    const count = selectedSlots.size;
+    container.querySelectorAll('[data-selection-summary]').forEach(span => {
+      span.textContent = count === 0
+        ? 'Select one or more judge slots below, then click Submit My Signups.'
+        : `${count} slot(s) selected for signup`;
+    });
+    container.querySelectorAll('[data-clear-selection]').forEach(btn => {
+      btn.style.display = count > 0 ? 'inline-block' : 'none';
+    });
+    container.querySelectorAll('[data-submit-signups]').forEach(btn => {
+      btn.disabled = count === 0;
+      btn.textContent = count > 0 ? `Submit My Signups (${count})` : 'Submit My Signups';
+    });
+  }
+
+  async function submitSelectedSlots() {
+    const failedMessages = [];
+    let succeededCount = 0;
+    for (const [key, item] of [...selectedSlots.entries()]) {
+      try {
+        await apiPost('/sessions/' + encodeURIComponent(item.sessionId) + '/signups', {
+          role: 'JUDGE',
+          timeSlotId: Number(item.slotId)
+        });
+        selectedSlots.delete(key);
+        succeededCount += 1;
+      } catch (err) {
+        failedMessages.push(item.sessionName + ': ' + (err.message || String(err)));
+      }
+    }
+    return { succeededCount, failedMessages };
+  }
+
+  // --- Wire clear-selection buttons (once) ---
+  container.querySelectorAll('[data-clear-selection]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedSlots.clear();
+      container.querySelectorAll('[data-select-slot]').forEach(cb => {
+        cb.checked = false;
+        const box = cb.closest('.slot-select-box');
+        if (box) {
+          box.classList.remove('selected');
+          const label = box.querySelector('.slot-select-label');
+          if (label) label.textContent = 'Sign Up';
+        }
+        const row = cb.closest('.slot-row');
+        if (row) row.classList.remove('slot-selected');
+      });
+      updateSubmitBars();
+    });
+  });
+
+  // --- Wire submit buttons (top & bottom, once) ---
+  container.querySelectorAll('[data-submit-signups]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (selectedSlots.size === 0) return;
+      if (!isAuthed) {
+        openAuthModal([...selectedSlots.values()]);
+        return;
+      }
+      container.querySelectorAll('[data-submit-signups]').forEach(b => { b.disabled = true; });
+      msgDiv.textContent = 'Submitting signups…';
+      try {
+        const { succeededCount, failedMessages } = await submitSelectedSlots();
+        const notice = failedMessages.length
+          ? `${succeededCount} succeeded; Failed: ${failedMessages.join('; ')}`
+          : `Signed up & approved for ${succeededCount} slot(s)!`;
+        await refreshJudgeSections(notice);
+      } catch (err) {
+        msgDiv.textContent = 'Submit failed: ' + (err.message || String(err));
+        updateSubmitBars();
+      }
+    });
+  });
 
   // --- Wire print button ---
   const printBtn = container.querySelector('#print-schedule-btn');
@@ -301,16 +392,27 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           sessionHtml += `<div class="search-result-card"><h3>${esc(s.name)}</h3>` +
             `<p>Event: ${esc(s.eventName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
           for (const sl of openSlots) {
-            sessionHtml += '<div class="slot-row">' +
-              `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span> ` +
-              `<span>Room: ${esc(sl.room ?? '')}</span> ` +
-              `<strong>${sl.judgeRemaining} slot(s) available</strong>`;
+            const slotKey = `${s.id}:${sl.id}`;
+            const isSelected = selectedSlots.has(slotKey);
+            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}">` +
+              '<div class="slot-info">' +
+              `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
+              `<span>Room: ${esc(sl.room ?? '')}</span>` +
+              `<strong>${sl.judgeRemaining} slot(s) available</strong>` +
+              '</div>';
             if ((sl.judgeRemaining ?? 0) > 0) {
-              sessionHtml +=
-                `<button class="btn-primary" data-signup-session="${esc(String(s.id))}" ` +
+              sessionHtml += '<div class="slot-action">' +
+                `<label class="slot-select-box${isSelected ? ' selected' : ''}">` +
+                `<input type="checkbox" data-select-slot="${esc(slotKey)}" ` +
+                `data-signup-session="${esc(String(s.id))}" ` +
                 `data-slot-id="${esc(String(sl.id))}" ` +
                 `data-state-id="${esc(String(s.stateId ?? ev.stateId ?? ''))}" ` +
-                `data-session-name="${esc(String(s.name || ev.name || ''))}">Sign Up for This Slot</button>`;
+                `data-session-name="${esc(String(s.name || ev.name || ''))}" ` +
+                `data-time-label="${esc(fmtDate(sl.startsAt) + ' – ' + fmtDate(sl.endsAt))}" ` +
+                `data-room="${esc(sl.room ?? '')}" ` +
+                `${isSelected ? 'checked' : ''}>` +
+                `<span class="slot-select-label">${isSelected ? 'Selected' : 'Sign Up'}</span>` +
+                '</label></div>';
             }
             sessionHtml += '</div>';
             if (isAdmin) {
@@ -350,26 +452,31 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       summaryDiv.textContent = `${filteredEvents.length} event(s) shown · ${totalOpen} open judge slot(s)`;
       if (!keepMsg) msgDiv.textContent = '';
 
-      // Wire sign-up buttons (auth modal when logged out)
-      resultsDiv.querySelectorAll('[data-signup-session]').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const sid = btn.getAttribute('data-signup-session');
-          const slotId = btn.getAttribute('data-slot-id');
-          const stateId = btn.getAttribute('data-state-id');
-          const sessionName = btn.getAttribute('data-session-name');
-          if (!isAuthed) {
-            openAuthModal({ sessionId: sid, slotId, stateId, sessionName });
-            return;
-          }
-          try {
-            await apiPost('/sessions/' + encodeURIComponent(sid) + '/signups', {
-              role: 'JUDGE',
-              timeSlotId: Number(slotId)
+      // Wire slot selection checkboxes (multi-slot selection, no API call)
+      resultsDiv.querySelectorAll('[data-select-slot]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const key = cb.getAttribute('data-select-slot');
+          if (cb.checked) {
+            selectedSlots.set(key, {
+              sessionId: cb.getAttribute('data-signup-session'),
+              slotId: cb.getAttribute('data-slot-id'),
+              stateId: cb.getAttribute('data-state-id'),
+              sessionName: cb.getAttribute('data-session-name'),
+              timeLabel: cb.getAttribute('data-time-label'),
+              room: cb.getAttribute('data-room')
             });
-            await refreshJudgeSections('Signed up & approved!');
-          } catch (err) {
-            msgDiv.textContent = 'Sign up failed: ' + (err.message || String(err));
+          } else {
+            selectedSlots.delete(key);
           }
+          const box = cb.closest('.slot-select-box');
+          if (box) {
+            box.classList.toggle('selected', cb.checked);
+            const label = box.querySelector('.slot-select-label');
+            if (label) label.textContent = cb.checked ? 'Selected' : 'Sign Up';
+          }
+          const row = cb.closest('.slot-row');
+          if (row) row.classList.toggle('slot-selected', cb.checked);
+          updateSubmitBars();
         });
       });
 
@@ -421,9 +528,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   await loadJudgeEvents({ keepMsg: Boolean(initialNotice) });
 
   // --- Frictionless auth modal for logged-out visitors ---
-  function openAuthModal({ sessionId, slotId, stateId, sessionName }) {
+  function openAuthModal(items) {
     const existing = document.getElementById('judge-auth-modal');
     if (existing) existing.remove();
+
+    const count = items.length;
+    const firstStateId = (items.find(i => i.stateId) || {}).stateId || '';
 
     const backdrop = document.createElement('div');
     backdrop.id = 'judge-auth-modal';
@@ -434,7 +544,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           <h3 id="judge-modal-title">Sign Up to Judge</h3>
           <button type="button" class="judge-modal-close" aria-label="Close">&times;</button>
         </div>
-        <p class="judge-modal-context">Selected slot: ${esc(sessionName)}</p>
+        <p class="judge-modal-context">Selected ${count} judge slot(s): ${esc(items.map(i => i.sessionName).join(', '))}</p>
         <div class="judge-modal-tabs">
           <button type="button" class="judge-modal-tab active" data-tab="login">Log In</button>
           <button type="button" class="judge-modal-tab" data-tab="register">Create Account</button>
@@ -511,29 +621,27 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     const completeAuth = async (authedUser) => {
       user = authedUser;
       if (onAuth) onAuth(authedUser, { rerender: false });
-      try {
-        await apiPost('/sessions/' + encodeURIComponent(sessionId) + '/signups', {
-          role: 'JUDGE',
-          timeSlotId: Number(slotId)
-        });
+      const { succeededCount, failedMessages } = await submitSelectedSlots();
+      if (failedMessages.length === 0) {
         backdrop.remove();
         if (onAuth) {
           onAuth(authedUser, {
             rerender: true,
             ...currentFilterState(),
-            initialNotice: 'Signed up & approved for ' + sessionName + '!'
+            initialNotice: `Signed up & approved for ${succeededCount} slot(s)!`
           });
         } else {
           await renderJudgeSchedule(container, {
             user: authedUser,
             onAuth,
             ...currentFilterState(),
-            initialNotice: 'Signed up & approved for ' + sessionName + '!'
+            initialNotice: `Signed up & approved for ${succeededCount} slot(s)!`
           });
         }
-      } catch (err) {
+      } else {
         authCompleted = authedUser;
-        showError('Sign up failed: ' + (err.message || String(err)));
+        updateSubmitBars();
+        showError(`${succeededCount ? succeededCount + ' succeeded; ' : ''}Failed: ${failedMessages.join('; ')}`);
       }
     };
 
@@ -560,7 +668,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           email: backdrop.querySelector('#modal-reg-email').value,
           password: backdrop.querySelector('#modal-reg-password').value,
           role: 'JUDGE',
-          stateId: stateId ? Number(stateId) : undefined,
+          stateId: firstStateId ? Number(firstStateId) : undefined,
           requestJudge: true,
           chapter: backdrop.querySelector('#modal-reg-chapter').value || undefined
         });
