@@ -88,7 +88,9 @@ def set_session_cookie(response: Response, user: dict) -> str:
         "email": user["email"],
         "name": user["name"],
         "role": user["role"],
-        "stateId": user.get("stateId")
+        "stateId": user.get("stateId"),
+        "organizationId": user.get("organizationId"),
+        "organizationName": user.get("organizationName")
     }
     token = sign_session(payload)
     response.set_cookie(

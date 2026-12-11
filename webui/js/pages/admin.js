@@ -393,3 +393,139 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     }
   });
 }
+
+export async function renderAdminOrganizations(container, { user }) {
+  if (!user || user.role !== 'ADMIN') {
+    container.innerHTML = '<p>Access denied.</p>';
+    return;
+  }
+
+  const [orgs, events, states] = await Promise.all([
+    apiGet('/organizations'),
+    apiGet('/events'),
+    user.isSuperAdmin ? apiGet('/states') : Promise.resolve([{ id: user.stateId, name: user.stateName, code: '' }]),
+  ]);
+
+  const publicEvents = events.filter(e => (e.category || 'PUBLIC') === 'PUBLIC');
+
+  const stateField = user.isSuperAdmin
+    ? `<label for="org-state">State:</label>
+       <select id="org-state">${states.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`
+    : `<input type="hidden" id="org-state" value="${esc(String(user.stateId))}">`;
+
+  const checklistHtml = (stateId) => publicEvents
+    .filter(ev => String(ev.stateId) === String(stateId))
+    .map(ev => `<label><input type="checkbox" value="${ev.id}"> ${esc(ev.name)}</label>`)
+    .join('') || '<p class="muted">No public events for this state.</p>';
+
+  const initialStateId = user.isSuperAdmin ? (states[0]?.id ?? '') : (user.stateId ?? '');
+
+  container.innerHTML = `
+    <h2>Organizations &amp; Filtered Event Links</h2>
+    <div class="card">
+      <form id="create-org-form">
+        ${stateField}
+        <input type="text" id="org-name" placeholder="Organization name (e.g. Acme Engineering)" required>
+        <div id="org-event-checklist" class="org-event-checklist">${checklistHtml(initialStateId)}</div>
+        <button type="submit">Create Organization &amp; Generate URL</button>
+        <div id="org-form-msg"></div>
+      </form>
+    </div>
+    <div id="org-list">
+      ${orgs.map(org => `
+        <div class="org-card">
+          <h3>${esc(org.name)}</h3> <span>${esc(org.stateName || '')}</span>
+          <div class="org-url-row">
+            <input type="text" readonly value="${esc(window.location.origin + org.sharePath)}" data-org-url="${org.id}">
+            <button type="button" class="secondary btn-small" data-copy-org="${org.id}">Copy Link</button>
+            <a class="btn-small" href="${esc(org.sharePath)}">Open</a>
+          </div>
+          <div class="org-event-checklist">
+            ${publicEvents
+              .filter(ev => String(ev.stateId) === String(org.stateId))
+              .map(ev => `<label><input type="checkbox" data-edit-org-event="${org.id}" value="${ev.id}" ${(org.allowedEventIds || []).includes(ev.id) ? 'checked' : ''}> ${esc(ev.name)}</label>`)
+              .join('')}
+          </div>
+          <button type="button" class="btn-small" data-save-org="${org.id}">Save Allowed Events</button>
+          <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  const stateSelect = document.getElementById('org-state');
+  if (stateSelect && stateSelect.tagName === 'SELECT') {
+    if (states.length === 0) {
+      const checklist = document.getElementById('org-event-checklist');
+      if (checklist) {
+        checklist.innerHTML = '<p class="muted">No states are configured yet — add a state before creating an organization.</p>';
+      }
+      stateSelect.innerHTML = '<option value="">No states available</option>';
+      stateSelect.disabled = true;
+    }
+    stateSelect.addEventListener('change', () => {
+      const checklist = document.getElementById('org-event-checklist');
+      if (checklist) checklist.innerHTML = checklistHtml(stateSelect.value);
+    });
+  }
+
+  document.getElementById('create-org-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('org-form-msg');
+    const stateId = Number(document.getElementById('org-state').value);
+    const name = document.getElementById('org-name').value;
+    const allowedEventIds = Array.from(document.querySelectorAll('#org-event-checklist input[type="checkbox"]:checked'))
+      .map(cb => Number(cb.value));
+    try {
+      await apiPost('/organizations', { stateId, name, allowedEventIds });
+      renderAdminOrganizations(container, { user });
+    } catch (error) {
+      msg.textContent = `Failed to create organization: ${error.message}`;
+    }
+  });
+
+  document.querySelectorAll('[data-copy-org]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const orgId = button.getAttribute('data-copy-org');
+      const input = container.querySelector(`[data-org-url="${orgId}"]`);
+      const url = input.value;
+      try {
+        await navigator.clipboard?.writeText(url);
+        button.textContent = 'Copied!';
+      } catch (_) {
+        input.select();
+        button.textContent = 'Selected — press Ctrl/Cmd+C';
+      }
+      setTimeout(() => { button.textContent = 'Copy Link'; }, 2000);
+    });
+  });
+
+  document.querySelectorAll('[data-save-org]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const orgId = button.getAttribute('data-save-org');
+      const allowedEventIds = Array.from(
+        container.querySelectorAll(`[data-edit-org-event="${orgId}"]:checked`)
+      ).map(cb => Number(cb.value));
+      try {
+        await apiPatch(`/organizations/${orgId}`, { allowedEventIds });
+        button.textContent = 'Saved!';
+        setTimeout(() => { button.textContent = 'Save Allowed Events'; }, 2000);
+      } catch (error) {
+        button.textContent = `Failed: ${error.message}`;
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-delete-org]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const orgId = button.getAttribute('data-delete-org');
+      if (!confirm('Delete this organization and its share URL?')) return;
+      try {
+        await apiDelete(`/organizations/${orgId}`);
+        renderAdminOrganizations(container, { user });
+      } catch (error) {
+        button.textContent = `Failed: ${error.message}`;
+      }
+    });
+  });
+}

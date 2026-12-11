@@ -54,8 +54,8 @@ class JsonStore:
     def next_id(self, kind: str) -> int:
         with self.transaction():
             counters_path = self.data_dir / "counters.json"
-            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0})
-            counters[kind] += 1
+            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0})
+            counters[kind] = counters.get(kind, 0) + 1
             self._write_json(counters_path, counters)
             return counters[kind]
 
@@ -155,6 +155,45 @@ class JsonStore:
                 shutil.rmtree(self.data_dir / "sessions" / event_dir.name / f"event_{event_id}", ignore_errors=True)
                 return True
         return False
+
+    def list_organizations(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        orgs = self._read_json(self.data_dir / "organizations.json", [])
+        if state_id is not None:
+            orgs = [o for o in orgs if o.get("stateId") == state_id]
+        return sorted(orgs, key=lambda o: str(o.get("name") or "").lower())
+
+    def get_organization(self, org_id: int) -> Optional[Dict[str, Any]]:
+        for org in self._read_json(self.data_dir / "organizations.json", []):
+            if org.get("id") == org_id:
+                return org
+        return None
+
+    def find_organization_by_token(self, token: str) -> Optional[Dict[str, Any]]:
+        tok = (token or "").strip()
+        if not tok:
+            return None
+        for org in self._read_json(self.data_dir / "organizations.json", []):
+            candidate = str(org.get("token") or "")
+            if candidate and candidate == tok:
+                return org
+        return None
+
+    def save_organization(self, org: Dict[str, Any]) -> Dict[str, Any]:
+        if "id" not in org:
+            org["id"] = self.next_id("organization")
+        orgs = self._read_json(self.data_dir / "organizations.json", [])
+        orgs = [o for o in orgs if o.get("id") != org["id"]]
+        orgs.append(org)
+        self._write_json(self.data_dir / "organizations.json", orgs)
+        return org
+
+    def delete_organization(self, org_id: int) -> bool:
+        orgs = self._read_json(self.data_dir / "organizations.json", [])
+        new_orgs = [o for o in orgs if o.get("id") != org_id]
+        if len(new_orgs) == len(orgs):
+            return False
+        self._write_json(self.data_dir / "organizations.json", new_orgs)
+        return True
 
     def list_sessions(self, state_id: Optional[int] = None, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
         sessions = []

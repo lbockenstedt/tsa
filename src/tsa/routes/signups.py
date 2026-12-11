@@ -25,6 +25,7 @@ class SignupIn(BaseModel):
     chapter: Optional[str] = None
     holdToken: Optional[str] = None
     phone: Optional[str] = None
+    orgToken: Optional[str] = None
 
     @field_validator("phone")
     @classmethod
@@ -84,6 +85,28 @@ async def create_signup(
         if not session:
             raise HTTPException(status_code=404, detail="Session not found")
         assert_state_access(user, session["stateId"])
+        event = store.get_event(session["eventId"])
+        if ((event or {}).get("category") or "PUBLIC") != "PUBLIC" and user.get("role") != "ADMIN":
+            raise HTTPException(status_code=403, detail="This event is restricted to administrators")
+        db_user = store.get_user(user["sub"])
+        cookie_needs_refresh = False
+        link_org = None
+        if body.orgToken and body.orgToken.strip():
+            link_org = store.find_organization_by_token(body.orgToken.strip())
+            if not link_org:
+                raise HTTPException(status_code=400, detail="Invalid organization link")
+            if db_user["role"] != "ADMIN" and db_user.get("organizationId") is None:
+                db_user["organizationId"] = link_org["id"]
+                db_user["organizationName"] = link_org["name"]
+                db_user["chapter"] = db_user.get("chapter") or link_org["name"]
+                cookie_needs_refresh = True
+                store.save_user(db_user)
+        user_org = None
+        if db_user["role"] != "ADMIN" and db_user.get("organizationId") is not None:
+            user_org = store.get_organization(db_user["organizationId"])
+            allowed_ids = set(user_org.get("allowedEventIds", [])) if user_org else set()
+            if session["eventId"] not in allowed_ids:
+                raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list")
         if session["status"] != "OPEN":
             raise HTTPException(status_code=409, detail="Session is not open")
         if datetime.now(timezone.utc) > datetime.fromisoformat(session["signupClosesAt"].replace("Z", "+00:00")):
@@ -120,7 +143,6 @@ async def create_signup(
                 )
                 raise HTTPException(status_code=409, detail=detail)
 
-        db_user = store.get_user(user["sub"])
         approved = False
 
         if body.role == "COMPETITOR":
@@ -151,10 +173,8 @@ async def create_signup(
                 raise HTTPException(status_code=409, detail=detail)
             approved = True
 
-        cookie_needs_refresh = False
         if body.role == "JUDGE":
             approved = True
-            cookie_needs_refresh = False
             if db_user["role"] != "ADMIN":
                 if db_user.get("role") != "JUDGE":
                     db_user["role"] = "JUDGE"
@@ -167,6 +187,7 @@ async def create_signup(
                     db_user["phone"] = body.phone
                 store.save_user(db_user)
 
+        effective_chapter = body.chapter or (user_org["name"] if user_org else (link_org["name"] if link_org else db_user.get("chapter")))
         signup_id = store.next_id("signup")
         signup = {
             "id": signup_id,
@@ -178,7 +199,8 @@ async def create_signup(
             "isTeam": body.isTeam,
             "teamName": body.teamName,
             "teamMembers": body.teamMembers,
-            "chapter": body.chapter,
+            "chapter": effective_chapter,
+            "organizationId": user_org["id"] if user_org else (link_org["id"] if link_org else None),
             "phone": body.phone or db_user.get("phone"),
             "createdAt": utc_now_iso(),
         }

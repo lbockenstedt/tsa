@@ -6,7 +6,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
-from tsa.auth import assert_state_access, require_auth, is_super_admin, require_role
+from tsa.auth import assert_state_access, get_current_user, require_auth, is_super_admin, require_role
 from tsa.store import JsonStore
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -109,6 +109,7 @@ def _enrich_summary(session: dict, events: list, states: list, hold_token: Optio
         **session,
         "eventName": ev.get("name", ""),
         "eventLevel": ev.get("level", ""),
+        "eventCategory": ev.get("category") or "PUBLIC",
         "stateName": st.get("name", ""),
         "signupCount": len(session.get("signups", [])),
         "slotCount": len(session.get("timeSlots", [])),
@@ -128,6 +129,7 @@ def _public_session_summary(session: dict, events: list, states: list, hold_toke
         "stateId": summary.get("stateId"),
         "eventName": summary.get("eventName", ""),
         "eventLevel": summary.get("eventLevel", ""),
+        "eventCategory": summary.get("eventCategory") or "PUBLIC",
         "stateName": summary.get("stateName", ""),
         "name": summary.get("name", ""),
         "description": summary.get("description", ""),
@@ -142,6 +144,17 @@ def _public_session_summary(session: dict, events: list, states: list, hold_toke
         "availableJudgeSlots": [{k: sl.get(k) for k in slot_keys} for sl in summary.get("availableJudgeSlots", [])],
         "openJudgeSlots": summary.get("openJudgeSlots", 0),
     }
+
+
+def _org_allowed_event_ids(store: JsonStore, user: dict) -> Optional[set[int]]:
+    if user.get("role") == "ADMIN":
+        return None
+    db_user = store.get_user(user["sub"])
+    org_id = (db_user or {}).get("organizationId") or user.get("organizationId")
+    if org_id is None:
+        return None
+    org = store.get_organization(org_id)
+    return set(org.get("allowedEventIds", [])) if org else set()
 
 
 def _slot_matches_schedule(slot: dict, date_filter: Optional[str], schedule_filter: Optional[str]) -> bool:
@@ -241,7 +254,15 @@ async def list_sessions(
         sessions = [s for s in sessions if s.get("sessionType") == sessionType]
 
     events = store.list_events()
+    events_by_id = {e["id"]: e for e in events}
     states = store.list_states()
+
+    if user.get("role") != "ADMIN":
+        sessions = [s for s in sessions if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC"]
+        allowed_ids = _org_allowed_event_ids(store, user)
+        if allowed_ids is not None:
+            sessions = [s for s in sessions if s.get("eventId") in allowed_ids]
+
     enriched = [_enrich_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
     if q:
@@ -285,6 +306,7 @@ async def list_public_sessions(
     date: Optional[str] = Query(None),
     schedule: Optional[str] = Query(None),
     holdToken: Optional[str] = Query(None),
+    orgToken: Optional[str] = Query(None),
 ):
     store: JsonStore = request.app.state.store
     sessions = store.list_sessions(state_id=stateId, event_id=eventId)
@@ -297,7 +319,17 @@ async def list_public_sessions(
         sessions = [s for s in sessions if s.get("sessionType") == sessionType]
 
     events = store.list_events()
+    events_by_id = {e["id"]: e for e in events}
     states = store.list_states()
+
+    sessions = [s for s in sessions if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC"]
+    if orgToken and orgToken.strip():
+        org = store.find_organization_by_token(orgToken.strip())
+        if not org:
+            raise HTTPException(status_code=404, detail="Invalid organization link.")
+        allowed_ids = set(org.get("allowedEventIds", []))
+        sessions = [s for s in sessions if s.get("stateId") == org["stateId"] and s.get("eventId") in allowed_ids]
+
     enriched = [_public_session_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
     if q:
@@ -320,6 +352,11 @@ async def acquire_judge_hold(session_id: int, body: JudgeHoldIn, request: Reques
         session = store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found.")
+        ev = store.get_event(session.get("eventId"))
+        if ((ev or {}).get("category") or "PUBLIC") != "PUBLIC":
+            current_user = await get_current_user(request)
+            if not current_user or current_user.get("role") != "ADMIN":
+                raise HTTPException(status_code=403, detail="This event is restricted to administrators.")
         if session.get("status") != "OPEN":
             raise HTTPException(status_code=409, detail="Session is not open.")
         now = datetime.now(timezone.utc)
@@ -419,6 +456,13 @@ async def get_session(session_id: int, request: Request, user: dict = Depends(re
     assert_state_access(user, session["stateId"])
 
     events = store.list_events()
+    ev = next((e for e in events if e["id"] == session.get("eventId")), {})
+    if user.get("role") != "ADMIN":
+        if (ev.get("category") or "PUBLIC") != "PUBLIC":
+            raise HTTPException(status_code=403, detail="This event is restricted to administrators.")
+        allowed_ids = _org_allowed_event_ids(store, user)
+        if allowed_ids is not None and session.get("eventId") not in allowed_ids:
+            raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list.")
     states = store.list_states()
     users = {u["id"]: u for u in store.list_users()}
 

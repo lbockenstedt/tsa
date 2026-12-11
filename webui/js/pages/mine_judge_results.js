@@ -109,13 +109,26 @@ function attachPhoneAutoFormat(inputEl) {
   });
 }
 
-export async function renderJudgeSchedule(container, { user = null, onAuth = null, initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
+export async function renderJudgeSchedule(container, { user = null, onAuth = null, orgToken = '', initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
   if (container._judgeHoldInterval) { clearInterval(container._judgeHoldInterval); container._judgeHoldInterval = null; }
   const holdToken = getHoldToken();
   container.innerHTML = '<p>Loading…</p>';
 
   const isAuthed = Boolean(user);
   const isAdmin = Boolean(user && user.role === 'ADMIN');
+
+  // --- Resolve organization context (invite link token or user's org) ---
+  let orgInfo = null;
+  if (orgToken) {
+    try {
+      orgInfo = await apiGet('/organizations/by-token/' + encodeURIComponent(orgToken));
+    } catch (_) {
+      container.innerHTML = '<div class="card"><h2>Organization Link Not Found</h2><p class="error">This organization judge signup link is invalid or no longer active.</p><p><a href="#/judge">Browse public Judge Schedule</a></p></div>';
+      return;
+    }
+  } else if (user && user.organizationName) {
+    orgInfo = { id: user.organizationId, name: user.organizationName };
+  }
 
   // --- Multi-slot selection state (persists across filter changes) ---
   const selectedSlots = new Map();
@@ -129,7 +142,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       apiGet('/sessions/me/assignments')
     ]);
   } else {
-    events = await apiGet('/events/public');
+    const eventsUrl = orgToken ? '/events/public?orgToken=' + encodeURIComponent(orgToken) : '/events/public';
+    events = await apiGet(eventsUrl);
     allSignups = [];
     assignments = { asJudge: [] };
   }
@@ -139,6 +153,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   // --- Section 1: Find & Sign Up to Judge an Event ---
   let html = '';
   html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
+  if (orgInfo) {
+    html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing events available for this organization.</div>`;
+  }
   html += '<div class="judge-filter-bar"><div class="judge-filter-grid">';
   html += '<div class="judge-filter-field"><label for="judge-event-search">Event Search</label>' +
     `<input type="search" id="judge-event-search" placeholder="Search by event name, level, session, or location..." value="${esc(initialQuery)}"></div>`;
@@ -245,6 +262,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
 
   function currentFilterState() {
     return {
+      orgToken,
       initialQuery: searchInput.value,
       initialEventId: eventSelect.value,
       initialDate: scheduleDate.value,
@@ -342,7 +360,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           role: 'JUDGE',
           timeSlotId: Number(item.slotId),
           holdToken,
-          ...(phone ? { phone } : {})
+          ...(phone ? { phone } : {}),
+          ...(orgToken ? { orgToken } : {}),
+          ...(orgInfo?.name ? { chapter: orgInfo.name } : {})
         });
         selectedSlots.delete(key);
         succeededCount += 1;
@@ -437,6 +457,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       const params = new URLSearchParams();
       params.set('onlyOpenJudgeSlots', (!isAdmin || onlyOpen) ? 'true' : 'false');
       params.set('holdToken', holdToken);
+      if (!isAuthed && orgToken) params.set('orgToken', orgToken);
       if (eventIdFilter) params.set('eventId', eventIdFilter);
       if (dateFilter) params.set('date', dateFilter);
       if (scheduleFilter) params.set('schedule', scheduleFilter);
@@ -574,7 +595,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           ? `<span class="judge-badge-open">${eventOpenCount} open judge slot(s)</span>`
           : '<span class="judge-badge-none">No open judge slots</span>';
         rHtml += '<div class="judge-event-group">';
-        rHtml += '<div class="judge-event-header"><h3>' + esc(ev.name) + '</h3>' +
+        rHtml += '<div class="judge-event-header"><h3>' + esc(ev.name) +
+          (isAdmin && (ev.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : '') +
+          '</h3>' +
           `<div class="judge-event-meta">${esc(ev.level || '')}${ev.stateName ? ' · ' + esc(ev.stateName) : ''}` +
           `${ev.location ? ' · ' + esc(ev.location) : ''}</div>${badge}</div>`;
         rHtml += sessionHtml || '<p class="judge-event-empty">No open judge slots for this event right now.</p>';
@@ -764,7 +787,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             <div class="form-group"><label for="modal-reg-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
             <div class="form-group">
               <label for="modal-reg-chapter">School / Organization (optional)</label>
-              <input type="text" id="modal-reg-chapter">
+              <input type="text" id="modal-reg-chapter" value="${esc(orgInfo ? orgInfo.name : '')}"${orgInfo ? ' readonly' : ''}>
+              ${orgInfo ? '<span class="hint">Auto-filled from your organization invite link.</span>' : ''}
             </div>
             <p class="subtle">Judges are automatically approved. An admin can review the schedule and deny approval if needed.</p>
             <button type="submit" class="btn-primary">Create Account &amp; Sign Up</button>
@@ -882,7 +906,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           role: 'JUDGE',
           stateId: firstStateId ? Number(firstStateId) : undefined,
           requestJudge: true,
-          chapter: backdrop.querySelector('#modal-reg-chapter').value || undefined,
+          orgToken: orgToken || undefined,
+          chapter: (orgInfo ? orgInfo.name : backdrop.querySelector('#modal-reg-chapter').value) || undefined,
           phone: regPhone
         });
         await completeAuth(authedUser, regPhone);

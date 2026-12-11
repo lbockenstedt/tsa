@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.encoders import jsonable_encoder
 from tsa.store import JsonStore
 from tsa.config import get_settings
-from tsa.routes import auth, states, events, sessions, session_ops, admin, signups
+from tsa.routes import auth, states, events, sessions, session_ops, admin, signups, organizations
 
 BOOT_ID = secrets.token_hex(8)
 
@@ -41,6 +41,7 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
     app.include_router(session_ops.router)
     app.include_router(sessions.router)
     app.include_router(admin.router)
+    app.include_router(organizations.router)
 
     webui_dir = Path(__file__).resolve().parents[2] / "webui"
     if (webui_dir / "js").is_dir():

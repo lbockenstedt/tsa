@@ -16,6 +16,7 @@ class EventCreateIn(BaseModel):
     location: str = ""
     startsAt: str
     endsAt: str
+    category: Literal["PUBLIC", "RESTRICTED"] = "PUBLIC"
 
 
 class EventUpdateIn(BaseModel):
@@ -25,6 +26,18 @@ class EventUpdateIn(BaseModel):
     location: Optional[str] = None
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
+    category: Optional[Literal["PUBLIC", "RESTRICTED"]] = None
+
+
+def _allowed_org_event_ids(store: JsonStore, user: Dict[str, Any]) -> Optional[set[int]]:
+    if user.get("role") == "ADMIN":
+        return None
+    db_user = store.get_user(user["sub"])
+    org_id = (db_user or {}).get("organizationId") or user.get("organizationId")
+    if org_id is None:
+        return None
+    org = store.get_organization(org_id)
+    return set(org.get("allowedEventIds", [])) if org else set()
 
 
 @router.get("", response_model=List[Dict[str, Any]])
@@ -47,6 +60,14 @@ async def list_events(
     if level:
         events = [e for e in events if e.get("level") == level]
 
+    if user.get("role") != "ADMIN":
+        events = [e for e in events if (e.get("category") or "PUBLIC") == "PUBLIC"]
+    allowed_ids = _allowed_org_event_ids(store, user)
+    if allowed_ids is not None:
+        events = [e for e in events if e["id"] in allowed_ids]
+    for event in events:
+        event["category"] = event.get("category") or "PUBLIC"
+
     states = {s["id"]: s["name"] for s in store.list_states()}
     for event in events:
         event["stateName"] = states.get(event["stateId"], "Unknown")
@@ -59,13 +80,23 @@ async def list_events(
 async def list_public_events(
     request: Request,
     stateId: Optional[int] = Query(None),
-    level: Optional[str] = Query(None)
+    level: Optional[str] = Query(None),
+    orgToken: Optional[str] = Query(None)
 ):
     store: JsonStore = request.app.state.store
 
     events = store.list_events(state_id=stateId)
     if level:
         events = [e for e in events if e.get("level") == level]
+
+    events = [e for e in events if (e.get("category") or "PUBLIC") == "PUBLIC"]
+
+    if orgToken and orgToken.strip():
+        org = store.find_organization_by_token(orgToken.strip())
+        if not org:
+            raise HTTPException(404, "Invalid organization link")
+        allowed_ids = set(org.get("allowedEventIds", []))
+        events = [e for e in events if e.get("stateId") == org["stateId"] and e["id"] in allowed_ids]
 
     states = {s["id"]: s["name"] for s in store.list_states()}
     public_events = []
@@ -80,6 +111,7 @@ async def list_public_events(
             "location": event.get("location", ""),
             "startsAt": event.get("startsAt"),
             "endsAt": event.get("endsAt"),
+            "category": event.get("category") or "PUBLIC",
             "sessionCount": len(store.list_sessions(state_id=event.get("stateId"), event_id=event["id"])),
         })
 
@@ -98,6 +130,14 @@ async def get_event(
     if not event:
         raise HTTPException(404, "Event not found")
     assert_state_access(user, event["stateId"])
+
+    event["category"] = event.get("category") or "PUBLIC"
+    if user.get("role") != "ADMIN":
+        if event["category"] != "PUBLIC":
+            raise HTTPException(403, "This event is restricted to administrators")
+        allowed_ids = _allowed_org_event_ids(store, user)
+        if allowed_ids is not None and event["id"] not in allowed_ids:
+            raise HTTPException(403, "Access denied: event is not in your organization's allowed list")
 
     event["stateName"] = next((s["name"] for s in store.list_states() if s["id"] == event["stateId"]), "Unknown")
     event["sessions"] = [
@@ -150,6 +190,7 @@ async def create_event(
         "location": body.location,
         "startsAt": body.startsAt,
         "endsAt": body.endsAt,
+        "category": body.category,
         "createdAt": utc_now_iso()
     }
 

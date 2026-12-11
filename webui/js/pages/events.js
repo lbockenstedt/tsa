@@ -55,9 +55,13 @@ export async function renderEvents(container, { user, navigate }) {
       `;
     }).join('');
 
+    const catBadge = (event.category || 'PUBLIC') === 'RESTRICTED'
+      ? '<span class="badge restricted">Restricted (Admin Only)</span>'
+      : '<span class="badge">Public</span>';
+
     return `
       <div class="event-card">
-        <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
+        <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
         <p>Location: ${esc(event.location)}</p>
         <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
         ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
@@ -97,8 +101,8 @@ export async function renderEvents(container, { user, navigate }) {
     });
   });
 
-  document.getElementById('new-event-btn').addEventListener('click', () => navigate('#/admin/event-new'));
-  document.getElementById('new-session-btn').addEventListener('click', () => navigate('#/admin/session-new'));
+  document.getElementById('new-event-btn')?.addEventListener('click', () => navigate('#/admin/event-new'));
+  document.getElementById('new-session-btn')?.addEventListener('click', () => navigate('#/admin/session-new'));
 
   function filterEvents() {
     const searchQuery = document.getElementById('session-search').value.toLowerCase();
@@ -147,9 +151,13 @@ export async function renderEvents(container, { user, navigate }) {
           `;
         }).join('');
 
+      const catBadge = (event.category || 'PUBLIC') === 'RESTRICTED'
+        ? '<span class="badge restricted">Restricted (Admin Only)</span>'
+        : '<span class="badge">Public</span>';
+
       return `
         <div class="event-card">
-          <h3>${esc(event.name)} (${levelLabel(event.level)})</h3>
+          <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
           <p>Location: ${esc(event.location)}</p>
           <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
           ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
@@ -179,6 +187,11 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
         <option value="CHAPTER">Chapter Event</option>
         <option value="NATIONAL">National Event</option>
       </select>
+      <label for="event-category">Event Category:</label>
+      <select id="event-category" required>
+        <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
+        <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
+      </select>
       <label for="event-location">Location:</label>
       <input type="text" id="event-location" required>
       <label for="event-description">Description:</label>
@@ -199,6 +212,7 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
     const stateId = document.getElementById('state-id').value;
     const name = document.getElementById('event-name').value;
     const level = document.getElementById('event-level').value;
+    const category = document.getElementById('event-category').value;
     const location = document.getElementById('event-location').value;
     const description = document.getElementById('event-description').value;
     const startsVal = document.getElementById('event-starts').value;
@@ -208,6 +222,7 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
       stateId: Number(stateId),
       name,
       level,
+      category,
       location,
       description,
       startsAt: toIsoLocal(startsVal),

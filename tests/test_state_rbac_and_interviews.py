@@ -828,3 +828,230 @@ def test_judge_phone_validation_storage_and_admin_visibility(client: TestClient)
     r = client.get("/api/sessions/public")
     assert r.status_code == 200
     assert "555-444-1234" not in r.text
+
+
+def test_event_categories_restricted_and_org_filtered_urls(client: TestClient):
+    login_as(client, "admin@tsa.local", "password")
+
+    # Create state Florida
+    r = client.post("/api/states", json={"name": "Florida", "code": "FL"})
+    assert r.status_code == 201
+    fl_id = r.json()["id"]
+
+    # Create 3 events in FL
+    r = client.post("/api/events", json={
+        "name": "Public Alpha",
+        "level": "STATE",
+        "stateId": fl_id,
+        "category": "PUBLIC",
+        "startsAt": "2099-10-01T08:00:00Z",
+        "endsAt": "2099-10-01T18:00:00Z",
+    })
+    assert r.status_code == 201
+    alpha_id = r.json()["id"]
+
+    r = client.post("/api/events", json={
+        "name": "Public Beta",
+        "level": "STATE",
+        "stateId": fl_id,
+        "category": "PUBLIC",
+        "startsAt": "2099-10-02T08:00:00Z",
+        "endsAt": "2099-10-02T18:00:00Z",
+    })
+    assert r.status_code == 201
+    beta_id = r.json()["id"]
+
+    r = client.post("/api/events", json={
+        "name": "Admin Secret",
+        "level": "STATE",
+        "stateId": fl_id,
+        "category": "RESTRICTED",
+        "startsAt": "2099-10-03T08:00:00Z",
+        "endsAt": "2099-10-03T18:00:00Z",
+    })
+    assert r.status_code == 201
+    restricted_id = r.json()["id"]
+
+    # Create judge sessions for each event
+    r = client.post("/api/sessions", json={
+        "eventId": alpha_id,
+        "name": "Alpha Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {"room": "Room A", "startsAt": "2099-10-01T09:00:00Z", "endsAt": "2099-10-01T12:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    alpha_sid = r.json()["id"]
+    alpha_slot = r.json()["timeSlots"][0]["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": beta_id,
+        "name": "Beta Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {"room": "Room B", "startsAt": "2099-10-02T09:00:00Z", "endsAt": "2099-10-02T12:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    beta_sid = r.json()["id"]
+    beta_slot = r.json()["timeSlots"][0]["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": restricted_id,
+        "name": "Secret Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {"room": "Room C", "startsAt": "2099-10-03T09:00:00Z", "endsAt": "2099-10-03T12:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    restricted_sid = r.json()["id"]
+    restricted_slot = r.json()["timeSlots"][0]["id"]
+
+    # Create regular judge
+    r = client.post("/api/admin/users", json={
+        "name": "Free Judge",
+        "email": "free.judge@fl.local",
+        "password": "password123",
+        "role": "JUDGE",
+        "stateId": fl_id,
+    })
+    assert r.status_code == 201
+
+    # --- Anonymous access checks ---
+    client.post("/api/auth/logout")
+
+    r = client.get("/api/events/public")
+    assert r.status_code == 200
+    names = [e["name"] for e in r.json()]
+    assert "Public Alpha" in names
+    assert "Public Beta" in names
+    assert "Admin Secret" not in names
+
+    r = client.get("/api/sessions/public")
+    assert r.status_code == 200
+    snames = [s["name"] for s in r.json()]
+    assert "Alpha Judging" in snames
+    assert "Beta Judging" in snames
+    assert "Secret Judging" not in snames
+
+    r = client.post(f"/api/sessions/{restricted_sid}/judge-holds", json={"timeSlotId": restricted_slot, "holdToken": "anon-tok"})
+    assert r.status_code == 403
+
+    # --- Regular judge (free.judge@fl.local) checks ---
+    login_as(client, "free.judge@fl.local", "password123")
+
+    r = client.get("/api/events")
+    assert r.status_code == 200
+    enames = [e["name"] for e in r.json()]
+    assert "Admin Secret" not in enames
+
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    ssnames = [s["name"] for s in r.json()]
+    assert "Secret Judging" not in ssnames
+
+    r = client.get(f"/api/events/{restricted_id}")
+    assert r.status_code == 403
+
+    r = client.get(f"/api/sessions/{restricted_sid}")
+    assert r.status_code == 403
+
+    r = client.post(f"/api/sessions/{restricted_sid}/signups", json={"role": "JUDGE", "timeSlotId": restricted_slot, "phone": "555-444-1234"})
+    assert r.status_code == 403
+
+    # --- Admin checks ---
+    client.post("/api/auth/logout")
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.get("/api/events")
+    assert r.status_code == 200
+    anames = [e["name"] for e in r.json()]
+    assert "Admin Secret" in anames
+
+    r = client.post(f"/api/sessions/{restricted_sid}/signups", json={"role": "JUDGE", "timeSlotId": restricted_slot, "phone": "555-444-1234"})
+    assert r.status_code == 201
+
+    # Org with restricted event -> 400
+    r = client.post("/api/organizations", json={"name": "Bad Org", "stateId": fl_id, "allowedEventIds": [restricted_id]})
+    assert r.status_code == 400
+
+    # Org with public event -> 201
+    r = client.post("/api/organizations", json={"name": "Acme Corp", "stateId": fl_id, "allowedEventIds": [alpha_id]})
+    assert r.status_code == 201
+    org_id = r.json()["id"]
+    token = r.json()["token"]
+    assert r.json()["sharePath"] == f"/#/judge/org/{token}"
+
+    # --- Anonymous org token checks ---
+    client.post("/api/auth/logout")
+
+    r = client.get(f"/api/organizations/by-token/{token}")
+    assert r.status_code == 200
+    assert r.json()["name"] == "Acme Corp"
+
+    r = client.get(f"/api/events/public?orgToken={token}")
+    assert r.status_code == 200
+    onames = [e["name"] for e in r.json()]
+    assert onames == ["Public Alpha"]
+
+    r = client.get(f"/api/sessions/public?orgToken={token}")
+    assert r.status_code == 200
+    osnames = [s["name"] for s in r.json()]
+    assert osnames == ["Alpha Judging"]
+
+    # --- Register via org link ---
+    r = client.post("/api/auth/register", json={
+        "email": "acme.judge@fl.local",
+        "password": "password123",
+        "name": "Acme Judge",
+        "role": "JUDGE",
+        "phone": "555-444-1234",
+        "orgToken": token,
+    })
+    assert r.status_code == 201
+    assert r.json()["chapter"] == "Acme Corp"
+    assert r.json()["organizationId"] == org_id
+    assert r.json()["organizationName"] == "Acme Corp"
+
+    # Sign up for alpha_sid -> 201
+    r = client.post(f"/api/sessions/{alpha_sid}/signups", json={"role": "JUDGE", "timeSlotId": alpha_slot, "phone": "555-444-1234"})
+    assert r.status_code == 201
+    assert r.json()["chapter"] == "Acme Corp"
+
+    # Sign up for beta_sid -> 403
+    r = client.post(f"/api/sessions/{beta_sid}/signups", json={"role": "JUDGE", "timeSlotId": beta_slot, "phone": "555-444-1234"})
+    assert r.status_code == 403
+
+    # --- Acme judge generic endpoints ---
+    client.post("/api/auth/logout")
+    login_as(client, "acme.judge@fl.local", "password123")
+
+    r = client.get("/api/events")
+    assert r.status_code == 200
+    ge_names = [e["name"] for e in r.json()]
+    assert ge_names == ["Public Alpha"]
+
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    gs_names = [s["name"] for s in r.json()]
+    assert gs_names == ["Alpha Judging"]
+
+    # --- Admin expands org allowed events ---
+    client.post("/api/auth/logout")
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.patch(f"/api/organizations/{org_id}", json={"allowedEventIds": [alpha_id, beta_id]})
+    assert r.status_code == 200
+
+    # --- Acme judge now sees both public events ---
+    client.post("/api/auth/logout")
+    login_as(client, "acme.judge@fl.local", "password123")
+
+    r = client.get("/api/events")
+    assert r.status_code == 200
+    final_names = [e["name"] for e in r.json()]
+    assert "Public Alpha" in final_names
+    assert "Public Beta" in final_names
+    assert "Admin Secret" not in final_names

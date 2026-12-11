@@ -37,7 +37,9 @@ def _public_user(u: dict, state_name: str | None = None) -> dict:
         "isSuperAdmin": u["role"] == "ADMIN" and u.get("stateId") is None,
         "judgeRequested": bool(u.get("judgeRequested", False)),
         "chapter": u.get("chapter"),
-        "phone": u.get("phone")
+        "phone": u.get("phone"),
+        "organizationId": u.get("organizationId"),
+        "organizationName": u.get("organizationName")
     }
 
 
@@ -50,6 +52,7 @@ class RegisterIn(BaseModel):
     stateId: int | None = None
     role: str | None = None
     phone: str | None = None
+    orgToken: str | None = None
 
     @field_validator('email')
     @classmethod
@@ -82,6 +85,11 @@ async def register(request: Request, response: Response, body: RegisterIn):
         existing_user = store.find_user_by_email(email)
         if existing_user:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists")
+        org = None
+        if body.orgToken and body.orgToken.strip():
+            org = store.find_organization_by_token(body.orgToken.strip())
+            if not org:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid organization link")
         if body.stateId is not None:
             state = store.get_state(body.stateId)
             if not state:
@@ -93,9 +101,11 @@ async def register(request: Request, response: Response, body: RegisterIn):
             "passwordHash": hash_password(body.password),
             "name": body.name,
             "role": "JUDGE" if judge_requested else "COMPETITOR",
-            "stateId": body.stateId,
+            "stateId": org["stateId"] if org else body.stateId,
             "judgeRequested": False,
-            "chapter": (body.chapter or "").strip() or None,
+            "chapter": org["name"] if org else ((body.chapter or "").strip() or None),
+            "organizationId": org["id"] if org else None,
+            "organizationName": org["name"] if org else None,
             "phone": body.phone,
             "createdAt": utc_now_iso()
         }
@@ -135,7 +145,7 @@ async def get_me(request: Request, response: Response, user: dict = Depends(requ
     db_user = store.get_user(user["sub"])
     if not db_user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    if db_user["role"] != user["role"] or db_user.get("stateId") != user.get("stateId"):
+    if db_user["role"] != user["role"] or db_user.get("stateId") != user.get("stateId") or db_user.get("organizationId") != user.get("organizationId"):
         set_session_cookie(response, db_user)
     state_name = store.get_state(db_user["stateId"])["name"] if db_user.get("stateId") else None
     return _public_user(db_user, state_name)

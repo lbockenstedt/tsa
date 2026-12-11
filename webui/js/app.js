@@ -3,7 +3,7 @@ import { renderLogin, renderRegister } from './pages/auth.js';
 import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/events.js';
 import { renderSessionDetail } from './pages/session_detail.js';
 import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
-import { renderAdminStates, renderAdminUsers, renderAdminSystem } from './pages/admin.js';
+import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations } from './pages/admin.js';
 
 let currentUser = null;
 let pendingJudgeOpts = null;
@@ -43,7 +43,7 @@ function render() {
   const app = document.getElementById('app');
   app.innerHTML = '';
 
-  if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge') {
+  if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge' && !path.startsWith('judge/org/')) {
     navigate('login');
     return;
   }
@@ -72,6 +72,7 @@ function render() {
         <a href="#/admin/event-new">New Event</a>
         <a href="#/admin/session-new">New Session</a>
         <a href="#/admin/users">Users</a>
+        <a href="#/admin/orgs">Organizations</a>
       `;
     }
 
@@ -161,6 +162,13 @@ function render() {
         run(() => renderAdminStates(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/system')) {
         run(() => renderAdminSystem(mainView, { user: currentUser }));
+      } else if (path.startsWith('judge/org/')) {
+        const orgToken = decodeURIComponent(path.slice('judge/org/'.length));
+        const opts = pendingJudgeOpts || {};
+        pendingJudgeOpts = null;
+        run(() => renderJudgeSchedule(mainView, { user: currentUser, onAuth: onJudgeAuth, orgToken, ...opts }));
+      } else if (path === 'admin/orgs') {
+        run(() => renderAdminOrganizations(mainView, { user: currentUser }));
       } else {
         navigate(currentUser ? 'events' : 'login');
       }
