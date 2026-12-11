@@ -735,3 +735,96 @@ def test_judge_last_slot_15min_hold_lock_and_expiry(client: TestClient):
     r = client.post(f"/api/sessions/{sid2}/judge-holds", json={"timeSlotId": slot_id2, "holdToken": "fresh-token"})
     assert r.status_code == 200
     assert r.json()["locked"] is True
+
+
+def test_judge_phone_validation_storage_and_admin_visibility(client: TestClient):
+    login_as(client, "admin@tsa.local", "password")
+
+    r = client.post("/api/states", json={"name": "Ohio", "code": "OH"})
+    assert r.status_code == 201
+    oh_id = r.json()["id"]
+
+    r = client.post("/api/events", json={
+        "name": "Robotics",
+        "level": "STATE",
+        "stateId": oh_id,
+        "startsAt": "2099-09-01T08:00:00Z",
+        "endsAt": "2099-09-01T18:00:00Z"
+    })
+    assert r.status_code == 201
+    ev_id = r.json()["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": ev_id,
+        "name": "Robotics Judging",
+        "sessionType": "COMPETITION",
+        "timeSlots": [
+            {
+                "room": "Lab 1",
+                "startsAt": "2099-09-01T10:00:00Z",
+                "endsAt": "2099-09-01T12:00:00Z",
+                "capacity": 10,
+                "judgeCapacity": 2,
+            }
+        ],
+    })
+    assert r.status_code == 201
+    sid = r.json()["id"]
+    slot_id = r.json()["timeSlots"][0]["id"]
+    client.post("/api/auth/logout")
+
+    # Invalid phone formats on register -> 422
+    for i, bad_phone in enumerate(["5554441234", "(555) 444-1234", "555-44-1234", "abc-def-ghij", ""]):
+        r = client.post("/api/auth/register", json={
+            "email": f"bad{i}@oh.local",
+            "password": "password123",
+            "name": "Bad Phone",
+            "phone": bad_phone,
+        })
+        assert r.status_code == 400, f"expected 400 for phone {bad_phone!r}"
+        assert "555-444-1234" in str(r.json())
+
+    # Valid register with phone -> 201, phone echoed back
+    r = client.post("/api/auth/register", json={
+        "email": "oh.judge@oh.local",
+        "password": "password123",
+        "name": "Ohio Judge",
+        "role": "JUDGE",
+        "stateId": oh_id,
+        "phone": "555-444-1234",
+    })
+    assert r.status_code == 201
+    assert r.json()["phone"] == "555-444-1234"
+
+    r = client.get("/api/auth/me")
+    assert r.status_code == 200
+    assert r.json()["phone"] == "555-444-1234"
+
+    # Invalid phone on signup -> 422
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555.444.1234"})
+    assert r.status_code == 400
+    assert "555-444-1234" in str(r.json())
+
+    # Valid signup with phone -> 201, phone echoed back
+    r = client.post(f"/api/sessions/{sid}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-444-1234"})
+    assert r.status_code == 201
+    assert r.json()["phone"] == "555-444-1234"
+    client.post("/api/auth/logout")
+
+    # Admin visibility: session list shows judge phone; CSV export includes it
+    login_as(client, "admin@tsa.local", "password")
+    r = client.get(f"/api/sessions?eventId={ev_id}")
+    assert r.status_code == 200
+    s = next(x for x in r.json() if x["id"] == sid)
+    assert s["judgeSignups"][0]["userPhone"] == "555-444-1234"
+
+    r = client.get(f"/api/sessions/{sid}/signups/export.csv")
+    assert r.status_code == 200
+    assert "Phone" in r.text
+    assert "555-444-1234" in r.text
+    client.post("/api/auth/logout")
+
+    # Public sessions must not leak phone PII
+    r = client.get("/api/sessions/public")
+    assert r.status_code == 200
+    assert "555-444-1234" not in r.text

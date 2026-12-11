@@ -62,6 +62,10 @@ export function renderRegister(container, { onAuth, navigate }) {
           <input type="text" id="chapter" name="chapter">
         </div>
         <div class="form-group">
+          <label for="phone">Telephone Number</label>
+          <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12">
+        </div>
+        <div class="form-group">
           <label for="role">I want to…</label>
           <select id="role" name="role" required>
             <option value="COMPETITOR">Compete (individual or team captain)</option>
@@ -85,10 +89,25 @@ export function renderRegister(container, { onAuth, navigate }) {
   const form = document.getElementById('registerForm');
   const roleSelect = document.getElementById('role');
   const judgeNote = document.getElementById('judgeNote');
+  const phoneInput = document.getElementById('phone');
 
+  const PHONE_REGEX = /^\d{3}-\d{3}-\d{4}$/;
+  phoneInput.addEventListener('input', () => {
+    const digits = phoneInput.value.replace(/\D/g, '').slice(0, 10);
+    let formatted = digits;
+    if (digits.length > 6) formatted = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+    else if (digits.length > 3) formatted = `${digits.slice(0, 3)}-${digits.slice(3)}`;
+    if (phoneInput.value !== formatted) phoneInput.value = formatted;
+  });
+
+  const syncPhoneRequired = () => {
+    phoneInput.required = roleSelect.value === 'JUDGE';
+  };
   roleSelect.addEventListener('change', () => {
     judgeNote.style.display = roleSelect.value === 'JUDGE' ? 'block' : 'none';
+    syncPhoneRequired();
   });
+  syncPhoneRequired();
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -97,9 +116,18 @@ export function renderRegister(container, { onAuth, navigate }) {
     const password = form.password.value;
     const chapter = form.chapter.value;
     const role = roleSelect.value;
+    const phoneVal = phoneInput.value.trim();
+
+    if (role === 'JUDGE' || phoneVal !== '') {
+      if (!PHONE_REGEX.test(phoneVal)) {
+        const errorDiv = document.getElementById('error');
+        errorDiv.textContent = 'Please enter a valid telephone number formatted as 555-444-1234.';
+        return;
+      }
+    }
 
     try {
-      const user = await apiPost('/auth/register', { email, password, name, requestJudge: role === 'JUDGE', chapter: chapter || undefined });
+      const user = await apiPost('/auth/register', { email, password, name, requestJudge: role === 'JUDGE', chapter: chapter || undefined, phone: phoneVal || undefined });
       onAuth(user);
       navigate('/events');
     } catch (error) {

@@ -94,6 +94,21 @@ function formatCountdown(ms) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const PHONE_REGEX = /^\d{3}-\d{3}-\d{4}$/;
+function formatPhoneValue(raw) {
+  const digits = String(raw || '').replace(/\D/g, '').slice(0, 10);
+  if (digits.length > 6) return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  if (digits.length > 3) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  return digits;
+}
+function attachPhoneAutoFormat(inputEl) {
+  if (!inputEl) return;
+  inputEl.addEventListener('input', () => {
+    const formatted = formatPhoneValue(inputEl.value);
+    if (inputEl.value !== formatted) inputEl.value = formatted;
+  });
+}
+
 export async function renderJudgeSchedule(container, { user = null, onAuth = null, initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
   if (container._judgeHoldInterval) { clearInterval(container._judgeHoldInterval); container._judgeHoldInterval = null; }
   const holdToken = getHoldToken();
@@ -152,6 +167,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     '<button type="button" class="secondary btn-small judge-clear-selection" data-clear-selection style="display:none;">Clear Selection</button>' +
     '<span class="judge-hold-timer" data-hold-banner style="display:none;"></span>' +
     '</div>' +
+    (isAuthed ? `<label class="judge-phone-inline"><span>Phone</span><input type="tel" data-judge-phone placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" value="${esc(user?.phone || '')}"></label>` : '') +
     '<button type="button" class="btn-primary judge-submit-btn" data-submit-signups disabled>Submit My Signups</button>' +
     '</div>'
   );
@@ -308,7 +324,16 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     syncHoldTimers();
   }, 1000);
 
-  async function submitSelectedSlots() {
+  // --- Wire phone auto-format + sync across top & bottom inputs ---
+  const phoneInputs = [...container.querySelectorAll('[data-judge-phone]')];
+  phoneInputs.forEach(inp => {
+    attachPhoneAutoFormat(inp);
+    inp.addEventListener('input', () => {
+      phoneInputs.forEach(other => { if (other !== inp) other.value = inp.value; });
+    });
+  });
+
+  async function submitSelectedSlots(phone = '') {
     const failedMessages = [];
     let succeededCount = 0;
     for (const [key, item] of [...selectedSlots.entries()]) {
@@ -316,7 +341,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         await apiPost('/sessions/' + encodeURIComponent(item.sessionId) + '/signups', {
           role: 'JUDGE',
           timeSlotId: Number(item.slotId),
-          holdToken
+          holdToken,
+          ...(phone ? { phone } : {})
         });
         selectedSlots.delete(key);
         succeededCount += 1;
@@ -360,10 +386,17 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         openAuthModal([...selectedSlots.values()]);
         return;
       }
+      const phoneInput = container.querySelector('[data-judge-phone]');
+      const phoneVal = phoneInput?.value.trim() || '';
+      if (!PHONE_REGEX.test(phoneVal)) {
+        msgDiv.textContent = 'Please enter a valid telephone number formatted as 555-444-1234.';
+        if (phoneInput) phoneInput.focus();
+        return;
+      }
       container.querySelectorAll('[data-submit-signups]').forEach(b => { b.disabled = true; });
       msgDiv.textContent = 'Submitting signups…';
       try {
-        const { succeededCount, failedMessages } = await submitSelectedSlots();
+        const { succeededCount, failedMessages } = await submitSelectedSlots(phoneVal);
         const notice = failedMessages.length
           ? `${succeededCount} succeeded; Failed: ${failedMessages.join('; ')}`
           : `Signed up & approved for ${succeededCount} slot(s)!`;
@@ -524,7 +557,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 sessionHtml += '<div class="judge-admin-signups">';
                 for (const js of slotJudges) {
                   sessionHtml += '<div class="judge-admin-signup-row">' +
-                    `<span>${esc(js.userName || js.userEmail)}</span> ` +
+                    `<span>${esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''}</span> ` +
                     `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span> ` +
                     `<button class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
                     `data-deny-signup="${esc(String(js.id))}">Deny Approval</button>` +
@@ -710,6 +743,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <label for="modal-login-password">Password</label>
               <input type="password" id="modal-login-password" required>
             </div>
+            <div class="form-group"><label for="modal-login-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-login-phone" placeholder="555-444-1234 (required if not on file)" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12"></div>
             <button type="submit" class="btn-primary">Log In &amp; Sign Up</button>
           </form>
         </div>
@@ -727,6 +761,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <label for="modal-reg-password">Password</label>
               <input type="password" id="modal-reg-password" minlength="8" required>
             </div>
+            <div class="form-group"><label for="modal-reg-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
             <div class="form-group">
               <label for="modal-reg-chapter">School / Organization (optional)</label>
               <input type="text" id="modal-reg-chapter">
@@ -742,6 +777,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
 
     const errorBox = backdrop.querySelector('#judge-modal-error');
     let authCompleted = null;
+
+    attachPhoneAutoFormat(backdrop.querySelector('#modal-login-phone'));
+    attachPhoneAutoFormat(backdrop.querySelector('#modal-reg-phone'));
 
     const showError = (message) => {
       errorBox.textContent = message || '';
@@ -769,10 +807,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       });
     });
 
-    const completeAuth = async (authedUser) => {
+    const completeAuth = async (authedUser, phone) => {
       user = authedUser;
       if (onAuth) onAuth(authedUser, { rerender: false });
-      const { succeededCount, failedMessages } = await submitSelectedSlots();
+      const { succeededCount, failedMessages } = await submitSelectedSlots(phone);
       if (failedMessages.length === 0) {
         backdrop.remove();
         if (onAuth) {
@@ -799,12 +837,30 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     backdrop.querySelector('#judge-modal-login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       showError('');
+      const typedPhone = backdrop.querySelector('#modal-login-phone').value.trim();
+      if (typedPhone && !PHONE_REGEX.test(typedPhone)) {
+        showError('Telephone number must be formatted as 555-444-1234.');
+        return;
+      }
       try {
-        const authedUser = await apiPost('/auth/login', {
-          email: backdrop.querySelector('#modal-login-email').value,
-          password: backdrop.querySelector('#modal-login-password').value
-        });
-        await completeAuth(authedUser);
+        let authedUser;
+        if (!authCompleted) {
+          authedUser = await apiPost('/auth/login', {
+            email: backdrop.querySelector('#modal-login-email').value,
+            password: backdrop.querySelector('#modal-login-password').value
+          });
+        } else {
+          authedUser = authCompleted;
+        }
+        const effectivePhone = typedPhone || authedUser.phone || '';
+        if (!PHONE_REGEX.test(effectivePhone)) {
+          authCompleted = authedUser;
+          if (onAuth) onAuth(authedUser, { rerender: false });
+          showError('Please enter your telephone number formatted as 555-444-1234 to complete judge signup.');
+          backdrop.querySelector('#modal-login-phone').focus();
+          return;
+        }
+        await completeAuth(authedUser, effectivePhone);
       } catch (err) {
         showError(err.message || 'Log in failed');
       }
@@ -813,6 +869,11 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     backdrop.querySelector('#judge-modal-register-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       showError('');
+      const regPhone = backdrop.querySelector('#modal-reg-phone').value.trim();
+      if (!PHONE_REGEX.test(regPhone)) {
+        showError('Please enter a valid telephone number formatted as 555-444-1234.');
+        return;
+      }
       try {
         const authedUser = await apiPost('/auth/register', {
           name: backdrop.querySelector('#modal-reg-name').value,
@@ -821,9 +882,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           role: 'JUDGE',
           stateId: firstStateId ? Number(firstStateId) : undefined,
           requestJudge: true,
-          chapter: backdrop.querySelector('#modal-reg-chapter').value || undefined
+          chapter: backdrop.querySelector('#modal-reg-chapter').value || undefined,
+          phone: regPhone
         });
-        await completeAuth(authedUser);
+        await completeAuth(authedUser, regPhone);
       } catch (err) {
         showError(err.message || 'Registration failed');
       }

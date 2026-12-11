@@ -121,12 +121,13 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 <a href="/api/sessions/${id}/signups/export.csv" class="btn btn-small">Export Signups CSV</a>
                 <table>
                     <thead><tr>
-                        <th>User</th><th>Role</th><th>Approved</th><th>Team / Chapter</th><th>Time Window</th><th>Actions</th>
+                        <th>User</th><th>Phone</th><th>Role</th><th>Approved</th><th>Team / Chapter</th><th>Time Window</th><th>Actions</th>
                     </tr></thead>
                     <tbody>
                         ${signups.map(s => `
                             <tr>
                                 <td>${esc(s.user?.name || s.userId || '—')}</td>
+                                <td>${esc(s.phone || s.user?.phone || '—')}</td>
                                 <td>${esc(s.role)}</td>
                                 <td>${s.approved ? '<span class="badge badge-ok">Approved</span>' : '<span class="badge badge-pending">Pending</span>'}</td>
                                 <td>${esc([s.teamName, s.chapter].filter(Boolean).join(' / ') || '—')}</td>

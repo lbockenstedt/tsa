@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from tsa.store import JsonStore, utc_now_iso
 from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access, set_session_cookie
 from tsa.services.notifications import send_signup_confirmation, send_judge_approval_request, send_judge_authorization_decision
@@ -11,6 +12,8 @@ from tsa.routes.sessions import active_judge_holds
 from tsa.utils.csv_export import to_csv
 
 router = APIRouter(prefix="/api/sessions", tags=["signups"])
+
+PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
 
 
 class SignupIn(BaseModel):
@@ -21,6 +24,17 @@ class SignupIn(BaseModel):
     teamMembers: Optional[List[str]] = None
     chapter: Optional[str] = None
     holdToken: Optional[str] = None
+    phone: Optional[str] = None
+
+    @field_validator("phone")
+    @classmethod
+    def phone_must_match_pattern(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not PHONE_RE.match(cleaned):
+            raise ValueError("Phone number must be formatted as 555-444-1234")
+        return cleaned
 
     @model_validator(mode="after")
     def validate_team_fields(self) -> "SignupIn":
@@ -149,6 +163,8 @@ async def create_signup(
                 if db_user.get("stateId") is None:
                     db_user["stateId"] = session["stateId"]
                     cookie_needs_refresh = True
+                if body.phone and db_user.get("phone") != body.phone:
+                    db_user["phone"] = body.phone
                 store.save_user(db_user)
 
         signup_id = store.next_id("signup")
@@ -163,6 +179,7 @@ async def create_signup(
             "teamName": body.teamName,
             "teamMembers": body.teamMembers,
             "chapter": body.chapter,
+            "phone": body.phone or db_user.get("phone"),
             "createdAt": utc_now_iso(),
         }
         session["signups"] = session.get("signups", []) + [signup]
@@ -285,7 +302,7 @@ async def export_signups(
     users_by_id = {u["id"]: u for u in store.list_users()}
     slots_by_id = {ts["id"]: ts for ts in session.get("timeSlots", [])}
     headers = [
-        "Signup ID", "Role", "Approved", "User Name", "User Email", "Is Team", "Team Name", "Team Members",
+        "Signup ID", "Role", "Approved", "User Name", "User Email", "Phone", "Is Team", "Team Name", "Team Members",
         "Chapter", "Room", "Slot Start", "Slot End", "Created At"
     ]
     rows = []
@@ -298,6 +315,7 @@ async def export_signups(
             signup["approved"],
             user["name"] if user else "",
             user["email"] if user else "",
+            (signup.get("phone") or (user.get("phone") if user else "") or ""),
             signup["isTeam"],
             signup["teamName"] if signup["isTeam"] else "",
             ", ".join(signup["teamMembers"] or []) if signup["isTeam"] else "",

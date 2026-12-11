@@ -18,8 +18,11 @@ from tsa.store import JsonStore, utc_now_iso
 from tsa.services.notifications import send_judge_approval_request
 from tsa.config import get_settings
 import hmac
+import re
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
 
 
 def _public_user(u: dict, state_name: str | None = None) -> dict:
@@ -33,7 +36,8 @@ def _public_user(u: dict, state_name: str | None = None) -> dict:
         "stateName": state_name,
         "isSuperAdmin": u["role"] == "ADMIN" and u.get("stateId") is None,
         "judgeRequested": bool(u.get("judgeRequested", False)),
-        "chapter": u.get("chapter")
+        "chapter": u.get("chapter"),
+        "phone": u.get("phone")
     }
 
 
@@ -45,6 +49,7 @@ class RegisterIn(BaseModel):
     chapter: str | None = None
     stateId: int | None = None
     role: str | None = None
+    phone: str | None = None
 
     @field_validator('email')
     @classmethod
@@ -52,6 +57,16 @@ class RegisterIn(BaseModel):
         if "@" not in v or "." not in v.split("@")[1]:
             raise ValueError("Invalid email format")
         return v
+
+    @field_validator("phone")
+    @classmethod
+    def phone_must_match_pattern(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not PHONE_RE.match(cleaned):
+            raise ValueError("Phone number must be formatted as 555-444-1234")
+        return cleaned
 
 
 class LoginIn(BaseModel):
@@ -81,6 +96,7 @@ async def register(request: Request, response: Response, body: RegisterIn):
             "stateId": body.stateId,
             "judgeRequested": False,
             "chapter": (body.chapter or "").strip() or None,
+            "phone": body.phone,
             "createdAt": utc_now_iso()
         }
         store.save_user(user)

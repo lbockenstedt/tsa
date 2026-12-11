@@ -263,6 +263,7 @@ async def list_sessions(
                     "userId": su["userId"],
                     "userName": (users_by_id.get(su["userId"]) or {}).get("name", ""),
                     "userEmail": (users_by_id.get(su["userId"]) or {}).get("email", ""),
+                    "userPhone": su.get("phone") or (users_by_id.get(su["userId"]) or {}).get("phone") or "",
                     "timeSlotId": su.get("timeSlotId"),
                     "approved": bool(su.get("approved")),
                 }
@@ -430,7 +431,10 @@ async def get_session(session_id: int, request: Request, user: dict = Depends(re
     for su in session.get("signups", []):
         u = users.get(su.get("userId"), {})
         slot = slots_by_id.get(su.get("slotId"))
-        enriched_signups.append({**su, "user": {"id": u.get("id"), "name": u.get("name"), "email": u.get("email")}, "timeSlot": slot})
+        user_view = {"id": u.get("id"), "name": u.get("name"), "email": u.get("email")}
+        if user.get("role") == "ADMIN" or su.get("userId") == user.get("sub"):
+            user_view["phone"] = u.get("phone")
+        enriched_signups.append({**su, "user": user_view, "timeSlot": slot})
 
     # Enrich assignments
     signups_by_id = {s["id"]: s for s in session.get("signups", [])}
