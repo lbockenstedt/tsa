@@ -1055,3 +1055,139 @@ def test_event_categories_restricted_and_org_filtered_urls(client: TestClient):
     assert "Public Alpha" in final_names
     assert "Public Beta" in final_names
     assert "Admin Secret" not in final_names
+
+
+def test_org_conference_and_individual_event_session_filtering(client: TestClient):
+    login_as(client, "admin@tsa.local", "password")
+
+    # Create state Georgia
+    r = client.post("/api/states", json={"name": "Georgia", "code": "GA"})
+    assert r.status_code == 201
+    ga_id = r.json()["id"]
+
+    # Create 1 PUBLIC conference
+    r = client.post("/api/events", json={
+        "name": "GA State Conference",
+        "level": "STATE",
+        "stateId": ga_id,
+        "category": "PUBLIC",
+        "startsAt": "2099-11-01T08:00:00Z",
+        "endsAt": "2099-11-02T18:00:00Z",
+    })
+    assert r.status_code == 201
+    conf_id = r.json()["id"]
+
+    # Create 3 sessions inside it
+    r = client.post("/api/sessions", json={
+        "eventId": conf_id,
+        "name": "Robotics",
+        "sessionType": "COMPETITION",
+        "category": "PUBLIC",
+        "timeSlots": [
+            {"room": "Room R", "startsAt": "2099-11-01T09:00:00Z", "endsAt": "2099-11-01T12:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    robotics_sid = r.json()["id"]
+    robotics_slot = r.json()["timeSlots"][0]["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": conf_id,
+        "name": "Webmaster",
+        "sessionType": "COMPETITION",
+        "category": "PUBLIC",
+        "timeSlots": [
+            {"room": "Room W", "startsAt": "2099-11-01T13:00:00Z", "endsAt": "2099-11-01T16:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    webmaster_sid = r.json()["id"]
+    webmaster_slot = r.json()["timeSlots"][0]["id"]
+
+    r = client.post("/api/sessions", json={
+        "eventId": conf_id,
+        "name": "Executive Panel",
+        "sessionType": "COMPETITION",
+        "category": "RESTRICTED",
+        "timeSlots": [
+            {"room": "Room E", "startsAt": "2099-11-02T09:00:00Z", "endsAt": "2099-11-02T12:00:00Z", "capacity": 10, "judgeCapacity": 2}
+        ],
+    })
+    assert r.status_code == 201
+    exec_sid = r.json()["id"]
+    exec_slot = r.json()["timeSlots"][0]["id"]
+
+    # Executive Panel excluded from public sessions
+    r = client.get("/api/sessions/public")
+    assert r.status_code == 200
+    pnames = [s["name"] for s in r.json()]
+    assert "Executive Panel" not in pnames
+
+    # Non-admin hold on restricted session -> 403
+    client.post("/api/auth/logout")
+    r = client.post(f"/api/sessions/{exec_sid}/judge-holds", json={"timeSlotId": exec_slot, "holdToken": "anon-tok"})
+    assert r.status_code == 403
+
+    # Org including exec_sid -> 400
+    login_as(client, "admin@tsa.local", "password")
+    r = client.post("/api/organizations", json={"name": "Bad Session Org", "stateId": ga_id, "allowedEventIds": [conf_id], "allowedSessionIds": [exec_sid]})
+    assert r.status_code == 400
+
+    # Admin creates org Beta Partners
+    r = client.post("/api/organizations", json={"name": "Beta Partners", "stateId": ga_id, "allowedEventIds": [conf_id], "allowedSessionIds": [robotics_sid]})
+    assert r.status_code == 201
+    org_id = r.json()["id"]
+    token = r.json()["token"]
+
+    # Logged out: org token public sessions returns ONLY Robotics
+    client.post("/api/auth/logout")
+    r = client.get(f"/api/sessions/public?orgToken={token}")
+    assert r.status_code == 200
+    onames = [s["name"] for s in r.json()]
+    assert onames == ["Robotics"]
+
+    # Register judge via orgToken
+    r = client.post("/api/auth/register", json={
+        "email": "beta.judge@ga.local",
+        "password": "password123",
+        "name": "Beta Judge",
+        "role": "JUDGE",
+        "phone": "555-444-1234",
+        "orgToken": token,
+    })
+    assert r.status_code == 201
+    assert r.json()["organizationId"] == org_id
+
+    # Log out and log back in fresh (without orgToken)
+    client.post("/api/auth/logout")
+    login_as(client, "beta.judge@ga.local", "password123")
+
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    gnames = [s["name"] for s in r.json()]
+    assert gnames == ["Robotics"]
+
+    r = client.get(f"/api/sessions/{webmaster_sid}")
+    assert r.status_code == 403
+
+    r = client.post(f"/api/sessions/{webmaster_sid}/signups", json={"role": "JUDGE", "timeSlotId": webmaster_slot, "phone": "555-444-1234"})
+    assert r.status_code == 403
+
+    r = client.post(f"/api/sessions/{robotics_sid}/signups", json={"role": "JUDGE", "timeSlotId": robotics_slot, "phone": "555-444-1234"})
+    assert r.status_code == 201
+
+    # Admin expands org allowed sessions
+    client.post("/api/auth/logout")
+    login_as(client, "admin@tsa.local", "password")
+    r = client.patch(f"/api/organizations/{org_id}", json={"allowedSessionIds": [robotics_sid, webmaster_sid]})
+    assert r.status_code == 200
+
+    # Beta judge now sees both Robotics and Webmaster, never Executive Panel
+    client.post("/api/auth/logout")
+    login_as(client, "beta.judge@ga.local", "password123")
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    final_names = [s["name"] for s in r.json()]
+    assert "Robotics" in final_names
+    assert "Webmaster" in final_names
+    assert "Executive Panel" not in final_names

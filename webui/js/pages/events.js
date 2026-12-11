@@ -48,6 +48,7 @@ export async function renderEvents(container, { user, navigate }) {
       return `
         <li>
           <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
+          ${(session.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
           <span class="badge">${esc(participationMode)}</span>
           <span class="badge">${esc(status)}</span>
           ${timeSlots}
@@ -144,6 +145,7 @@ export async function renderEvents(container, { user, navigate }) {
           return `
             <li>
               <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
+              ${(session.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
               <span class="badge">${esc(participationMode)}</span>
               <span class="badge">${esc(status)}</span>
               ${timeSlots}
@@ -263,6 +265,11 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
         <option value="COMPETITION">Competition</option>
         <option value="INTERVIEW">Interview</option>
       </select>
+      <label for="session-category">Event Category:</label>
+      <select id="session-category" required>
+        <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
+        <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
+      </select>
       <label for="participation-mode">Participation Mode:</label>
       <select id="participation-mode" required>
         <option value="BOTH">Individual/Team</option>
@@ -355,6 +362,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
       endsAt,
       signupClosesAt,
       sessionType,
+      category: document.getElementById('session-category').value,
       participationMode,
       maxTeamSize,
       timeSlots,

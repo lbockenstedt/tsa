@@ -400,23 +400,80 @@ export async function renderAdminOrganizations(container, { user }) {
     return;
   }
 
-  const [orgs, events, states] = await Promise.all([
+  const [orgs, events, sessions, states] = await Promise.all([
     apiGet('/organizations'),
     apiGet('/events'),
+    apiGet('/sessions'),
     user.isSuperAdmin ? apiGet('/states') : Promise.resolve([{ id: user.stateId, name: user.stateName, code: '' }]),
   ]);
 
   const publicEvents = events.filter(e => (e.category || 'PUBLIC') === 'PUBLIC');
+  const publicSessions = sessions.filter(s => (s.category || 'PUBLIC') === 'PUBLIC');
 
   const stateField = user.isSuperAdmin
     ? `<label for="org-state">State:</label>
        <select id="org-state">${states.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>`
     : `<input type="hidden" id="org-state" value="${esc(String(user.stateId))}">`;
 
-  const checklistHtml = (stateId) => publicEvents
-    .filter(ev => String(ev.stateId) === String(stateId))
-    .map(ev => `<label><input type="checkbox" value="${ev.id}"> ${esc(ev.name)}</label>`)
-    .join('') || '<p class="muted">No public events for this state.</p>';
+  const checklistHtml = (stateId, selectedEventIds = [], selectedSessionIds = null, orgKey = 'create') => {
+    const stateConfs = publicEvents.filter(ev => String(ev.stateId) === String(stateId));
+    if (!stateConfs.length) return '<p class="muted">No public conferences for this state.</p>';
+    return stateConfs.map(conf => {
+      const confChecked = selectedEventIds.includes(conf.id);
+      const confSessions = publicSessions.filter(s => String(s.eventId) === String(conf.id));
+      const sessHtml = confSessions.map(s => {
+        const sChecked = selectedSessionIds === null ? confChecked : selectedSessionIds.includes(s.id);
+        return `<label><input type="checkbox" data-sess-cb="${esc(String(orgKey))}" data-parent-conf="${conf.id}" value="${s.id}" ${sChecked ? 'checked' : ''}> ${esc(s.name)}</label>`;
+      }).join('') || '<span class="muted">No public individual events in this conference yet.</span>';
+      return `
+        <div class="org-conf-group">
+          <div class="org-conf-header">
+            <label><input type="checkbox" data-conf-cb="${esc(String(orgKey))}" value="${conf.id}" ${confChecked ? 'checked' : ''}> <strong>Conference: ${esc(conf.name)}</strong></label>
+            ${confSessions.length ? `<span class="org-conf-actions"><button type="button" class="secondary btn-small" data-conf-all="${conf.id}" data-org-key="${esc(String(orgKey))}">All</button> <button type="button" class="secondary btn-small" data-conf-none="${conf.id}" data-org-key="${esc(String(orgKey))}">None</button></span>` : ''}
+          </div>
+          <div class="org-session-list">${sessHtml}</div>
+        </div>`;
+    }).join('');
+  };
+
+  const wireConfSessionPicker = (rootEl, orgKey) => {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('[data-conf-cb]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const confId = cb.value;
+        const childCbs = Array.from(rootEl.querySelectorAll(`[data-sess-cb][data-parent-conf="${confId}"]`));
+        if (!cb.checked) {
+          childCbs.forEach(c => { c.checked = false; });
+        } else if (childCbs.length && !childCbs.some(c => c.checked)) {
+          childCbs.forEach(c => { c.checked = true; });
+        }
+      });
+    });
+    rootEl.querySelectorAll('[data-sess-cb]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        if (!cb.checked) return;
+        const confId = cb.getAttribute('data-parent-conf');
+        const confCb = rootEl.querySelector(`[data-conf-cb][value="${confId}"]`);
+        if (confCb) confCb.checked = true;
+      });
+    });
+    rootEl.querySelectorAll('[data-conf-all]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const confId = btn.getAttribute('data-conf-all');
+        const confCb = rootEl.querySelector(`[data-conf-cb][value="${confId}"]`);
+        if (confCb) confCb.checked = true;
+        rootEl.querySelectorAll(`[data-sess-cb][data-parent-conf="${confId}"]`).forEach(c => { c.checked = true; });
+      });
+    });
+    rootEl.querySelectorAll('[data-conf-none]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const confId = btn.getAttribute('data-conf-none');
+        const confCb = rootEl.querySelector(`[data-conf-cb][value="${confId}"]`);
+        if (confCb) confCb.checked = false;
+        rootEl.querySelectorAll(`[data-sess-cb][data-parent-conf="${confId}"]`).forEach(c => { c.checked = false; });
+      });
+    });
+  };
 
   const initialStateId = user.isSuperAdmin ? (states[0]?.id ?? '') : (user.stateId ?? '');
 
@@ -426,7 +483,7 @@ export async function renderAdminOrganizations(container, { user }) {
       <form id="create-org-form">
         ${stateField}
         <input type="text" id="org-name" placeholder="Organization name (e.g. Acme Engineering)" required>
-        <div id="org-event-checklist" class="org-event-checklist">${checklistHtml(initialStateId)}</div>
+        <div id="org-event-checklist" class="org-event-checklist">${checklistHtml(initialStateId, [], [], 'create')}</div>
         <button type="submit">Create Organization &amp; Generate URL</button>
         <div id="org-form-msg"></div>
       </form>
@@ -441,10 +498,7 @@ export async function renderAdminOrganizations(container, { user }) {
             <a class="btn-small" href="${esc(org.sharePath)}">Open</a>
           </div>
           <div class="org-event-checklist">
-            ${publicEvents
-              .filter(ev => String(ev.stateId) === String(org.stateId))
-              .map(ev => `<label><input type="checkbox" data-edit-org-event="${org.id}" value="${ev.id}" ${(org.allowedEventIds || []).includes(ev.id) ? 'checked' : ''}> ${esc(ev.name)}</label>`)
-              .join('')}
+            ${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}
           </div>
           <button type="button" class="btn-small" data-save-org="${org.id}">Save Allowed Events</button>
           <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
@@ -465,19 +519,28 @@ export async function renderAdminOrganizations(container, { user }) {
     }
     stateSelect.addEventListener('change', () => {
       const checklist = document.getElementById('org-event-checklist');
-      if (checklist) checklist.innerHTML = checklistHtml(stateSelect.value);
+      if (checklist) {
+        checklist.innerHTML = checklistHtml(stateSelect.value, [], [], 'create');
+        wireConfSessionPicker(checklist, 'create');
+      }
     });
   }
+
+  wireConfSessionPicker(document.getElementById('org-event-checklist'), 'create');
+  container.querySelectorAll('.org-card').forEach(card => {
+    const saveBtn = card.querySelector('[data-save-org]');
+    if (saveBtn) wireConfSessionPicker(card, saveBtn.getAttribute('data-save-org'));
+  });
 
   document.getElementById('create-org-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = document.getElementById('org-form-msg');
     const stateId = Number(document.getElementById('org-state').value);
     const name = document.getElementById('org-name').value;
-    const allowedEventIds = Array.from(document.querySelectorAll('#org-event-checklist input[type="checkbox"]:checked'))
-      .map(cb => Number(cb.value));
+    const allowedEventIds = Array.from(document.querySelectorAll('#org-event-checklist [data-conf-cb]:checked')).map(cb => Number(cb.value));
+    const allowedSessionIds = Array.from(document.querySelectorAll('#org-event-checklist [data-sess-cb]:checked')).map(cb => Number(cb.value));
     try {
-      await apiPost('/organizations', { stateId, name, allowedEventIds });
+      await apiPost('/organizations', { stateId, name, allowedEventIds, allowedSessionIds });
       renderAdminOrganizations(container, { user });
     } catch (error) {
       msg.textContent = `Failed to create organization: ${error.message}`;
@@ -503,11 +566,11 @@ export async function renderAdminOrganizations(container, { user }) {
   document.querySelectorAll('[data-save-org]').forEach(button => {
     button.addEventListener('click', async () => {
       const orgId = button.getAttribute('data-save-org');
-      const allowedEventIds = Array.from(
-        container.querySelectorAll(`[data-edit-org-event="${orgId}"]:checked`)
-      ).map(cb => Number(cb.value));
+      const card = button.closest('.org-card');
+      const allowedEventIds = Array.from(card.querySelectorAll('[data-conf-cb]:checked')).map(cb => Number(cb.value));
+      const allowedSessionIds = Array.from(card.querySelectorAll('[data-sess-cb]:checked')).map(cb => Number(cb.value));
       try {
-        await apiPatch(`/organizations/${orgId}`, { allowedEventIds });
+        await apiPatch(`/organizations/${orgId}`, { allowedEventIds, allowedSessionIds });
         button.textContent = 'Saved!';
         setTimeout(() => { button.textContent = 'Save Allowed Events'; }, 2000);
       } catch (error) {

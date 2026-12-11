@@ -86,7 +86,7 @@ async def create_signup(
             raise HTTPException(status_code=404, detail="Session not found")
         assert_state_access(user, session["stateId"])
         event = store.get_event(session["eventId"])
-        if ((event or {}).get("category") or "PUBLIC") != "PUBLIC" and user.get("role") != "ADMIN":
+        if (((event or {}).get("category") or "PUBLIC") != "PUBLIC" or (session.get("category") or "PUBLIC") != "PUBLIC") and user.get("role") != "ADMIN":
             raise HTTPException(status_code=403, detail="This event is restricted to administrators")
         db_user = store.get_user(user["sub"])
         cookie_needs_refresh = False
@@ -105,7 +105,8 @@ async def create_signup(
         if db_user["role"] != "ADMIN" and db_user.get("organizationId") is not None:
             user_org = store.get_organization(db_user["organizationId"])
             allowed_ids = set(user_org.get("allowedEventIds", [])) if user_org else set()
-            if session["eventId"] not in allowed_ids:
+            allowed_sess_ids = set(user_org["allowedSessionIds"]) if (user_org and user_org.get("allowedSessionIds") is not None) else None
+            if session["eventId"] not in allowed_ids or (allowed_sess_ids is not None and session["id"] not in allowed_sess_ids):
                 raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list")
         if session["status"] != "OPEN":
             raise HTTPException(status_code=409, detail="Session is not open")

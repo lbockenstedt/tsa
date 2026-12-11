@@ -648,3 +648,30 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   font-weight: 500;
   cursor: pointer;
 }
+.org-conf-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.55rem;
+  background: var(--section-alt);
+  grid-column: 1 / -1;
+}
+.org-conf-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.org-conf-actions {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+.org-session-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.35rem 0.75rem;
+  padding-left: 1.4rem;
+  border-left: 2px solid var(--tsa-blue);
+}

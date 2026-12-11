@@ -35,6 +35,7 @@ class SessionCreateIn(BaseModel):
     sessionType: Literal["COMPETITION", "INTERVIEW"] = "COMPETITION"
     participationMode: Literal["INDIVIDUAL", "TEAM", "BOTH"] = "BOTH"
     maxTeamSize: int = Field(default=4, ge=1, le=20)
+    category: Literal["PUBLIC", "RESTRICTED"] = "PUBLIC"
     timeSlots: list[TimeSlotIn]
 
 
@@ -49,6 +50,7 @@ class SessionUpdateIn(BaseModel):
     participationMode: Optional[Literal["INDIVIDUAL", "TEAM", "BOTH"]] = None
     maxTeamSize: Optional[int] = Field(default=None, ge=1, le=20)
     status: Optional[Literal["OPEN", "CLOSED", "ASSIGNED"]] = None
+    category: Optional[Literal["PUBLIC", "RESTRICTED"]] = None
 
 
 class JudgeHoldIn(BaseModel):
@@ -110,6 +112,7 @@ def _enrich_summary(session: dict, events: list, states: list, hold_token: Optio
         "eventName": ev.get("name", ""),
         "eventLevel": ev.get("level", ""),
         "eventCategory": ev.get("category") or "PUBLIC",
+        "category": session.get("category") or "PUBLIC",
         "stateName": st.get("name", ""),
         "signupCount": len(session.get("signups", [])),
         "slotCount": len(session.get("timeSlots", [])),
@@ -130,6 +133,7 @@ def _public_session_summary(session: dict, events: list, states: list, hold_toke
         "eventName": summary.get("eventName", ""),
         "eventLevel": summary.get("eventLevel", ""),
         "eventCategory": summary.get("eventCategory") or "PUBLIC",
+        "category": session.get("category") or "PUBLIC",
         "stateName": summary.get("stateName", ""),
         "name": summary.get("name", ""),
         "description": summary.get("description", ""),
@@ -146,15 +150,19 @@ def _public_session_summary(session: dict, events: list, states: list, hold_toke
     }
 
 
-def _org_allowed_event_ids(store: JsonStore, user: dict) -> Optional[set[int]]:
+def _org_allowed_filters(store: JsonStore, user: dict) -> tuple[Optional[set[int]], Optional[set[int]]]:
     if user.get("role") == "ADMIN":
-        return None
+        return None, None
     db_user = store.get_user(user["sub"])
     org_id = (db_user or {}).get("organizationId") or user.get("organizationId")
     if org_id is None:
-        return None
+        return None, None
     org = store.get_organization(org_id)
-    return set(org.get("allowedEventIds", [])) if org else set()
+    if not org:
+        return set(), set()
+    ev_ids = set(org.get("allowedEventIds", []))
+    sess_ids = set(org["allowedSessionIds"]) if org.get("allowedSessionIds") is not None else None
+    return ev_ids, sess_ids
 
 
 def _slot_matches_schedule(slot: dict, date_filter: Optional[str], schedule_filter: Optional[str]) -> bool:
@@ -258,10 +266,16 @@ async def list_sessions(
     states = store.list_states()
 
     if user.get("role") != "ADMIN":
-        sessions = [s for s in sessions if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC"]
-        allowed_ids = _org_allowed_event_ids(store, user)
-        if allowed_ids is not None:
-            sessions = [s for s in sessions if s.get("eventId") in allowed_ids]
+        sessions = [
+            s for s in sessions
+            if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC"
+            and (s.get("category") or "PUBLIC") == "PUBLIC"
+        ]
+        allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, user)
+        if allowed_ev_ids is not None:
+            sessions = [s for s in sessions if s.get("eventId") in allowed_ev_ids]
+        if allowed_sess_ids is not None:
+            sessions = [s for s in sessions if s.get("id") in allowed_sess_ids]
 
     enriched = [_enrich_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
@@ -322,13 +336,15 @@ async def list_public_sessions(
     events_by_id = {e["id"]: e for e in events}
     states = store.list_states()
 
-    sessions = [s for s in sessions if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC"]
+    sessions = [s for s in sessions if (events_by_id.get(s.get("eventId"), {}).get("category") or "PUBLIC") == "PUBLIC" and (s.get("category") or "PUBLIC") == "PUBLIC"]
     if orgToken and orgToken.strip():
         org = store.find_organization_by_token(orgToken.strip())
         if not org:
             raise HTTPException(status_code=404, detail="Invalid organization link.")
         allowed_ids = set(org.get("allowedEventIds", []))
         sessions = [s for s in sessions if s.get("stateId") == org["stateId"] and s.get("eventId") in allowed_ids]
+        if org.get("allowedSessionIds") is not None:
+            sessions = [s for s in sessions if s.get("id") in set(org["allowedSessionIds"])]
 
     enriched = [_public_session_summary(s, events, states, hold_token=holdToken) for s in sessions]
 
@@ -353,10 +369,14 @@ async def acquire_judge_hold(session_id: int, body: JudgeHoldIn, request: Reques
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found.")
         ev = store.get_event(session.get("eventId"))
-        if ((ev or {}).get("category") or "PUBLIC") != "PUBLIC":
-            current_user = await get_current_user(request)
-            if not current_user or current_user.get("role") != "ADMIN":
-                raise HTTPException(status_code=403, detail="This event is restricted to administrators.")
+        is_restricted = ((ev or {}).get("category") or "PUBLIC") != "PUBLIC" or (session.get("category") or "PUBLIC") != "PUBLIC"
+        current_user = await get_current_user(request)
+        if is_restricted and (not current_user or current_user.get("role") != "ADMIN"):
+            raise HTTPException(status_code=403, detail="This event is restricted to administrators.")
+        if current_user and current_user.get("role") != "ADMIN":
+            allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, current_user)
+            if (allowed_ev_ids is not None and session.get("eventId") not in allowed_ev_ids) or (allowed_sess_ids is not None and session.get("id") not in allowed_sess_ids):
+                raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list.")
         if session.get("status") != "OPEN":
             raise HTTPException(status_code=409, detail="Session is not open.")
         now = datetime.now(timezone.utc)
@@ -458,10 +478,10 @@ async def get_session(session_id: int, request: Request, user: dict = Depends(re
     events = store.list_events()
     ev = next((e for e in events if e["id"] == session.get("eventId")), {})
     if user.get("role") != "ADMIN":
-        if (ev.get("category") or "PUBLIC") != "PUBLIC":
+        if (ev.get("category") or "PUBLIC") != "PUBLIC" or (s_cat := session.get("category") or "PUBLIC") != "PUBLIC":
             raise HTTPException(status_code=403, detail="This event is restricted to administrators.")
-        allowed_ids = _org_allowed_event_ids(store, user)
-        if allowed_ids is not None and session.get("eventId") not in allowed_ids:
+        allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, user)
+        if (allowed_ev_ids is not None and session.get("eventId") not in allowed_ev_ids) or (allowed_sess_ids is not None and session.get("id") not in allowed_sess_ids):
             raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list.")
     states = store.list_states()
     users = {u["id"]: u for u in store.list_users()}
@@ -541,6 +561,7 @@ async def create_session(body: SessionCreateIn, request: Request, user: dict = D
         "sessionType": body.sessionType,
         "participationMode": body.participationMode,
         "maxTeamSize": body.maxTeamSize,
+        "category": body.category,
         "timeSlots": slots,
         "status": "OPEN",
         "signups": [],
