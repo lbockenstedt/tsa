@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from tsa.auth import (
     require_auth,
     require_role,
@@ -10,8 +10,17 @@ from tsa.auth import (
     require_super_admin,
     hash_password,
 )
+from tsa.config import get_settings
 from tsa.store import JsonStore, utc_now_iso
-from tsa.services.notifications import send_judge_authorization_decision
+from tsa.services.notifications import (
+    DEFAULT_JUDGE_SIGNUP_BODY,
+    DEFAULT_JUDGE_SIGNUP_SUBJECT,
+    JUDGE_EMAIL_PLACEHOLDERS,
+    render_judge_signup_email,
+    resolve_judge_email_template,
+    send_judge_authorization_decision,
+    send_mail,
+)
 from tsa.services.updater import get_update_status as fetch_update_status, trigger_update as run_trigger_update
 from tsa.services.sample_data import get_sample_data_status, load_sample_data, purge_sample_data
 import copy
@@ -52,6 +61,26 @@ class VaultConfigIn(BaseModel):
 
 class UpdateApplyIn(BaseModel):
     force: bool = False
+
+
+class JudgeEmailTemplatePutIn(BaseModel):
+    scope: Literal["global", "state"]
+    stateId: Optional[int] = None
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=20000)
+
+
+class JudgeEmailPreviewIn(BaseModel):
+    subject: Optional[str] = Field(default=None, max_length=300)
+    body: Optional[str] = Field(default=None, max_length=20000)
+    stateId: Optional[int] = None
+
+
+class JudgeEmailTestIn(BaseModel):
+    toEmail: Optional[str] = None
+    subject: Optional[str] = Field(default=None, max_length=300)
+    body: Optional[str] = Field(default=None, max_length=20000)
+    stateId: Optional[int] = None
 
 @router.get("/users", response_model=List[Dict[str, Any]])
 async def list_users(
@@ -284,3 +313,203 @@ async def purge_sample_data_endpoint(
 ):
     store: JsonStore = request.app.state.store
     return purge_sample_data(store)
+
+
+def _sample_judge_slots(store: JsonStore, state_id: Optional[int]) -> list[dict[str, Any]]:
+    state_obj = store.get_state(state_id) if state_id is not None else None
+    state_name = state_obj["name"] if state_obj else "Sample State"
+    return [
+        {
+            "stateId": state_id,
+            "stateName": state_name,
+            "eventName": f"{state_name} State Conference",
+            "sessionName": "Software Development",
+            "startsAt": "2027-04-10T09:00:00Z",
+            "endsAt": "2027-04-10T11:30:00Z",
+            "room": "Room 204",
+            "location": "Main Convention Center",
+        },
+        {
+            "stateId": state_id,
+            "stateName": state_name,
+            "eventName": f"{state_name} State Conference",
+            "sessionName": "Robotics & Automation",
+            "startsAt": "2027-04-10T13:00:00Z",
+            "endsAt": "2027-04-10T15:00:00Z",
+            "room": "Hall B",
+            "location": "Main Convention Center",
+        },
+    ]
+
+
+@router.get("/email-templates/judge-signup", response_model=Dict[str, Any])
+async def get_judge_signup_email_templates(
+    request: Request,
+    stateId: Optional[int] = Query(None),
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return global and state-scoped judge signup email template configuration."""
+    store: JsonStore = request.app.state.store
+    if not is_super_admin(admin):
+        if stateId is not None and stateId != admin.get("stateId"):
+            raise HTTPException(403, "Access denied: resource belongs to another state")
+        target_state_id = admin.get("stateId")
+    else:
+        target_state_id = stateId
+
+    if target_state_id is not None and not store.get_state(target_state_id):
+        raise HTTPException(404, "State not found")
+
+    all_templates = store.get_email_templates()
+    global_cfg = all_templates.get("global", {}) or {}
+    states_cfg = all_templates.get("states", {}) or {}
+    effective = resolve_judge_email_template(store, state_id=target_state_id)
+
+    state_overrides: dict[str, dict[str, Any]] = {}
+    if is_super_admin(admin):
+        for sid_str, cfg in states_cfg.items():
+            state_overrides[sid_str] = {
+                "subject": cfg.get("judgeSignupSubject", ""),
+                "body": cfg.get("judgeSignupBody", ""),
+                "updatedAt": cfg.get("updatedAt"),
+                "updatedBy": cfg.get("updatedBy"),
+            }
+    elif target_state_id is not None and str(target_state_id) in states_cfg:
+        cfg = states_cfg[str(target_state_id)]
+        state_overrides[str(target_state_id)] = {
+            "subject": cfg.get("judgeSignupSubject", ""),
+            "body": cfg.get("judgeSignupBody", ""),
+            "updatedAt": cfg.get("updatedAt"),
+            "updatedBy": cfg.get("updatedBy"),
+        }
+
+    return {
+        "isSuperAdmin": is_super_admin(admin),
+        "stateId": target_state_id,
+        "smtpConfigured": bool(get_settings().smtp_host),
+        "defaults": {
+            "subject": DEFAULT_JUDGE_SIGNUP_SUBJECT,
+            "body": DEFAULT_JUDGE_SIGNUP_BODY,
+        },
+        "global": {
+            "subject": global_cfg.get("judgeSignupSubject") or DEFAULT_JUDGE_SIGNUP_SUBJECT,
+            "body": global_cfg.get("judgeSignupBody") or DEFAULT_JUDGE_SIGNUP_BODY,
+            "isCustomized": bool(global_cfg.get("judgeSignupSubject") or global_cfg.get("judgeSignupBody")),
+            "updatedAt": global_cfg.get("updatedAt"),
+            "updatedBy": global_cfg.get("updatedBy"),
+        },
+        "stateOverrides": state_overrides,
+        "effective": effective,
+        "placeholders": JUDGE_EMAIL_PLACEHOLDERS,
+    }
+
+
+@router.put("/email-templates/judge-signup", response_model=Dict[str, Any])
+async def update_judge_signup_email_template(
+    request: Request,
+    body: JudgeEmailTemplatePutIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Save the global or state-level judge signup confirmation email template."""
+    store: JsonStore = request.app.state.store
+    subject = body.subject.strip()
+    body_text = body.body.strip()
+    if not subject or not body_text:
+        raise HTTPException(400, "Subject and body must not be blank")
+
+    if body.scope == "global":
+        if not is_super_admin(admin):
+            raise HTTPException(403, "Only super admins can update the global email template")
+        store.save_global_email_template(subject, body_text, updated_by=admin.get("email", "admin"))
+        return await get_judge_signup_email_templates(request=request, stateId=None, admin=admin)
+
+    target_state_id = body.stateId if is_super_admin(admin) else admin.get("stateId")
+    if body.stateId is not None:
+        assert_state_access(admin, body.stateId)
+        target_state_id = body.stateId
+    if target_state_id is None:
+        raise HTTPException(400, "stateId is required for state-scoped email templates")
+    if not store.get_state(target_state_id):
+        raise HTTPException(404, "State not found")
+
+    store.save_state_email_template(target_state_id, subject, body_text, updated_by=admin.get("email", "admin"))
+    return await get_judge_signup_email_templates(request=request, stateId=target_state_id, admin=admin)
+
+
+@router.delete("/email-templates/judge-signup/state/{state_id}", status_code=204)
+async def reset_state_judge_signup_email_template(
+    request: Request,
+    state_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Delete a state-specific email template override so it inherits the global template."""
+    store: JsonStore = request.app.state.store
+    assert_state_access(admin, state_id)
+    if not store.get_state(state_id):
+        raise HTTPException(404, "State not found")
+    store.delete_state_email_template(state_id)
+    return None
+
+
+@router.post("/email-templates/judge-signup/preview", response_model=Dict[str, Any])
+async def preview_judge_signup_email_template(
+    request: Request,
+    body: JudgeEmailPreviewIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Render a sample preview of a judge signup confirmation email."""
+    store: JsonStore = request.app.state.store
+    target_state_id = body.stateId if body.stateId is not None else admin.get("stateId")
+    if body.stateId is not None:
+        assert_state_access(admin, body.stateId)
+
+    effective = resolve_judge_email_template(store, state_id=target_state_id)
+    subj_tpl = body.subject if (body.subject is not None and body.subject.strip()) else effective["subject"]
+    body_tpl = body.body if (body.body is not None and body.body.strip()) else effective["body"]
+
+    rendered_subject, rendered_body = render_judge_signup_email(
+        template_subject=subj_tpl,
+        template_body=body_tpl,
+        judge_name=admin.get("name") or "Alex Judge",
+        judge_email=admin.get("email") or "judge@example.org",
+        slots=_sample_judge_slots(store, target_state_id),
+    )
+    return {"subject": rendered_subject, "body": rendered_body}
+
+
+@router.post("/email-templates/judge-signup/test", response_model=Dict[str, Any])
+async def send_test_judge_signup_email(
+    request: Request,
+    body: JudgeEmailTestIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Send a test judge signup confirmation email using the supplied or saved template."""
+    store: JsonStore = request.app.state.store
+    target_state_id = body.stateId if body.stateId is not None else admin.get("stateId")
+    if body.stateId is not None:
+        assert_state_access(admin, body.stateId)
+
+    recipient = (body.toEmail or admin.get("email") or "").strip()
+    if "@" not in recipient or "." not in recipient.split("@")[-1]:
+        raise HTTPException(400, "Invalid recipient email address")
+
+    effective = resolve_judge_email_template(store, state_id=target_state_id)
+    subj_tpl = body.subject if (body.subject is not None and body.subject.strip()) else effective["subject"]
+    body_tpl = body.body if (body.body is not None and body.body.strip()) else effective["body"]
+
+    rendered_subject, rendered_body = render_judge_signup_email(
+        template_subject=subj_tpl,
+        template_body=body_tpl,
+        judge_name=admin.get("name") or "Alex Judge",
+        judge_email=recipient,
+        slots=_sample_judge_slots(store, target_state_id),
+    )
+    delivered = send_mail(recipient, rendered_subject, rendered_body)
+    return {
+        "ok": True,
+        "to": recipient,
+        "smtpConfigured": bool(get_settings().smtp_host),
+        "delivered": delivered,
+        "subject": rendered_subject,
+        "body": rendered_body,
+    }

@@ -675,3 +675,109 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   padding-left: 1.4rem;
   border-left: 2px solid var(--tsa-blue);
 }
+
+/* ---------- Admin Judge Email & Event Document Repository ---------- */
+.placeholder-section {
+  margin: 0.75rem 0;
+}
+.placeholder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+.placeholder-chip {
+  font-family: monospace;
+  font-size: 0.78rem;
+  padding: 0.2rem 0.5rem;
+}
+.email-test-row {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+.email-preview-box {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  background: var(--section-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--tsa-blue);
+  border-radius: var(--radius);
+}
+.email-preview-box pre {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: 0.5rem 0 0;
+  line-height: 1.45;
+}
+.doc-repo-card {
+  border-left: 4px solid var(--tsa-blue);
+}
+.doc-section {
+  margin-top: 0.85rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border);
+}
+.doc-section:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+.doc-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.doc-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--section-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.doc-item-info {
+  flex: 1 1 260px;
+}
+.doc-desc {
+  font-size: 0.88rem;
+  margin-top: 0.15rem;
+}
+.doc-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+.doc-item-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.doc-add-form {
+  margin-top: 0.85rem;
+  padding: 0.8rem;
+  background: var(--panel);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.doc-form-heading {
+  margin-bottom: 0.5rem;
+}
+.doc-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.6rem;
+}
+.doc-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+.doc-form-msg {
+  color: var(--danger);
+  font-size: 0.85rem;
+}

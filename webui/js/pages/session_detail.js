@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel } from '../api.js';
+import { renderDocItemsHtml, renderAddDocFormHtml, wireAddDocForm } from './admin_email_docs.js';
 
 export async function renderSessionDetail(container, { id, user, navigate }) {
     try {
@@ -111,7 +112,48 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             container.appendChild(judgeCard);
         }
 
-        // ── 4. Signups Table (ADMIN) ───────────────────────────────────────────
+        // ── 4. Event Document Repository (Signed-up Judges & Admins) ───────────
+        let docRepo = null;
+        try {
+            docRepo = await apiGet(`/documents/sessions/${id}?includeEventDocs=true`);
+        } catch (_) {
+            docRepo = null;
+        }
+        if (docRepo) {
+            const docCard = document.createElement('div');
+            docCard.className = 'card doc-repo-card';
+            const canManage = Boolean(docRepo.canManage);
+            docCard.innerHTML = `
+                <h3>Event Document Repository</h3>
+                <div class="doc-section">
+                    <h4>${esc(docRepo.sessionName || session.name)} Documents</h4>
+                    ${renderDocItemsHtml(docRepo.sessionDocuments, { canDelete: canManage, emptyText: 'No documents uploaded for this individual event yet.' })}
+                    ${canManage ? renderAddDocFormHtml('detail-sess-' + id, 'Add Session Document or Link') : ''}
+                </div>
+                <div class="doc-section">
+                    <h4>Conference Documents (${esc(docRepo.eventName || 'Conference')})</h4>
+                    ${renderDocItemsHtml(docRepo.eventDocuments, { canDelete: canManage, emptyText: 'No conference-wide documents uploaded yet.' })}
+                </div>
+            `;
+            container.appendChild(docCard);
+            if (canManage) {
+                wireAddDocForm(docCard, 'detail-sess-' + id, `/documents/sessions/${id}`, () => renderSessionDetail(container, { id, user, navigate }));
+                docCard.querySelectorAll('[data-delete-doc]').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        if (!confirm('Delete this document?')) return;
+                        await apiDelete(`/documents/${encodeURIComponent(btn.getAttribute('data-delete-doc'))}`);
+                        renderSessionDetail(container, { id, user, navigate });
+                    });
+                });
+            }
+        } else if (user.role === 'JUDGE') {
+            const noteCard = document.createElement('div');
+            noteCard.className = 'card';
+            noteCard.innerHTML = '<h3>Event Document Repository</h3><p class="muted">Documents for this event are available once you are signed up to judge it.</p>';
+            container.appendChild(noteCard);
+        }
+
+        // ── 5. Signups Table (ADMIN) ───────────────────────────────────────────
         if (user.role === 'ADMIN') {
             const signups = session.signups || [];
             const suCard = document.createElement('div');

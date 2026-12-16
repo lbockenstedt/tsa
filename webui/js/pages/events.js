@@ -65,7 +65,7 @@ export async function renderEvents(container, { user, navigate }) {
         <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
         <p>Location: ${esc(event.location)}</p>
         <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
-        ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
+        ${user.role === 'ADMIN' ? `<a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a> <button data-delete-event="${event.id}">Delete</button>` : ''}
         <ul>${sessionsList}</ul>
       </div>
     `;
@@ -162,7 +162,7 @@ export async function renderEvents(container, { user, navigate }) {
           <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
           <p>Location: ${esc(event.location)}</p>
           <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
-          ${user.role === 'ADMIN' ? `<button data-delete-event="${event.id}">Delete</button>` : ''}
+          ${user.role === 'ADMIN' ? `<a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a> <button data-delete-event="${event.id}">Delete</button>` : ''}
           <ul>${sessionsList}</ul>
         </div>
       `;

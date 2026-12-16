@@ -4,6 +4,7 @@ import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from '
 import { renderSessionDetail } from './pages/session_detail.js';
 import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
 import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations } from './pages/admin.js';
+import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 
 let currentUser = null;
 let pendingJudgeOpts = null;
@@ -73,6 +74,8 @@ function render() {
         <a href="#/admin/session-new">New Session</a>
         <a href="#/admin/users">Users</a>
         <a href="#/admin/orgs">Organizations</a>
+        <a href="#/admin/email">Judge Email</a>
+        <a href="#/admin/documents">Documents</a>
       `;
     }
 
@@ -169,6 +172,11 @@ function render() {
         run(() => renderJudgeSchedule(mainView, { user: currentUser, onAuth: onJudgeAuth, orgToken, ...opts }));
       } else if (path === 'admin/orgs') {
         run(() => renderAdminOrganizations(mainView, { user: currentUser }));
+      } else if (path === 'admin/email') {
+        run(() => renderAdminEmailTemplates(mainView, { user: currentUser }));
+      } else if (path === 'admin/documents' || path.startsWith('admin/documents/')) {
+        const evId = path.startsWith('admin/documents/') ? path.slice('admin/documents/'.length) : '';
+        run(() => renderAdminDocuments(mainView, { user: currentUser, initialEventId: evId }));
       } else {
         navigate(currentUser ? 'events' : 'login');
       }

@@ -20,6 +20,9 @@ class JsonStore:
         (self.data_dir / "states").mkdir(exist_ok=True)
         (self.data_dir / "events").mkdir(exist_ok=True)
         (self.data_dir / "sessions").mkdir(exist_ok=True)
+        (self.data_dir / "documents" / "events").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "documents" / "sessions").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "documents" / "blobs").mkdir(parents=True, exist_ok=True)
         self.lock_file = self.data_dir / ".store.lock"
         self.lock_file.touch(exist_ok=True)
         self._rlock = threading.RLock()
@@ -54,7 +57,7 @@ class JsonStore:
     def next_id(self, kind: str) -> int:
         with self.transaction():
             counters_path = self.data_dir / "counters.json"
-            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0})
+            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0})
             counters[kind] = counters.get(kind, 0) + 1
             self._write_json(counters_path, counters)
             return counters[kind]
@@ -109,9 +112,26 @@ class JsonStore:
         state_file = self.data_dir / f"states/state_{state_id}.json"
         if not state_file.exists():
             return False
+        event_dir = self.data_dir / f"events/state_{state_id}"
+        if event_dir.exists():
+            for ef in event_dir.glob("event_*.json"):
+                try:
+                    eid = int(ef.stem.split("_", 1)[1])
+                    self._remove_doc_list_and_blobs(self._event_docs_path(eid))
+                except (IndexError, ValueError):
+                    pass
+        sessions_state_dir = self.data_dir / f"sessions/state_{state_id}"
+        if sessions_state_dir.exists():
+            for sf in sessions_state_dir.glob("event_*/session_*.json"):
+                try:
+                    sid = int(sf.stem.split("_", 1)[1])
+                    self._remove_doc_list_and_blobs(self._session_docs_path(sid))
+                except (IndexError, ValueError):
+                    pass
+        self.delete_state_email_template(state_id)
         state_file.unlink()
-        shutil.rmtree(self.data_dir / f"events/state_{state_id}", ignore_errors=True)
-        shutil.rmtree(self.data_dir / f"sessions/state_{state_id}", ignore_errors=True)
+        shutil.rmtree(event_dir, ignore_errors=True)
+        shutil.rmtree(sessions_state_dir, ignore_errors=True)
         (self.data_dir / f"users/state_{state_id}.json").unlink(missing_ok=True)
         return True
 
@@ -151,8 +171,17 @@ class JsonStore:
         for event_dir in (self.data_dir / "events").glob("state_*"):
             event_file = event_dir / f"event_{event_id}.json"
             if event_file.exists():
+                sessions_event_dir = self.data_dir / "sessions" / event_dir.name / f"event_{event_id}"
+                if sessions_event_dir.exists():
+                    for sf in sessions_event_dir.glob("session_*.json"):
+                        try:
+                            sid = int(sf.stem.split("_", 1)[1])
+                            self._remove_doc_list_and_blobs(self._session_docs_path(sid))
+                        except (IndexError, ValueError):
+                            pass
+                self._remove_doc_list_and_blobs(self._event_docs_path(event_id))
                 event_file.unlink()
-                shutil.rmtree(self.data_dir / "sessions" / event_dir.name / f"event_{event_id}", ignore_errors=True)
+                shutil.rmtree(sessions_event_dir, ignore_errors=True)
                 return True
         return False
 
@@ -232,6 +261,7 @@ class JsonStore:
         for session_dir in (self.data_dir / "sessions").glob("state_*/event_*"):
             session_file = session_dir / f"session_{session_id}.json"
             if session_file.exists():
+                self._remove_doc_list_and_blobs(self._session_docs_path(session_id))
                 session_file.unlink()
                 return True
         return False
@@ -317,6 +347,157 @@ class JsonStore:
         self._write_json(self.data_dir / "vault_config.json", cfg)
         self.vault = CloudVault(cfg)
         return cfg
+
+    # ── Email Templates ───────────────────────────────────────────────────
+
+    def get_email_templates(self) -> Dict[str, Any]:
+        """Return persisted email template configuration (global and per-state)."""
+        data = self._read_json(self.data_dir / "email_templates.json", {"global": {}, "states": {}})
+        if not isinstance(data, dict):
+            return {"global": {}, "states": {}}
+        return {
+            "global": data.get("global") if isinstance(data.get("global"), dict) else {},
+            "states": data.get("states") if isinstance(data.get("states"), dict) else {},
+        }
+
+    def save_global_email_template(self, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
+        """Persist the global default judge signup email template."""
+        with self.transaction():
+            data = self.get_email_templates()
+            entry = {
+                "judgeSignupSubject": subject,
+                "judgeSignupBody": body,
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            data["global"] = entry
+            self._write_json(self.data_dir / "email_templates.json", data)
+            return entry
+
+    def save_state_email_template(self, state_id: int, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
+        """Persist a per-state judge signup email template override."""
+        with self.transaction():
+            data = self.get_email_templates()
+            entry = {
+                "judgeSignupSubject": subject,
+                "judgeSignupBody": body,
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            data.setdefault("states", {})[str(state_id)] = entry
+            self._write_json(self.data_dir / "email_templates.json", data)
+            return entry
+
+    def delete_state_email_template(self, state_id: int) -> bool:
+        """Remove a state-level email template override so it reverts to the global template."""
+        with self.transaction():
+            data = self.get_email_templates()
+            states_map = data.get("states", {})
+            key = str(state_id)
+            if key not in states_map:
+                return False
+            del states_map[key]
+            data["states"] = states_map
+            self._write_json(self.data_dir / "email_templates.json", data)
+            return True
+
+    # ── Event & Session Document Repository ───────────────────────────────
+
+    def _event_docs_path(self, event_id: int) -> Path:
+        return self.data_dir / f"documents/events/event_{event_id}.json"
+
+    def _session_docs_path(self, session_id: int) -> Path:
+        return self.data_dir / f"documents/sessions/session_{session_id}.json"
+
+    def _doc_blob_path(self, doc_id: int) -> Path:
+        return self.data_dir / f"documents/blobs/doc_{doc_id}.enc"
+
+    def _write_encrypted_blob(self, path: Path, raw_bytes: bytes) -> None:
+        encrypted = self.crypto.encrypt_bytes(raw_bytes)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_suffix(".tmp")
+        with open(temp_path, "wb") as f:
+            f.write(encrypted)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, path)
+        os.chmod(path, 0o600)
+
+    def _remove_doc_list_and_blobs(self, meta_path: Path) -> None:
+        if not meta_path.exists():
+            return
+        docs = self._read_json(meta_path, [])
+        for d in docs or []:
+            doc_id = d.get("id")
+            if doc_id is not None:
+                self._doc_blob_path(int(doc_id)).unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+
+    def list_event_documents(self, event_id: int) -> List[Dict[str, Any]]:
+        """List metadata entries for documents attached to a conference/event."""
+        docs = self._read_json(self._event_docs_path(event_id), [])
+        return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
+
+    def list_session_documents(self, session_id: int) -> List[Dict[str, Any]]:
+        """List metadata entries for documents attached to an individual event/session."""
+        docs = self._read_json(self._session_docs_path(session_id), [])
+        return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
+
+    def get_document(self, doc_id: int) -> Optional[Dict[str, Any]]:
+        """Locate a document metadata entry by ID across event and session repositories."""
+        for folder in ("documents/events", "documents/sessions"):
+            for meta_file in (self.data_dir / folder).glob("*.json"):
+                docs = self._read_json(meta_file, [])
+                for d in docs:
+                    if d.get("id") == doc_id:
+                        return d
+        return None
+
+    def save_document(self, doc: Dict[str, Any], raw_bytes: bytes | None = None) -> Dict[str, Any]:
+        """Save document metadata and optionally write its Fernet-encrypted binary blob."""
+        with self.transaction():
+            if not doc.get("id"):
+                doc["id"] = self.next_id("document")
+            doc_id = int(doc["id"])
+            if raw_bytes is not None:
+                self._write_encrypted_blob(self._doc_blob_path(doc_id), raw_bytes)
+            scope = doc.get("scope")
+            if scope == "EVENT":
+                meta_path = self._event_docs_path(int(doc["eventId"]))
+            elif scope == "SESSION":
+                meta_path = self._session_docs_path(int(doc["sessionId"]))
+            else:
+                raise ValueError("Document scope must be 'EVENT' or 'SESSION'")
+            meta_path.parent.mkdir(parents=True, exist_ok=True)
+            docs = self._read_json(meta_path, [])
+            docs = [d for d in docs if d.get("id") != doc_id]
+            docs.append(doc)
+            self._write_json(meta_path, docs)
+            return doc
+
+    def read_document_blob(self, doc_id: int) -> Optional[bytes]:
+        """Decrypt and return raw bytes for a stored file document, or None if missing."""
+        blob_path = self._doc_blob_path(doc_id)
+        if not blob_path.exists():
+            return None
+        with open(blob_path, "rb") as f:
+            return self.crypto.decrypt_bytes(f.read())
+
+    def delete_document(self, doc_id: int) -> bool:
+        """Delete a document metadata entry and any associated encrypted file blob."""
+        with self.transaction():
+            for folder in ("documents/events", "documents/sessions"):
+                for meta_file in (self.data_dir / folder).glob("*.json"):
+                    docs = self._read_json(meta_file, [])
+                    new_docs = [d for d in docs if d.get("id") != doc_id]
+                    if len(new_docs) != len(docs):
+                        if new_docs:
+                            self._write_json(meta_file, new_docs)
+                        else:
+                            meta_file.unlink(missing_ok=True)
+                        self._doc_blob_path(doc_id).unlink(missing_ok=True)
+                        return True
+            return False
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

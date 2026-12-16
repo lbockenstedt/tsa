@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
 from tsa.store import JsonStore, utc_now_iso
 from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access, set_session_cookie
-from tsa.services.notifications import send_signup_confirmation, send_judge_approval_request, send_judge_authorization_decision
+from tsa.services.notifications import (
+    send_signup_confirmation,
+    send_judge_signup_confirmation,
+    send_judge_approval_request,
+    send_judge_authorization_decision,
+)
 from tsa.routes.sessions import active_judge_holds
 from tsa.utils.csv_export import to_csv
 
@@ -45,6 +50,183 @@ class SignupIn(BaseModel):
         return self
 
 
+class BatchJudgeSignupItem(BaseModel):
+    sessionId: int
+    timeSlotId: Optional[int] = None
+    holdToken: Optional[str] = None
+
+
+class BatchJudgeSignupIn(BaseModel):
+    items: List[BatchJudgeSignupItem] = Field(..., min_length=1, max_length=50)
+    phone: Optional[str] = None
+    orgToken: Optional[str] = None
+    chapter: Optional[str] = None
+
+    @field_validator("phone")
+    @classmethod
+    def phone_must_match_pattern(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not PHONE_RE.match(cleaned):
+            raise ValueError("Phone number must be formatted as 555-444-1234")
+        return cleaned
+
+
+def _resolve_org_access_and_link(
+    store: JsonStore,
+    db_user: dict,
+    session: dict,
+    org_token: Optional[str],
+) -> tuple[Optional[dict], Optional[dict], bool]:
+    """Validate optional orgToken link and organization event/session restrictions."""
+    cookie_needs_refresh = False
+    link_org = None
+    if org_token and org_token.strip():
+        link_org = store.find_organization_by_token(org_token.strip())
+        if not link_org:
+            raise HTTPException(status_code=400, detail="Invalid organization link")
+        if db_user["role"] != "ADMIN" and db_user.get("organizationId") is None:
+            db_user["organizationId"] = link_org["id"]
+            db_user["organizationName"] = link_org["name"]
+            db_user["chapter"] = db_user.get("chapter") or link_org["name"]
+            cookie_needs_refresh = True
+            store.save_user(db_user)
+    user_org = None
+    if db_user["role"] != "ADMIN" and db_user.get("organizationId") is not None:
+        user_org = store.get_organization(db_user["organizationId"])
+        allowed_ids = set(user_org.get("allowedEventIds", [])) if user_org else set()
+        allowed_sess_ids = set(user_org["allowedSessionIds"]) if (user_org and user_org.get("allowedSessionIds") is not None) else None
+        if session["eventId"] not in allowed_ids or (allowed_sess_ids is not None and session["id"] not in allowed_sess_ids):
+            raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list")
+    return user_org, link_org, cookie_needs_refresh
+
+
+def _create_judge_signup_in_tx(
+    store: JsonStore,
+    user: dict,
+    session_id: int,
+    time_slot_id: Optional[int],
+    hold_token: Optional[str],
+    phone: Optional[str],
+    org_token: Optional[str],
+    chapter: Optional[str],
+) -> tuple[dict, dict, bool, dict]:
+    """Create and auto-approve a single judge slot signup inside an open store transaction."""
+    session = store.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db_user = store.get_user(user["sub"])
+    if not db_user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    assert_state_access(db_user, session["stateId"])
+
+    event = store.get_event(session["eventId"])
+    if (((event or {}).get("category") or "PUBLIC") != "PUBLIC" or (session.get("category") or "PUBLIC") != "PUBLIC") and user.get("role") != "ADMIN":
+        raise HTTPException(status_code=403, detail="This event is restricted to administrators")
+
+    user_org, link_org, cookie_needs_refresh = _resolve_org_access_and_link(store, db_user, session, org_token)
+
+    if session["status"] != "OPEN":
+        raise HTTPException(status_code=409, detail="Session is not open")
+    if datetime.now(timezone.utc) > datetime.fromisoformat(session["signupClosesAt"].replace("Z", "+00:00")):
+        raise HTTPException(status_code=409, detail="Signup period has closed")
+
+    resolved_slot_id = time_slot_id
+    if resolved_slot_id is None:
+        time_slots = session.get("timeSlots", [])
+        if len(time_slots) == 1:
+            resolved_slot_id = time_slots[0]["id"]
+        else:
+            raise HTTPException(status_code=400, detail="Please select a time slot to judge")
+
+    if any(
+        s["userId"] == user["sub"] and s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id
+        for s in session.get("signups", [])
+    ):
+        raise HTTPException(status_code=409, detail="Duplicate signup")
+
+    slot = next((ts for ts in session.get("timeSlots", []) if ts["id"] == resolved_slot_id), None)
+    if not slot:
+        raise HTTPException(status_code=400, detail="Invalid time slot")
+
+    judge_cap = int(slot.get("judgeCapacity", 2))
+    judge_taken = sum(
+        1 for s in session.get("signups", [])
+        if s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id
+    )
+    holds = active_judge_holds(session)
+    other_holds = sum(
+        1 for h in holds
+        if h.get("timeSlotId") == resolved_slot_id and (not hold_token or h.get("holdToken") != hold_token)
+    )
+    if judge_taken + other_holds >= judge_cap:
+        detail = (
+            "This last judge slot is currently held by another volunteer"
+            if judge_taken < judge_cap and other_holds > 0
+            else "No judge slots remaining for that time window"
+        )
+        raise HTTPException(status_code=409, detail=detail)
+
+    user_changed = False
+    if db_user["role"] != "ADMIN":
+        if db_user.get("role") != "JUDGE":
+            db_user["role"] = "JUDGE"
+            cookie_needs_refresh = True
+            user_changed = True
+        if db_user.get("judgeRequested"):
+            db_user["judgeRequested"] = False
+            user_changed = True
+        if db_user.get("stateId") is None:
+            db_user["stateId"] = session["stateId"]
+            cookie_needs_refresh = True
+            user_changed = True
+        if phone and db_user.get("phone") != phone:
+            db_user["phone"] = phone
+            user_changed = True
+        if user_changed:
+            store.save_user(db_user)
+
+    effective_chapter = chapter or (user_org["name"] if user_org else (link_org["name"] if link_org else db_user.get("chapter")))
+    signup_id = store.next_id("signup")
+    signup = {
+        "id": signup_id,
+        "sessionId": session_id,
+        "userId": user["sub"],
+        "role": "JUDGE",
+        "approved": True,
+        "timeSlotId": resolved_slot_id,
+        "isTeam": False,
+        "teamName": None,
+        "teamMembers": None,
+        "chapter": effective_chapter,
+        "organizationId": user_org["id"] if user_org else (link_org["id"] if link_org else None),
+        "phone": phone or db_user.get("phone"),
+        "createdAt": utc_now_iso(),
+    }
+    session["signups"] = session.get("signups", []) + [signup]
+    session["judgeSlotHolds"] = [
+        h for h in holds
+        if not (h.get("timeSlotId") == resolved_slot_id and hold_token and h.get("holdToken") == hold_token)
+    ]
+    store.save_session(session)
+
+    state_obj = store.get_state(session["stateId"]) if session.get("stateId") is not None else None
+    slot_info = {
+        "stateId": session.get("stateId"),
+        "stateName": state_obj.get("name", "") if state_obj else "",
+        "eventId": session.get("eventId"),
+        "eventName": (event or {}).get("name", ""),
+        "sessionId": session["id"],
+        "sessionName": session.get("name", ""),
+        "startsAt": slot.get("startsAt", ""),
+        "endsAt": slot.get("endsAt", ""),
+        "room": slot.get("room", ""),
+        "location": session.get("location") or (event or {}).get("location", ""),
+    }
+    return signup, slot_info, cookie_needs_refresh, db_user
+
+
 @router.get("/me/signups")
 async def get_my_signups(request: Request, user: dict = Depends(require_auth)):
     store: JsonStore = request.app.state.store
@@ -71,6 +253,69 @@ async def get_my_signups(request: Request, user: dict = Depends(require_auth)):
     return signups
 
 
+@router.post("/judge-signups/batch", status_code=201)
+async def batch_create_judge_signups(
+    request: Request,
+    response: Response,
+    body: BatchJudgeSignupIn,
+    user: dict = Depends(require_auth),
+):
+    """Sign up for multiple judge slots at once and send one combined confirmation email."""
+    store: JsonStore = request.app.state.store
+    signups: list[dict] = []
+    failed: list[dict] = []
+    succeeded_slots: list[dict] = []
+    cookie_needs_refresh = False
+    latest_user: dict | None = None
+
+    with store.transaction():
+        for item in body.items:
+            try:
+                signup, slot_info, item_refresh, db_user = _create_judge_signup_in_tx(
+                    store=store,
+                    user=user,
+                    session_id=item.sessionId,
+                    time_slot_id=item.timeSlotId,
+                    hold_token=item.holdToken,
+                    phone=body.phone,
+                    org_token=body.orgToken,
+                    chapter=body.chapter,
+                )
+                signups.append(signup)
+                succeeded_slots.append(slot_info)
+                latest_user = db_user
+                if item_refresh:
+                    cookie_needs_refresh = True
+            except HTTPException as exc:
+                failed.append({
+                    "sessionId": item.sessionId,
+                    "timeSlotId": item.timeSlotId,
+                    "detail": str(exc.detail),
+                    "statusCode": exc.status_code,
+                })
+
+        if cookie_needs_refresh and latest_user is not None:
+            set_session_cookie(response, latest_user)
+
+    email_sent = False
+    if succeeded_slots and latest_user is not None:
+        state_ids = {s.get("stateId") for s in succeeded_slots if s.get("stateId") is not None}
+        email_state_id = next(iter(state_ids)) if len(state_ids) == 1 else None
+        send_judge_signup_confirmation(
+            store,
+            latest_user["email"],
+            latest_user["name"],
+            succeeded_slots,
+            state_id=email_state_id,
+        )
+        email_sent = True
+
+    if not signups and failed:
+        raise HTTPException(status_code=failed[0]["statusCode"], detail=failed[0]["detail"])
+
+    return {"signups": signups, "failed": failed, "emailSent": email_sent}
+
+
 @router.post("/{session_id}/signups", status_code=201)
 async def create_signup(
     request: Request,
@@ -80,6 +325,29 @@ async def create_signup(
     user: dict = Depends(require_auth),
 ):
     store: JsonStore = request.app.state.store
+    if body.role == "JUDGE":
+        with store.transaction():
+            signup, slot_info, cookie_needs_refresh, db_user = _create_judge_signup_in_tx(
+                store=store,
+                user=user,
+                session_id=session_id,
+                time_slot_id=body.timeSlotId,
+                hold_token=body.holdToken,
+                phone=body.phone,
+                org_token=body.orgToken,
+                chapter=body.chapter,
+            )
+            if cookie_needs_refresh:
+                set_session_cookie(response, db_user)
+        send_judge_signup_confirmation(
+            store,
+            db_user["email"],
+            db_user["name"],
+            [slot_info],
+            state_id=slot_info.get("stateId"),
+        )
+        return signup
+
     with store.transaction():
         session = store.get_session(session_id)
         if not session:
@@ -89,104 +357,40 @@ async def create_signup(
         if (((event or {}).get("category") or "PUBLIC") != "PUBLIC" or (session.get("category") or "PUBLIC") != "PUBLIC") and user.get("role") != "ADMIN":
             raise HTTPException(status_code=403, detail="This event is restricted to administrators")
         db_user = store.get_user(user["sub"])
-        cookie_needs_refresh = False
-        link_org = None
-        if body.orgToken and body.orgToken.strip():
-            link_org = store.find_organization_by_token(body.orgToken.strip())
-            if not link_org:
-                raise HTTPException(status_code=400, detail="Invalid organization link")
-            if db_user["role"] != "ADMIN" and db_user.get("organizationId") is None:
-                db_user["organizationId"] = link_org["id"]
-                db_user["organizationName"] = link_org["name"]
-                db_user["chapter"] = db_user.get("chapter") or link_org["name"]
-                cookie_needs_refresh = True
-                store.save_user(db_user)
-        user_org = None
-        if db_user["role"] != "ADMIN" and db_user.get("organizationId") is not None:
-            user_org = store.get_organization(db_user["organizationId"])
-            allowed_ids = set(user_org.get("allowedEventIds", [])) if user_org else set()
-            allowed_sess_ids = set(user_org["allowedSessionIds"]) if (user_org and user_org.get("allowedSessionIds") is not None) else None
-            if session["eventId"] not in allowed_ids or (allowed_sess_ids is not None and session["id"] not in allowed_sess_ids):
-                raise HTTPException(status_code=403, detail="Access denied: event is not in your organization's allowed list")
+        user_org, link_org, cookie_needs_refresh = _resolve_org_access_and_link(store, db_user, session, body.orgToken)
         if session["status"] != "OPEN":
             raise HTTPException(status_code=409, detail="Session is not open")
         if datetime.now(timezone.utc) > datetime.fromisoformat(session["signupClosesAt"].replace("Z", "+00:00")):
             raise HTTPException(status_code=409, detail="Signup period has closed")
 
-        # Duplicate check
-        if body.role == "COMPETITOR":
-            if any(s["userId"] == user["sub"] and s["role"] == "COMPETITOR" for s in session.get("signups", [])):
-                raise HTTPException(status_code=409, detail="Duplicate signup")
-        elif body.role == "JUDGE":
-            if body.timeSlotId is None:
-                time_slots = session.get("timeSlots", [])
-                if len(time_slots) == 1:
-                    body.timeSlotId = time_slots[0]["id"]
-                else:
-                    raise HTTPException(status_code=400, detail="Please select a time slot to judge")
-            resolved_slot_id = body.timeSlotId
-            if any(s["userId"] == user["sub"] and s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id for s in session.get("signups", [])):
-                raise HTTPException(status_code=409, detail="Duplicate signup")
+        if any(s["userId"] == user["sub"] and s["role"] == "COMPETITOR" for s in session.get("signups", [])):
+            raise HTTPException(status_code=409, detail="Duplicate signup")
 
-            # Time slot validation and judge capacity check
-            slot = next((ts for ts in session.get("timeSlots", []) if ts["id"] == resolved_slot_id), None)
-            if not slot:
-                raise HTTPException(status_code=400, detail="Invalid time slot")
-            judge_cap = int(slot.get("judgeCapacity", 2))
-            judge_taken = sum(1 for s in session.get("signups", []) if s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id)
-            holds = active_judge_holds(session)
-            other_holds = sum(1 for h in holds if h.get("timeSlotId") == resolved_slot_id and (not body.holdToken or h.get("holdToken") != body.holdToken))
-            if judge_taken + other_holds >= judge_cap:
-                detail = (
-                    "This last judge slot is currently held by another volunteer"
-                    if judge_taken < judge_cap and other_holds > 0
-                    else "No judge slots remaining for that time window"
-                )
-                raise HTTPException(status_code=409, detail=detail)
-
-        approved = False
-
-        if body.role == "COMPETITOR":
-            if session.get("participationMode") == "INDIVIDUAL" and body.isTeam:
-                raise HTTPException(status_code=400, detail="Individual participants cannot sign up as a team")
-            if session.get("participationMode") == "TEAM" and not body.isTeam:
-                raise HTTPException(status_code=400, detail="Team participants must sign up as a team")
-            if body.isTeam:
-                members = [m.strip() for m in (body.teamMembers or []) if m.strip()]
-                if len(members) > session.get("maxTeamSize", 4):
-                    raise HTTPException(status_code=400, detail="Too many team members")
-            if body.timeSlotId is None:
-                raise HTTPException(status_code=400, detail="Time slot must be provided")
-            slot = next((ts for ts in session["timeSlots"] if ts["id"] == body.timeSlotId), None)
-            if not slot:
-                raise HTTPException(status_code=400, detail="Invalid time slot")
-            cap = 1 if session.get("sessionType") == "INTERVIEW" else int(slot["capacity"])
-            taken = sum(
-                1 for s in session.get("signups", [])
-                if s["role"] == "COMPETITOR" and s["timeSlotId"] == body.timeSlotId and s["approved"]
+        if session.get("participationMode") == "INDIVIDUAL" and body.isTeam:
+            raise HTTPException(status_code=400, detail="Individual participants cannot sign up as a team")
+        if session.get("participationMode") == "TEAM" and not body.isTeam:
+            raise HTTPException(status_code=400, detail="Team participants must sign up as a team")
+        if body.isTeam:
+            members = [m.strip() for m in (body.teamMembers or []) if m.strip()]
+            if len(members) > session.get("maxTeamSize", 4):
+                raise HTTPException(status_code=400, detail="Too many team members")
+        if body.timeSlotId is None:
+            raise HTTPException(status_code=400, detail="Time slot must be provided")
+        slot = next((ts for ts in session["timeSlots"] if ts["id"] == body.timeSlotId), None)
+        if not slot:
+            raise HTTPException(status_code=400, detail="Invalid time slot")
+        cap = 1 if session.get("sessionType") == "INTERVIEW" else int(slot["capacity"])
+        taken = sum(
+            1 for s in session.get("signups", [])
+            if s["role"] == "COMPETITOR" and s["timeSlotId"] == body.timeSlotId and s["approved"]
+        )
+        if taken >= cap:
+            detail = (
+                "That interview time slot is already booked"
+                if session.get("sessionType") == "INTERVIEW"
+                else "That time slot is full"
             )
-            if taken >= cap:
-                detail = (
-                    "That interview time slot is already booked"
-                    if session.get("sessionType") == "INTERVIEW"
-                    else "That time slot is full"
-                )
-                raise HTTPException(status_code=409, detail=detail)
-            approved = True
-
-        if body.role == "JUDGE":
-            approved = True
-            if db_user["role"] != "ADMIN":
-                if db_user.get("role") != "JUDGE":
-                    db_user["role"] = "JUDGE"
-                    cookie_needs_refresh = True
-                db_user["judgeRequested"] = False
-                if db_user.get("stateId") is None:
-                    db_user["stateId"] = session["stateId"]
-                    cookie_needs_refresh = True
-                if body.phone and db_user.get("phone") != body.phone:
-                    db_user["phone"] = body.phone
-                store.save_user(db_user)
+            raise HTTPException(status_code=409, detail=detail)
 
         effective_chapter = body.chapter or (user_org["name"] if user_org else (link_org["name"] if link_org else db_user.get("chapter")))
         signup_id = store.next_id("signup")
@@ -195,7 +399,7 @@ async def create_signup(
             "sessionId": session_id,
             "userId": user["sub"],
             "role": body.role,
-            "approved": approved,
+            "approved": True,
             "timeSlotId": body.timeSlotId,
             "isTeam": body.isTeam,
             "teamName": body.teamName,
@@ -206,11 +410,6 @@ async def create_signup(
             "createdAt": utc_now_iso(),
         }
         session["signups"] = session.get("signups", []) + [signup]
-        if body.role == "JUDGE":
-            session["judgeSlotHolds"] = [
-                h for h in holds
-                if not (h.get("timeSlotId") == resolved_slot_id and body.holdToken and h.get("holdToken") == body.holdToken)
-            ]
         store.save_session(session)
         send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role)
         if cookie_needs_refresh:

@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiDelete, esc, fmtDate } from '../api.js';
+import { renderDocItemsHtml } from './admin_email_docs.js';
 
 export async function renderMySignups(container, { user }) {
   container.innerHTML = '<p>Loading…</p>';
@@ -134,18 +135,20 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   const selectedSlots = new Map();
 
   // --- Fetch data (public endpoints when logged out) ---
-  let events, allSignups, assignments;
+  let events, allSignups, assignments, myDocRepo;
   if (isAuthed) {
-    [events, allSignups, assignments] = await Promise.all([
+    [events, allSignups, assignments, myDocRepo] = await Promise.all([
       apiGet('/events'),
       apiGet('/sessions/me/signups'),
-      apiGet('/sessions/me/assignments')
+      apiGet('/sessions/me/assignments'),
+      apiGet('/documents/my').catch(() => ({ conferences: [] })),
     ]);
   } else {
     const eventsUrl = orgToken ? '/events/public?orgToken=' + encodeURIComponent(orgToken) : '/events/public';
     events = await apiGet(eventsUrl);
     allSignups = [];
     assignments = { asJudge: [] };
+    myDocRepo = { conferences: [] };
   }
   const judgeSignups = allSignups.filter(s => s.role === 'JUDGE');
   const judgeAssignments = assignments.asJudge || [];
@@ -217,6 +220,26 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       html += '</tbody></table>';
     }
 
+    html += '<h2>Event Document Repository</h2>';
+    const docConferences = (myDocRepo && myDocRepo.conferences) || [];
+    if (!docConferences.length) {
+      html += '<p class="muted">Sign up for an event above to unlock its rubrics, rules, and judge documents.</p>';
+    } else {
+      for (const conf of docConferences) {
+        html += '<div class="card doc-repo-card">';
+        html += `<h3>${esc(conf.eventName)}${conf.eventLevel ? ' (' + esc(conf.eventLevel) + ')' : ''}${conf.stateName ? ' · ' + esc(conf.stateName) : ''}</h3>`;
+        html += '<div class="doc-section"><h4>Conference Documents</h4>';
+        html += renderDocItemsHtml(conf.documents, { emptyText: 'No conference-wide documents uploaded yet.' });
+        html += '</div>';
+        for (const sess of conf.sessions || []) {
+          html += `<div class="doc-section"><h4>${esc(sess.sessionName)} Documents</h4>`;
+          html += renderDocItemsHtml(sess.documents, { emptyText: 'No documents uploaded for this individual event yet.' });
+          html += '</div>';
+        }
+        html += '</div>';
+      }
+    }
+
     html += '<h2>My Judge Schedule</h2>';
     if (!judgeAssignments.length) {
       html += '<p>No judge assignments yet.</p>';
@@ -240,7 +263,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       html += '</tbody></table>';
     }
   } else {
-    html += '<div class="card"><p class="subtle">Log in or create an account when signing up for a slot to view and manage your judge schedule.</p></div>';
+    html += '<div class="card"><p class="subtle">Log in or create an account when signing up for a slot to view and manage your judge schedule and access event documents.</p></div>';
   }
 
   container.innerHTML = html;
@@ -352,25 +375,38 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   });
 
   async function submitSelectedSlots(phone = '') {
-    const failedMessages = [];
-    let succeededCount = 0;
-    for (const [key, item] of [...selectedSlots.entries()]) {
-      try {
-        await apiPost('/sessions/' + encodeURIComponent(item.sessionId) + '/signups', {
-          role: 'JUDGE',
-          timeSlotId: Number(item.slotId),
-          holdToken,
-          ...(phone ? { phone } : {}),
-          ...(orgToken ? { orgToken } : {}),
-          ...(orgInfo?.name ? { chapter: orgInfo.name } : {})
-        });
-        selectedSlots.delete(key);
-        succeededCount += 1;
-      } catch (err) {
-        failedMessages.push(item.sessionName + ': ' + (err.message || String(err)));
+    const entries = [...selectedSlots.entries()];
+    if (!entries.length) return { succeededCount: 0, failedMessages: [] };
+    const items = entries.map(([, item]) => ({
+      sessionId: Number(item.sessionId),
+      timeSlotId: Number(item.slotId),
+      holdToken,
+    }));
+    try {
+      const res = await apiPost('/sessions/judge-signups/batch', {
+        items,
+        ...(phone ? { phone } : {}),
+        ...(orgToken ? { orgToken } : {}),
+        ...(orgInfo?.name ? { chapter: orgInfo.name } : {}),
+      });
+      const succeededSet = new Set(
+        (res.signups || []).map(su => `${su.sessionId}:${su.timeSlotId}`)
+      );
+      for (const [key] of entries) {
+        if (succeededSet.has(key)) selectedSlots.delete(key);
       }
+      const failedMessages = (res.failed || []).map(f => {
+        const match = entries.find(([, it]) => Number(it.sessionId) === Number(f.sessionId) && Number(it.slotId) === Number(f.timeSlotId));
+        const label = match ? match[1].sessionName : `Session ${f.sessionId}`;
+        return `${label}: ${f.detail}`;
+      });
+      return { succeededCount: (res.signups || []).length, failedMessages };
+    } catch (err) {
+      return {
+        succeededCount: 0,
+        failedMessages: [err.message || String(err)],
+      };
     }
-    return { succeededCount, failedMessages };
   }
 
   // --- Wire clear-selection buttons (once) ---
