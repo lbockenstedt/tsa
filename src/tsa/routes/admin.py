@@ -200,8 +200,8 @@ async def update_user_role(
     assert_state_access(admin, target.get("stateId"))
     if target["id"] == admin["id"]:
         raise HTTPException(400, "Cannot modify own role")
-    if target["role"] == "ADMIN" and (body.role != "ADMIN" or not is_super_admin(admin)):
-        raise HTTPException(403, "State admins cannot modify other admins")
+    if not is_super_admin(admin) and (target["role"] == "ADMIN" or body.role == "ADMIN"):
+        raise HTTPException(403, "Only super admins can grant or modify admin roles")
     target["role"] = body.role
     store.save_user(target)
     state_map = {s["id"]: s["name"] for s in store.list_states()}

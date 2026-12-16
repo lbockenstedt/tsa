@@ -309,9 +309,9 @@ class JsonStore:
             user["id"] = self.next_id("user")
         for user_file in (self.data_dir / "users").glob("*.json"):
             users = self._read_json(user_file, [])
-            users = [u for u in users if u["id"] != user["id"]]
-            if users:
-                self._write_json(user_file, users)
+            filtered = [u for u in users if u["id"] != user["id"]]
+            if len(filtered) != len(users):
+                self._write_json(user_file, filtered)
         new_bucket_path = self._user_bucket_path(user)
         new_users = self._read_json(new_bucket_path, [])
         new_users.append(user)

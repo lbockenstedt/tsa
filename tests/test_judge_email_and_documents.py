@@ -497,3 +497,68 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     assert client.delete(f"/api/events/{env['ev_ks_1']['id']}").status_code == 204
     assert not blob_path.exists()
     assert not s2_blob.exists()
+
+
+def test_admin_role_updates_and_rbac(client: TestClient) -> None:
+    env = _setup_two_states(client)
+    login_as(client, "admin@tsa.local", "password")
+
+    # Create a second global admin and an unassigned competitor
+    r_global2 = client.post(
+        "/api/admin/users",
+        json={
+            "email": "admin2@tsa.local",
+            "password": "password123",
+            "name": "Second Global Admin",
+            "role": "ADMIN",
+            "stateId": None,
+        },
+    )
+    assert r_global2.status_code == 201
+    global2_id = r_global2.json()["id"]
+
+    users = client.get("/api/admin/users").json()
+    comp_user = next(u for u in users if u["email"] == "comp1@ks.local")
+    ks_admin = next(u for u in users if u["email"] == "ksadmin@ks.local")
+    mo_admin = next(u for u in users if u["email"] == "moadmin@mo.local")
+    super_admin = next(u for u in users if u["email"] == "admin@tsa.local")
+
+    # Super Admin cannot modify own role
+    assert client.patch(f"/api/admin/users/{super_admin['id']}/role", json={"role": "JUDGE"}).status_code == 400
+
+    # Super Admin can change COMPETITOR -> JUDGE, State ADMIN -> JUDGE, and another Global ADMIN -> JUDGE
+    r1 = client.patch(f"/api/admin/users/{comp_user['id']}/role", json={"role": "JUDGE"})
+    assert r1.status_code == 200
+    assert r1.json()["role"] == "JUDGE"
+
+    r2 = client.patch(f"/api/admin/users/{mo_admin['id']}/role", json={"role": "JUDGE"})
+    assert r2.status_code == 200
+    assert r2.json()["role"] == "JUDGE"
+
+    r3 = client.patch(f"/api/admin/users/{global2_id}/role", json={"role": "JUDGE"})
+    assert r3.status_code == 200
+    assert r3.json()["role"] == "JUDGE"
+
+    # Verify list_users has no duplicate user entries and all updated roles persist
+    all_users = client.get("/api/admin/users").json()
+    global2_matches = [u for u in all_users if u["id"] == global2_id]
+    assert len(global2_matches) == 1
+    assert global2_matches[0]["role"] == "JUDGE"
+    assert next(u for u in all_users if u["id"] == mo_admin["id"])["role"] == "JUDGE"
+    assert next(u for u in all_users if u["id"] == comp_user["id"])["role"] == "JUDGE"
+
+    # State Admin can update in-state non-admin roles, but cannot promote to ADMIN or modify ADMIN/cross-state
+    login_as(client, "ksadmin@ks.local", "password123")
+    r_ks = client.patch(f"/api/admin/users/{comp_user['id']}/role", json={"role": "COMPETITOR"})
+    assert r_ks.status_code == 200
+    assert r_ks.json()["role"] == "COMPETITOR"
+
+    assert client.patch(f"/api/admin/users/{comp_user['id']}/role", json={"role": "ADMIN"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{super_admin['id']}/role", json={"role": "JUDGE"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{mo_admin['id']}/role", json={"role": "COMPETITOR"}).status_code == 403
+    assert client.patch(f"/api/admin/users/{ks_admin['id']}/role", json={"role": "JUDGE"}).status_code == 400
+
+    # Verify WebUI admin.js renders selected attribute for each role option
+    admin_js = (Path(__file__).resolve().parents[1] / "webui/js/pages/admin.js").read_text(encoding="utf-8")
+    for role_name in ("ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"):
+        assert f"u.role === '{role_name}' ? 'selected'" in admin_js

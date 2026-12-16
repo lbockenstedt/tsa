@@ -126,11 +126,11 @@ export async function renderAdminUsers(container, { user }) {
             <td>${esc(u.stateName)}</td>
             <td>${esc(u.chapter)}</td>
             <td>
-              <select data-role-user="${u.id}" ${u.id === user.id || u.role === 'ADMIN' ? 'disabled' : ''}>
-                <option value="ADMIN">ADMIN</option>
-                <option value="JUDGE">JUDGE</option>
-                <option value="COMPETITOR">COMPETITOR</option>
-                <option value="CHECKIN">CHECKIN</option>
+              <select data-role-user="${u.id}" ${u.id === user.id || (u.role === 'ADMIN' && !user.isSuperAdmin) ? 'disabled' : ''}>
+                ${user.isSuperAdmin || u.role === 'ADMIN' ? `<option value="ADMIN" ${u.role === 'ADMIN' ? 'selected' : ''}>ADMIN</option>` : ''}
+                <option value="JUDGE" ${u.role === 'JUDGE' ? 'selected' : ''}>JUDGE</option>
+                <option value="COMPETITOR" ${u.role === 'COMPETITOR' ? 'selected' : ''}>COMPETITOR</option>
+                <option value="CHECKIN" ${u.role === 'CHECKIN' ? 'selected' : ''}>CHECKIN</option>
               </select>
             </td>
             <td>
@@ -181,8 +181,16 @@ export async function renderAdminUsers(container, { user }) {
   document.querySelectorAll('#users-table select[data-role-user]').forEach(select => {
     select.addEventListener('change', async (e) => {
       const userId = select.getAttribute('data-role-user');
-      await apiPatch('/admin/users/' + userId + '/role', { role: e.target.value });
-      renderAdminUsers(container, { user });
+      try {
+        await apiPatch('/admin/users/' + userId + '/role', { role: e.target.value });
+        renderAdminUsers(container, { user });
+      } catch (error) {
+        await renderAdminUsers(container, { user });
+        const errorBanner = document.createElement('div');
+        errorBanner.className = 'error';
+        errorBanner.textContent = `Failed to update role: ${error.message || String(error)}`;
+        container.insertBefore(errorBanner, container.firstChild);
+      }
     });
   });
 
