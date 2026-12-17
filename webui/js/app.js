@@ -74,7 +74,7 @@ function render() {
         <a href="#/admin/session-new">New Session</a>
         <a href="#/admin/users">Users</a>
         <a href="#/admin/orgs">Organizations</a>
-        <a href="#/admin/email">Judge Email</a>
+        <a href="#/admin/email">Email</a>
         <a href="#/admin/documents">Documents</a>
       `;
     }

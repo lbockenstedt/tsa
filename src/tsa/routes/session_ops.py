@@ -61,9 +61,9 @@ async def run_assignments(request: Request, session_id: int, user: Dict[str, Any
         competitor = store.get_user(a["competitorUserId"])
         judge = store.get_user(a["judgeUserId"])
         if competitor:
-            send_assignment_notification(competitor["email"], competitor["name"], session["name"], f"Room {a['room']}")
+            send_assignment_notification(competitor["email"], competitor["name"], session["name"], f"Room {a['room']}", store=store)
         if judge:
-            send_assignment_notification(judge["email"], judge["name"], session["name"], f"Room {a['room']}")
+            send_assignment_notification(judge["email"], judge["name"], session["name"], f"Room {a['room']}", store=store)
 
     return {"count": len(assignments), "status": "ASSIGNED", "assignments": assignments}
 

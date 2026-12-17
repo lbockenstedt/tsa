@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import email as email_stdlib
+from email.header import decode_header
+from email.message import EmailMessage
+import imaplib
 import logging
 import re
 import smtplib
-from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any, Optional
 
 from tsa.config import get_settings
@@ -42,28 +45,152 @@ JUDGE_EMAIL_PLACEHOLDERS: list[dict[str, str]] = [
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 
 
-def send_mail(to: str, subject: str, text: str) -> bool:
-    """Send a plain-text email via SMTP, or log in dev mode when SMTP_HOST is unset."""
-    cfg = get_settings()
-    if not cfg.smtp_host:
+def _resolve_kv(value: str, store: JsonStore | None) -> str:
+    """Resolve kv:<secret-name> via store.vault when available."""
+    raw = str(value or "")
+    if raw.startswith("kv:") and store is not None:
+        resolved = store.vault.resolve_ref(raw)
+        if resolved is not None:
+            return resolved
+    return raw
+
+
+def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve effective outbound SMTP settings (override -> stored config -> env settings)."""
+    if override is not None:
+        host = str(override.get("host") or "").strip()
+        port = int(override.get("port") or 587)
+        security = str(override.get("security") or ("ssl" if port == 465 else "starttls")).lower()
+        return {
+            "enabled": bool(override.get("enabled", True)) and bool(host),
+            "host": host,
+            "port": port,
+            "security": security if security in ("starttls", "ssl", "none") else "starttls",
+            "username": str(override.get("username") or "").strip(),
+            "password": _resolve_kv(str(override.get("password") or ""), store),
+            "fromAddress": str(override.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
+            "replyTo": str(override.get("replyTo") or "").strip(),
+            "timeoutSeconds": int(override.get("timeoutSeconds") or 15),
+            "source": "override",
+        }
+
+    if store is not None:
+        stored = store.get_email_config().get("smtp", {})
+        host = str(stored.get("host") or "").strip()
+        if stored.get("enabled") and host:
+            port = int(stored.get("port") or 587)
+            security = str(stored.get("security") or ("ssl" if port == 465 else "starttls")).lower()
+            return {
+                "enabled": True,
+                "host": host,
+                "port": port,
+                "security": security if security in ("starttls", "ssl", "none") else "starttls",
+                "username": str(stored.get("username") or "").strip(),
+                "password": _resolve_kv(str(stored.get("password") or ""), store),
+                "fromAddress": str(stored.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
+                "replyTo": str(stored.get("replyTo") or "").strip(),
+                "timeoutSeconds": int(stored.get("timeoutSeconds") or 15),
+                "source": "stored",
+            }
+
+    env_cfg = get_settings()
+    env_host = str(env_cfg.smtp_host or "").strip()
+    env_port = int(env_cfg.smtp_port or 587)
+    return {
+        "enabled": bool(env_host),
+        "host": env_host,
+        "port": env_port,
+        "security": "ssl" if env_port == 465 else "starttls",
+        "username": str(env_cfg.smtp_user or "").strip(),
+        "password": str(env_cfg.smtp_pass or ""),
+        "fromAddress": str(env_cfg.smtp_from or "TSA <no-reply@example.org>").strip(),
+        "replyTo": "",
+        "timeoutSeconds": 15,
+        "source": "env" if env_host else "unconfigured",
+    }
+
+
+def is_smtp_configured(store: JsonStore | None = None) -> bool:
+    """Return True when outbound SMTP has an active host configured."""
+    cfg = resolve_smtp_config(store)
+    return bool(cfg.get("enabled") and cfg.get("host"))
+
+
+def resolve_imap_config(store: JsonStore, override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve effective inbound IMAP configuration."""
+    raw = override if override is not None else store.get_email_config().get("imap", {})
+    host = str(raw.get("host") or "").strip()
+    port = int(raw.get("port") or 993)
+    security = str(raw.get("security") or ("ssl" if port == 993 else "starttls")).lower()
+    return {
+        "enabled": bool(raw.get("enabled")) and bool(host),
+        "host": host,
+        "port": port,
+        "security": security if security in ("ssl", "starttls", "none") else "ssl",
+        "username": str(raw.get("username") or "").strip(),
+        "password": _resolve_kv(str(raw.get("password") or ""), store),
+        "mailbox": str(raw.get("mailbox") or "INBOX").strip() or "INBOX",
+        "pollIntervalSeconds": int(raw.get("pollIntervalSeconds") or 300),
+        "timeoutSeconds": int(raw.get("timeoutSeconds") or 15),
+    }
+
+
+def _open_smtp_client(cfg: dict[str, Any]) -> smtplib.SMTP:
+    """Connect and authenticate to an SMTP server using the resolved config."""
+    host = cfg["host"]
+    port = int(cfg["port"])
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    security = cfg.get("security", "starttls")
+    if security == "ssl":
+        server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=timeout)
+    else:
+        server = smtplib.SMTP(host, port, timeout=timeout)
+        if security == "starttls":
+            server.starttls()
+    if cfg.get("username"):
+        server.login(cfg["username"], cfg.get("password") or "")
+    return server
+
+
+def _open_imap_client(cfg: dict[str, Any]) -> imaplib.IMAP4:
+    """Connect and authenticate to an IMAP server using the resolved config."""
+    host = cfg["host"]
+    port = int(cfg["port"])
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    security = cfg.get("security", "ssl")
+    if security == "ssl":
+        client: imaplib.IMAP4 = imaplib.IMAP4_SSL(host, port, timeout=timeout)
+    else:
+        client = imaplib.IMAP4(host, port, timeout=timeout)
+        if security == "starttls":
+            client.starttls()
+    if cfg.get("username"):
+        client.login(cfg["username"], cfg.get("password") or "")
+    return client
+
+
+def send_mail(
+    to: str,
+    subject: str,
+    text: str,
+    store: JsonStore | None = None,
+    smtp_override: dict[str, Any] | None = None,
+) -> bool:
+    """Send a plain-text email via SMTP, or log in dev mode when no SMTP host is active."""
+    cfg = resolve_smtp_config(store, override=smtp_override)
+    if not cfg.get("enabled") or not cfg.get("host"):
         logger.info('[email:dev] to=%s subject="%s"', to, subject)
         return False
 
     try:
-        if cfg.smtp_port == 465:
-            server = smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port)
-        else:
-            server = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port)
-            server.starttls()
-
-        if cfg.smtp_user:
-            server.login(cfg.smtp_user, cfg.smtp_pass)
-
+        server = _open_smtp_client(cfg)
         msg = EmailMessage()
         msg.set_content(text)
         msg["Subject"] = subject
-        msg["From"] = cfg.smtp_from
+        msg["From"] = cfg["fromAddress"]
         msg["To"] = to
+        if cfg.get("replyTo"):
+            msg["Reply-To"] = cfg["replyTo"]
 
         server.send_message(msg)
         server.quit()
@@ -73,12 +200,150 @@ def send_mail(to: str, subject: str, text: str) -> bool:
         return False
 
 
+def test_smtp_connection(
+    smtp_cfg: dict[str, Any],
+    store: JsonStore | None = None,
+    send_test_to: str | None = None,
+) -> dict[str, Any]:
+    """Verify SMTP connectivity/auth and optionally deliver a test message."""
+    resolved = resolve_smtp_config(store, override={**smtp_cfg, "enabled": True})
+    if not resolved["host"]:
+        return {"ok": False, "message": "SMTP host is required.", "testEmailSent": False}
+
+    try:
+        server = _open_smtp_client(resolved)
+        server.noop()
+        if send_test_to and send_test_to.strip():
+            msg = EmailMessage()
+            msg.set_content("This is a test message confirming your TSA SMTP configuration works.")
+            msg["Subject"] = "TSA SMTP Configuration Test"
+            msg["From"] = resolved["fromAddress"]
+            msg["To"] = send_test_to.strip()
+            if resolved.get("replyTo"):
+                msg["Reply-To"] = resolved["replyTo"]
+            server.send_message(msg)
+            server.quit()
+            return {
+                "ok": True,
+                "message": f"Connected to {resolved['host']}:{resolved['port']} and sent test email to {send_test_to.strip()}.",
+                "testEmailSent": True,
+            }
+        server.quit()
+        return {
+            "ok": True,
+            "message": f"Successfully connected and authenticated to SMTP {resolved['host']}:{resolved['port']}.",
+            "testEmailSent": False,
+        }
+    except Exception as exc:
+        return {"ok": False, "message": f"SMTP connection failed: {exc}", "testEmailSent": False}
+
+
+def test_imap_connection(imap_cfg: dict[str, Any], store: JsonStore) -> dict[str, Any]:
+    """Verify IMAP connectivity, authentication, and mailbox selection."""
+    resolved = resolve_imap_config(store, override={**imap_cfg, "enabled": True})
+    if not resolved["host"]:
+        return {"ok": False, "message": "IMAP host is required.", "mailbox": resolved["mailbox"], "totalMessages": 0, "unreadMessages": 0}
+
+    client: imaplib.IMAP4 | None = None
+    try:
+        client = _open_imap_client(resolved)
+        status, sel_data = client.select(resolved["mailbox"], readonly=True)
+        if status != "OK":
+            return {"ok": False, "message": f"Could not select mailbox '{resolved['mailbox']}'.", "mailbox": resolved["mailbox"], "totalMessages": 0, "unreadMessages": 0}
+        total_msgs = int(sel_data[0]) if sel_data and sel_data[0] else 0
+        unseen_status, unseen_data = client.search(None, "UNSEEN")
+        unread_count = len(unseen_data[0].split()) if unseen_status == "OK" and unseen_data and unseen_data[0] else 0
+        return {
+            "ok": True,
+            "message": f"Connected to IMAP {resolved['host']}:{resolved['port']} ({resolved['mailbox']}: {total_msgs} total, {unread_count} unread).",
+            "mailbox": resolved["mailbox"],
+            "totalMessages": total_msgs,
+            "unreadMessages": unread_count,
+        }
+    except Exception as exc:
+        return {"ok": False, "message": f"IMAP connection failed: {exc}", "mailbox": resolved["mailbox"], "totalMessages": 0, "unreadMessages": 0}
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:
+                pass
+
+
+def _decode_mime_header(raw_val: Optional[str]) -> str:
+    if not raw_val:
+        return ""
+    parts: list[str] = []
+    for chunk, charset in decode_header(raw_val):
+        if isinstance(chunk, bytes):
+            parts.append(chunk.decode(charset or "utf-8", errors="replace"))
+        else:
+            parts.append(str(chunk))
+    return "".join(parts).strip()
+
+
+def fetch_imap_messages(store: JsonStore, limit: int = 15, unseen_only: bool = False) -> dict[str, Any]:
+    """Fetch recent message headers from the configured IMAP mailbox for inspection."""
+    cfg = resolve_imap_config(store)
+    if not cfg.get("enabled") or not cfg.get("host"):
+        return {"ok": False, "message": "IMAP service is not enabled or configured.", "mailbox": cfg["mailbox"], "totalMessages": 0, "messages": []}
+
+    client: imaplib.IMAP4 | None = None
+    try:
+        client = _open_imap_client(cfg)
+        status, sel_data = client.select(cfg["mailbox"], readonly=True)
+        if status != "OK":
+            return {"ok": False, "message": f"Could not select mailbox '{cfg['mailbox']}'.", "mailbox": cfg["mailbox"], "totalMessages": 0, "messages": []}
+        total_msgs = int(sel_data[0]) if sel_data and sel_data[0] else 0
+        criterion = "UNSEEN" if unseen_only else "ALL"
+        s_status, s_data = client.search(None, criterion)
+        msg_ids = s_data[0].split() if s_status == "OK" and s_data and s_data[0] else []
+        recent_ids = list(reversed(msg_ids[-limit:]))
+
+        messages: list[dict[str, str]] = []
+        for raw_id in recent_ids:
+            uid_str = raw_id.decode("ascii", errors="replace") if isinstance(raw_id, bytes) else str(raw_id)
+            f_status, f_data = client.fetch(raw_id, "(BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])")
+            if f_status != "OK" or not f_data:
+                continue
+            header_bytes = b""
+            for item in f_data:
+                if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], bytes):
+                    header_bytes = item[1]
+                    break
+            parsed = email_stdlib.message_from_bytes(header_bytes)
+            messages.append({
+                "id": uid_str,
+                "from": _decode_mime_header(parsed.get("From")),
+                "to": _decode_mime_header(parsed.get("To")),
+                "subject": _decode_mime_header(parsed.get("Subject")) or "(No Subject)",
+                "date": _decode_mime_header(parsed.get("Date")),
+                "messageId": _decode_mime_header(parsed.get("Message-ID")),
+            })
+        return {
+            "ok": True,
+            "message": f"Loaded {len(messages)} message(s) from {cfg['mailbox']}.",
+            "mailbox": cfg["mailbox"],
+            "totalMessages": total_msgs,
+            "messages": messages,
+        }
+    except Exception as exc:
+        return {"ok": False, "message": f"Failed to read IMAP mailbox: {exc}", "mailbox": cfg["mailbox"], "totalMessages": 0, "messages": []}
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:
+                pass
+
+
 def _safe_render(template: str, values: dict[str, str]) -> str:
     """Substitute known {placeholder} tokens without failing on stray braces or unknown keys."""
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), template or "")
 
 
 def _unique_nonempty(items: list[Optional[str]]) -> list[str]:
+    """Return non-empty trimmed strings in order with duplicates removed."""
     seen: set[str] = set()
     out: list[str] = []
     for raw in items:
@@ -221,26 +486,40 @@ def send_judge_signup_confirmation(
         judge_email=email,
         slots=slots,
     )
-    delivered = send_mail(email, subject, body)
+    delivered = send_mail(email, subject, body, store=store)
     return {
         "sent": delivered,
-        "smtpConfigured": bool(get_settings().smtp_host),
+        "smtpConfigured": is_smtp_configured(store),
         "subject": subject,
         "body": body,
         "source": tpl["source"],
     }
 
 
-def send_signup_confirmation(email: str, name: str, event_name: str, role: str) -> None:
+def send_signup_confirmation(
+    email: str,
+    name: str,
+    event_name: str,
+    role: str,
+    store: JsonStore | None = None,
+) -> None:
+    """Send a standard signup confirmation email."""
     subject = f"Welcome to {event_name}!"
     text = f"Hello {name},\n\nYou have successfully signed up as a {role} for {event_name}.\n\nBest regards,\nThe TSA Team"
-    send_mail(email, subject, text)
+    send_mail(email, subject, text, store=store)
 
 
-def send_assignment_notification(email: str, name: str, event_name: str, details: str) -> None:
+def send_assignment_notification(
+    email: str,
+    name: str,
+    event_name: str,
+    details: str,
+    store: JsonStore | None = None,
+) -> None:
+    """Send an assignment notification email to a competitor or judge."""
     subject = f"Assignment for {event_name}"
     text = f"Hello {name},\n\nYou have been assigned to {event_name} with the following details:\n{details}\n\nBest regards,\nThe TSA Team"
-    send_mail(email, subject, text)
+    send_mail(email, subject, text, store=store)
 
 
 def send_judge_approval_request(
@@ -248,7 +527,9 @@ def send_judge_approval_request(
     applicant_name: str,
     applicant_email: str,
     event_name: str | None = None,
+    store: JsonStore | None = None,
 ) -> None:
+    """Notify admins of a judge approval request."""
     unique_emails = set(filter(None, admin_emails))
     subject = f"Judge Approval Request for {applicant_name}"
     text = (
@@ -257,7 +538,7 @@ def send_judge_approval_request(
     )
 
     for email in unique_emails:
-        send_mail(email, subject, text)
+        send_mail(email, subject, text, store=store)
 
 
 def send_judge_authorization_decision(
@@ -265,10 +546,12 @@ def send_judge_authorization_decision(
     name: str,
     approved: bool,
     event_name: str | None = None,
+    store: JsonStore | None = None,
 ) -> None:
+    """Notify a judge applicant of approval or denial."""
     subject = "Judge Authorization Decision"
     text = (
         f"Hello {name},\n\nYour request to become a judge for {event_name if event_name else 'the event'} "
         f"has been {'approved' if approved else 'denied'}.\n\nBest regards,\nThe TSA Team"
     )
-    send_mail(email, subject, text)
+    send_mail(email, subject, text, store=store)

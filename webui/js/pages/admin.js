@@ -59,10 +59,11 @@ export async function renderAdminStates(container, { user }) {
   });
 }
 
-export async function renderAdminUsers(container, { user }) {
+export async function renderAdminUsers(container, { user, notice = '' }) {
   const [users, states] = await Promise.all([apiGet('/admin/users'), apiGet('/states')]);
   container.innerHTML = `
     <h2>Admin Users</h2>
+    ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
     <form id="create-user-form">
       <label for="user-name">Name:</label>
       <input type="text" id="user-name" name="name" required>
@@ -86,7 +87,7 @@ export async function renderAdminUsers(container, { user }) {
       <label for="user-state">State:</label>
       <select id="user-state" name="state" required>
         ${user.isSuperAdmin ? `
-          <option value="Global / Super Admin">Global / Super Admin</option>
+          <option value="">Global / Super Admin</option>
         ` : ''}
         ${states.map(s => `
           <option value="${s.id}" ${user.stateName === s.name ? 'selected' : ''}>${esc(s.name)}</option>
@@ -178,12 +179,17 @@ export async function renderAdminUsers(container, { user }) {
     });
   });
 
+  const usersById = new Map(users.map(u => [String(u.id), u]));
   document.querySelectorAll('#users-table select[data-role-user]').forEach(select => {
+    const rowUser = usersById.get(select.getAttribute('data-role-user'));
+    if (rowUser) select.value = rowUser.role;
     select.addEventListener('change', async (e) => {
       const userId = select.getAttribute('data-role-user');
+      const nextRole = e.target.value;
+      select.disabled = true;
       try {
-        await apiPatch('/admin/users/' + userId + '/role', { role: e.target.value });
-        renderAdminUsers(container, { user });
+        const updated = await apiPatch('/admin/users/' + userId + '/role', { role: nextRole });
+        await renderAdminUsers(container, { user, notice: `Updated ${updated.name} role to ${updated.role}.` });
       } catch (error) {
         await renderAdminUsers(container, { user });
         const errorBanner = document.createElement('div');
@@ -267,6 +273,8 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     <button id="btn-check-updates">Check for updates</button>
     <button id="btn-apply-update">Update now</button>
     <p id="update-feedback"></p>
+    <h3>Email Services (SMTP &amp; IMAP)</h3>
+    <p>Configure outbound SMTP, inbound IMAP processing, and judge confirmation templates on the <a href="#/admin/email">Email page</a>.</p>
     <div id="sample-data-host"></div>
   `;
 

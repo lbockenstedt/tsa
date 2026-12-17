@@ -173,6 +173,120 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
   });
 }
 
+// Render the Email Services (SMTP & IMAP) configuration card for super admins.
+function renderEmailServicesCardHtml(emailCfg, userEmail) {
+  const smtp = emailCfg.smtp || {};
+  const imap = emailCfg.imap || {};
+  const sourceLabel = emailCfg.effectiveSmtpSource === 'stored'
+    ? 'Configured via Admin UI'
+    : (emailCfg.effectiveSmtpSource === 'env' ? 'Using .env SMTP Settings' : 'Not Configured (Dev Log Mode)');
+  return `
+    <h2>Email Services (SMTP &amp; IMAP)</h2>
+    <div class="card" id="email-services-card">
+      <p>Configure outbound SMTP delivery and inbound IMAP mailbox processing. Passwords and vault references (<code>kv:&lt;secret&gt;</code>) are encrypted at rest.
+        <span class="badge ${emailCfg.smtpConfigured ? 'ok' : 'warn'}">${esc(sourceLabel)}</span>
+      </p>
+      <form id="email-services-form">
+        <div class="doc-form-grid">
+          <div class="doc-section">
+            <h3>Outbound SMTP</h3>
+            <label><input type="checkbox" id="smtp-enabled" ${smtp.enabled ? 'checked' : ''}> Enable Stored SMTP Settings</label>
+            <label for="smtp-host">SMTP Host</label>
+            <input type="text" id="smtp-host" value="${esc(smtp.host || '')}" placeholder="smtp.office365.com">
+            <label for="smtp-port">SMTP Port</label>
+            <input type="number" id="smtp-port" min="1" max="65535" value="${esc(String(smtp.port ?? 587))}">
+            <label for="smtp-security">Security</label>
+            <select id="smtp-security">
+              <option value="starttls" ${smtp.security === 'starttls' ? 'selected' : ''}>STARTTLS (587)</option>
+              <option value="ssl" ${smtp.security === 'ssl' ? 'selected' : ''}>SSL/TLS (465)</option>
+              <option value="none" ${smtp.security === 'none' ? 'selected' : ''}>None (Plain)</option>
+            </select>
+            <label for="smtp-username">SMTP Username</label>
+            <input type="text" id="smtp-username" value="${esc(smtp.username || '')}" autocomplete="username">
+            <label for="smtp-password">SMTP Password (or <code>kv:&lt;secret&gt;</code>)</label>
+            <input type="password" id="smtp-password" data-account-password value="${esc(smtp.hasPassword ? '***' : '')}" placeholder="Leave blank to keep unchanged" autocomplete="new-password">
+            <label><input type="checkbox" id="smtp-clear-pw"> Clear saved SMTP password</label>
+            <label for="smtp-from">From Address</label>
+            <input type="text" id="smtp-from" value="${esc(smtp.fromAddress || 'TSA <no-reply@example.org>')}" placeholder="TSA <no-reply@example.org>">
+            <label for="smtp-reply-to">Reply-To Address (optional)</label>
+            <input type="text" id="smtp-reply-to" value="${esc(smtp.replyTo || '')}" placeholder="judges@example.org">
+            <label for="smtp-timeout">Timeout (seconds)</label>
+            <input type="number" id="smtp-timeout" min="3" max="120" value="${esc(String(smtp.timeoutSeconds ?? 15))}">
+          </div>
+
+          <div class="doc-section">
+            <h3>Inbound IMAP (Email Processing)</h3>
+            <label><input type="checkbox" id="imap-enabled" ${imap.enabled ? 'checked' : ''}> Enable Inbound IMAP</label>
+            <label for="imap-host">IMAP Host</label>
+            <input type="text" id="imap-host" value="${esc(imap.host || '')}" placeholder="outlook.office365.com">
+            <label for="imap-port">IMAP Port</label>
+            <input type="number" id="imap-port" min="1" max="65535" value="${esc(String(imap.port ?? 993))}">
+            <label for="imap-security">Security</label>
+            <select id="imap-security">
+              <option value="ssl" ${imap.security === 'ssl' ? 'selected' : ''}>SSL/TLS (993)</option>
+              <option value="starttls" ${imap.security === 'starttls' ? 'selected' : ''}>STARTTLS (143)</option>
+              <option value="none" ${imap.security === 'none' ? 'selected' : ''}>None (Plain)</option>
+            </select>
+            <label for="imap-username">IMAP Username</label>
+            <input type="text" id="imap-username" value="${esc(imap.username || '')}" autocomplete="username">
+            <label for="imap-password">IMAP Password (or <code>kv:&lt;secret&gt;</code>)</label>
+            <input type="password" id="imap-password" data-account-password value="${esc(imap.hasPassword ? '***' : '')}" placeholder="Leave blank to keep unchanged" autocomplete="new-password">
+            <label><input type="checkbox" id="imap-clear-pw"> Clear saved IMAP password</label>
+            <label for="imap-mailbox">Mailbox Folder</label>
+            <input type="text" id="imap-mailbox" value="${esc(imap.mailbox || 'INBOX')}" placeholder="INBOX">
+            <label for="imap-poll">Poll Interval (seconds)</label>
+            <input type="number" id="imap-poll" min="30" max="86400" value="${esc(String(imap.pollIntervalSeconds ?? 300))}">
+            <label for="imap-timeout">Timeout (seconds)</label>
+            <input type="number" id="imap-timeout" min="3" max="120" value="${esc(String(imap.timeoutSeconds ?? 15))}">
+          </div>
+        </div>
+        <div class="muted-btn-row">
+          <button type="submit" class="btn-primary">Save Email Services</button>
+          <button type="button" id="btn-test-smtp" class="secondary">Test SMTP Connection</button>
+          <button type="button" id="btn-test-imap" class="secondary">Test IMAP Connection</button>
+          <button type="button" id="btn-fetch-imap" class="secondary">Check Recent Inbox Messages</button>
+        </div>
+      </form>
+      <div class="email-test-row">
+        <label for="smtp-test-recipient">Optional SMTP Test Recipient (leave blank to only test login/handshake)</label>
+        <input type="email" id="smtp-test-recipient" value="${esc(userEmail || '')}" placeholder="you@example.org">
+      </div>
+      <div id="email-services-msg"></div>
+      <div id="imap-messages-host"></div>
+    </div>
+  `;
+}
+
+// Read current SMTP and IMAP form inputs into the API payload shape.
+function readEmailServicesForm(rootEl) {
+  return {
+    smtp: {
+      enabled: rootEl.querySelector('#smtp-enabled').checked,
+      host: rootEl.querySelector('#smtp-host').value.trim(),
+      port: Number(rootEl.querySelector('#smtp-port').value || 587),
+      security: rootEl.querySelector('#smtp-security').value,
+      username: rootEl.querySelector('#smtp-username').value.trim(),
+      password: rootEl.querySelector('#smtp-password').value,
+      clearPassword: rootEl.querySelector('#smtp-clear-pw').checked,
+      fromAddress: rootEl.querySelector('#smtp-from').value.trim(),
+      replyTo: rootEl.querySelector('#smtp-reply-to').value.trim(),
+      timeoutSeconds: Number(rootEl.querySelector('#smtp-timeout').value || 15),
+    },
+    imap: {
+      enabled: rootEl.querySelector('#imap-enabled').checked,
+      host: rootEl.querySelector('#imap-host').value.trim(),
+      port: Number(rootEl.querySelector('#imap-port').value || 993),
+      security: rootEl.querySelector('#imap-security').value,
+      username: rootEl.querySelector('#imap-username').value.trim(),
+      password: rootEl.querySelector('#imap-password').value,
+      clearPassword: rootEl.querySelector('#imap-clear-pw').checked,
+      mailbox: rootEl.querySelector('#imap-mailbox').value.trim() || 'INBOX',
+      pollIntervalSeconds: Number(rootEl.querySelector('#imap-poll').value || 300),
+      timeoutSeconds: Number(rootEl.querySelector('#imap-timeout').value || 15),
+    },
+  };
+}
+
 export async function renderAdminEmailTemplates(container, { user }) {
   if (!user || user.role !== 'ADMIN') {
     container.innerHTML = '<p>Access denied.</p>';
@@ -191,7 +305,10 @@ export async function renderAdminEmailTemplates(container, { user }) {
     const query = selectedScope === 'state' && selectedStateId
       ? '?stateId=' + encodeURIComponent(String(selectedStateId))
       : '';
-    const data = await apiGet('/admin/email-templates/judge-signup' + query);
+    const [data, emailCfg] = await Promise.all([
+      apiGet('/admin/email-templates/judge-signup' + query),
+      user.isSuperAdmin ? apiGet('/admin/email-config') : Promise.resolve(null),
+    ]);
 
     const stateOverride = selectedStateId
       ? (data.stateOverrides?.[String(selectedStateId)] || null)
@@ -231,6 +348,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
     )).join('');
 
     container.innerHTML = `
+      ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email) : ''}
       <h2>Judge Signup Confirmation Email</h2>
       <div class="card">
         <p>Judges receive this email as soon as they sign up (multi-slot signups send one combined email).
@@ -265,6 +383,77 @@ export async function renderAdminEmailTemplates(container, { user }) {
         <div id="email-preview-host"></div>
       </div>
     `;
+
+    if (emailCfg) {
+      const svcMsg = container.querySelector('#email-services-msg');
+      const imapHost = container.querySelector('#imap-messages-host');
+
+      container.querySelector('#email-services-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        svcMsg.innerHTML = '';
+        try {
+          await apiPut('/admin/email-config', readEmailServicesForm(container));
+          await loadAndRender('Email service settings saved.');
+        } catch (err) {
+          svcMsg.innerHTML = `<div class="error">${esc(err.message || 'Failed to save email services')}</div>`;
+        }
+      });
+
+      container.querySelector('#btn-test-smtp').addEventListener('click', async () => {
+        svcMsg.innerHTML = '<p class="muted">Testing SMTP connection…</p>';
+        try {
+          const payload = readEmailServicesForm(container);
+          const sendTestTo = container.querySelector('#smtp-test-recipient').value.trim();
+          const res = await apiPost('/admin/email-config/test-smtp', {
+            smtp: payload.smtp,
+            sendTestTo: sendTestTo || undefined,
+          });
+          svcMsg.innerHTML = `<div class="${res.ok ? 'notice' : 'error'}">${esc(res.message)}</div>`;
+        } catch (err) {
+          svcMsg.innerHTML = `<div class="error">${esc(err.message || 'SMTP test failed')}</div>`;
+        }
+      });
+
+      container.querySelector('#btn-test-imap').addEventListener('click', async () => {
+        svcMsg.innerHTML = '<p class="muted">Testing IMAP connection…</p>';
+        try {
+          const payload = readEmailServicesForm(container);
+          const res = await apiPost('/admin/email-config/test-imap', { imap: payload.imap });
+          svcMsg.innerHTML = `<div class="${res.ok ? 'notice' : 'error'}">${esc(res.message)}</div>`;
+        } catch (err) {
+          svcMsg.innerHTML = `<div class="error">${esc(err.message || 'IMAP test failed')}</div>`;
+        }
+      });
+
+      container.querySelector('#btn-fetch-imap').addEventListener('click', async () => {
+        svcMsg.innerHTML = '<p class="muted">Fetching recent IMAP messages…</p>';
+        imapHost.innerHTML = '';
+        try {
+          const res = await apiGet('/admin/email-config/imap/messages?limit=15');
+          svcMsg.innerHTML = `<div class="${res.ok ? 'notice' : 'error'}">${esc(res.message)}</div>`;
+          if (res.ok && res.messages && res.messages.length) {
+            imapHost.innerHTML = `
+              <table>
+                <thead><tr><th>Subject</th><th>From</th><th>Date</th></tr></thead>
+                <tbody>
+                  ${res.messages.map(m => `
+                    <tr>
+                      <td>${esc(m.subject)}</td>
+                      <td>${esc(m.from)}</td>
+                      <td>${esc(m.date)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            `;
+          } else if (res.ok) {
+            imapHost.innerHTML = '<p class="muted">Mailbox is empty.</p>';
+          }
+        } catch (err) {
+          svcMsg.innerHTML = `<div class="error">${esc(err.message || 'Failed to read IMAP mailbox')}</div>`;
+        }
+      });
+    }
 
     const msgEl = container.querySelector('#email-template-msg');
     const previewHost = container.querySelector('#email-preview-host');

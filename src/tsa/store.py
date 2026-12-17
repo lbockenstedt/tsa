@@ -305,18 +305,20 @@ class JsonStore:
         return None
 
     def save_user(self, user: Dict[str, Any]) -> Dict[str, Any]:
-        if "id" not in user:
-            user["id"] = self.next_id("user")
-        for user_file in (self.data_dir / "users").glob("*.json"):
-            users = self._read_json(user_file, [])
-            filtered = [u for u in users if u["id"] != user["id"]]
-            if len(filtered) != len(users):
-                self._write_json(user_file, filtered)
-        new_bucket_path = self._user_bucket_path(user)
-        new_users = self._read_json(new_bucket_path, [])
-        new_users.append(user)
-        self._write_json(new_bucket_path, new_users)
-        return user
+        """Persist a user in their target state/role bucket atomically."""
+        with self.transaction():
+            if "id" not in user:
+                user["id"] = self.next_id("user")
+            for user_file in (self.data_dir / "users").glob("*.json"):
+                users = self._read_json(user_file, [])
+                filtered = [u for u in users if u["id"] != user["id"]]
+                if len(filtered) != len(users):
+                    self._write_json(user_file, filtered)
+            new_bucket_path = self._user_bucket_path(user)
+            new_users = self._read_json(new_bucket_path, [])
+            new_users.append(user)
+            self._write_json(new_bucket_path, new_users)
+            return user
 
     def delete_user(self, user_id: int) -> bool:
         for user_file in (self.data_dir / "users").glob("*.json"):
@@ -347,6 +349,66 @@ class JsonStore:
         self._write_json(self.data_dir / "vault_config.json", cfg)
         self.vault = CloudVault(cfg)
         return cfg
+
+    # ── Email Services Config (SMTP & IMAP) ───────────────────────────────
+
+    def _default_email_config(self) -> Dict[str, Any]:
+        return {
+            "smtp": {
+                "enabled": False,
+                "host": "",
+                "port": 587,
+                "security": "starttls",
+                "username": "",
+                "password": "",
+                "fromAddress": "TSA <no-reply@example.org>",
+                "replyTo": "",
+                "timeoutSeconds": 15,
+            },
+            "imap": {
+                "enabled": False,
+                "host": "",
+                "port": 993,
+                "security": "ssl",
+                "username": "",
+                "password": "",
+                "mailbox": "INBOX",
+                "pollIntervalSeconds": 300,
+                "timeoutSeconds": 15,
+            },
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+
+    def get_email_config(self) -> Dict[str, Any]:
+        """Return Fernet-decrypted SMTP and IMAP email service configuration."""
+        defaults = self._default_email_config()
+        saved = self._read_json(self.data_dir / "email_config.json", {})
+        if not isinstance(saved, dict):
+            return defaults
+        smtp = {**defaults["smtp"], **(saved.get("smtp") if isinstance(saved.get("smtp"), dict) else {})}
+        imap = {**defaults["imap"], **(saved.get("imap") if isinstance(saved.get("imap"), dict) else {})}
+        return {
+            "smtp": smtp,
+            "imap": imap,
+            "updatedAt": saved.get("updatedAt"),
+            "updatedBy": saved.get("updatedBy"),
+        }
+
+    def save_email_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist SMTP and IMAP email service configuration encrypted at rest."""
+        with self.transaction():
+            defaults = self._default_email_config()
+            smtp = {**defaults["smtp"], **(cfg.get("smtp") if isinstance(cfg.get("smtp"), dict) else {})}
+            imap = {**defaults["imap"], **(cfg.get("imap") if isinstance(cfg.get("imap"), dict) else {})}
+            payload = {
+                "smtp": smtp,
+                "imap": imap,
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            self._write_json(self.data_dir / "email_config.json", payload)
+            return payload
 
     # ── Email Templates ───────────────────────────────────────────────────
 

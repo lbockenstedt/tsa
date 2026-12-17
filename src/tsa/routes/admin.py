@@ -16,10 +16,15 @@ from tsa.services.notifications import (
     DEFAULT_JUDGE_SIGNUP_BODY,
     DEFAULT_JUDGE_SIGNUP_SUBJECT,
     JUDGE_EMAIL_PLACEHOLDERS,
+    fetch_imap_messages,
+    is_smtp_configured,
     render_judge_signup_email,
     resolve_judge_email_template,
+    resolve_smtp_config,
     send_judge_authorization_decision,
     send_mail,
+    test_imap_connection,
+    test_smtp_connection,
 )
 from tsa.services.updater import get_update_status as fetch_update_status, trigger_update as run_trigger_update
 from tsa.services.sample_data import get_sample_data_status, load_sample_data, purge_sample_data
@@ -81,6 +86,46 @@ class JudgeEmailTestIn(BaseModel):
     subject: Optional[str] = Field(default=None, max_length=300)
     body: Optional[str] = Field(default=None, max_length=20000)
     stateId: Optional[int] = None
+
+
+class SmtpConfigIn(BaseModel):
+    enabled: bool = False
+    host: str = Field(default="", max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["starttls", "ssl", "none"] = "starttls"
+    username: str = Field(default="", max_length=255)
+    password: Optional[str] = Field(default=None, max_length=1000)
+    clearPassword: bool = False
+    fromAddress: str = Field(default="TSA <no-reply@example.org>", max_length=255)
+    replyTo: str = Field(default="", max_length=255)
+    timeoutSeconds: int = Field(default=15, ge=3, le=120)
+
+
+class ImapConfigIn(BaseModel):
+    enabled: bool = False
+    host: str = Field(default="", max_length=255)
+    port: int = Field(default=993, ge=1, le=65535)
+    security: Literal["ssl", "starttls", "none"] = "ssl"
+    username: str = Field(default="", max_length=255)
+    password: Optional[str] = Field(default=None, max_length=1000)
+    clearPassword: bool = False
+    mailbox: str = Field(default="INBOX", max_length=128)
+    pollIntervalSeconds: int = Field(default=300, ge=30, le=86400)
+    timeoutSeconds: int = Field(default=15, ge=3, le=120)
+
+
+class EmailConfigPutIn(BaseModel):
+    smtp: SmtpConfigIn
+    imap: ImapConfigIn
+
+
+class SmtpTestIn(BaseModel):
+    smtp: Optional[SmtpConfigIn] = None
+    sendTestTo: Optional[str] = None
+
+
+class ImapTestIn(BaseModel):
+    imap: Optional[ImapConfigIn] = None
 
 @router.get("/users", response_model=List[Dict[str, Any]])
 async def list_users(
@@ -165,7 +210,7 @@ async def approve_judge(
     target["role"] = "JUDGE"
     target["judgeRequested"] = False
     store.save_user(target)
-    send_judge_authorization_decision(target["email"], target["name"], approved=True)
+    send_judge_authorization_decision(target["email"], target["name"], approved=True, store=store)
     state_map = {s["id"]: s["name"] for s in store.list_states()}
     return _user_summary(target, state_map)
 
@@ -182,7 +227,7 @@ async def reject_judge(
     assert_state_access(admin, target.get("stateId"))
     target["judgeRequested"] = False
     store.save_user(target)
-    send_judge_authorization_decision(target["email"], target["name"], approved=False)
+    send_judge_authorization_decision(target["email"], target["name"], approved=False, store=store)
     state_map = {s["id"]: s["name"] for s in store.list_states()}
     return _user_summary(target, state_map)
 
@@ -386,7 +431,7 @@ async def get_judge_signup_email_templates(
     return {
         "isSuperAdmin": is_super_admin(admin),
         "stateId": target_state_id,
-        "smtpConfigured": bool(get_settings().smtp_host),
+        "smtpConfigured": is_smtp_configured(store),
         "defaults": {
             "subject": DEFAULT_JUDGE_SIGNUP_SUBJECT,
             "body": DEFAULT_JUDGE_SIGNUP_BODY,
@@ -504,12 +549,137 @@ async def send_test_judge_signup_email(
         judge_email=recipient,
         slots=_sample_judge_slots(store, target_state_id),
     )
-    delivered = send_mail(recipient, rendered_subject, rendered_body)
+    delivered = send_mail(recipient, rendered_subject, rendered_body, store=store)
     return {
         "ok": True,
         "to": recipient,
-        "smtpConfigured": bool(get_settings().smtp_host),
+        "smtpConfigured": is_smtp_configured(store),
         "delivered": delivered,
         "subject": rendered_subject,
         "body": rendered_body,
     }
+
+
+def _merge_service_password(incoming_pw: Optional[str], clear_pw: bool, stored_pw: str) -> str:
+    """Resolve whether to clear, preserve, or replace a stored SMTP/IMAP password."""
+    if clear_pw:
+        return ""
+    if incoming_pw is None or incoming_pw == "***" or incoming_pw == "":
+        return stored_pw or ""
+    return incoming_pw
+
+
+def _mask_email_config(store: JsonStore) -> Dict[str, Any]:
+    """Return stored SMTP/IMAP configuration with passwords masked."""
+    cfg = copy.deepcopy(store.get_email_config())
+    smtp_has_pw = bool(cfg["smtp"].get("password"))
+    imap_has_pw = bool(cfg["imap"].get("password"))
+    cfg["smtp"]["password"] = "***" if smtp_has_pw else ""
+    cfg["smtp"]["hasPassword"] = smtp_has_pw
+    cfg["imap"]["password"] = "***" if imap_has_pw else ""
+    cfg["imap"]["hasPassword"] = imap_has_pw
+    effective_smtp = resolve_smtp_config(store)
+    cfg["effectiveSmtpSource"] = effective_smtp.get("source", "unconfigured")
+    cfg["smtpConfigured"] = bool(effective_smtp.get("enabled") and effective_smtp.get("host"))
+    return cfg
+
+
+@router.get("/email-config", response_model=Dict[str, Any])
+async def get_email_service_config(
+    request: Request,
+    admin: dict = Depends(require_super_admin),
+):
+    """Return masked SMTP and IMAP email service configuration for super admins."""
+    store: JsonStore = request.app.state.store
+    return _mask_email_config(store)
+
+
+@router.put("/email-config", response_model=Dict[str, Any])
+async def update_email_service_config(
+    request: Request,
+    body: EmailConfigPutIn,
+    admin: dict = Depends(require_super_admin),
+):
+    """Persist encrypted SMTP and IMAP service settings."""
+    store: JsonStore = request.app.state.store
+    current = store.get_email_config()
+    smtp_pw = _merge_service_password(body.smtp.password, body.smtp.clearPassword, current["smtp"].get("password", ""))
+    imap_pw = _merge_service_password(body.imap.password, body.imap.clearPassword, current["imap"].get("password", ""))
+
+    new_cfg = {
+        "smtp": {
+            "enabled": body.smtp.enabled,
+            "host": body.smtp.host.strip(),
+            "port": body.smtp.port,
+            "security": body.smtp.security,
+            "username": body.smtp.username.strip(),
+            "password": smtp_pw,
+            "fromAddress": body.smtp.fromAddress.strip() or "TSA <no-reply@example.org>",
+            "replyTo": body.smtp.replyTo.strip(),
+            "timeoutSeconds": body.smtp.timeoutSeconds,
+        },
+        "imap": {
+            "enabled": body.imap.enabled,
+            "host": body.imap.host.strip(),
+            "port": body.imap.port,
+            "security": body.imap.security,
+            "username": body.imap.username.strip(),
+            "password": imap_pw,
+            "mailbox": body.imap.mailbox.strip() or "INBOX",
+            "pollIntervalSeconds": body.imap.pollIntervalSeconds,
+            "timeoutSeconds": body.imap.timeoutSeconds,
+        },
+    }
+    store.save_email_config(new_cfg, updated_by=admin.get("email", "admin"))
+    return _mask_email_config(store)
+
+
+@router.post("/email-config/test-smtp", response_model=Dict[str, Any])
+async def test_smtp_service(
+    request: Request,
+    body: SmtpTestIn = SmtpTestIn(),
+    admin: dict = Depends(require_super_admin),
+):
+    """Test SMTP server connectivity and authentication using supplied or saved config."""
+    store: JsonStore = request.app.state.store
+    current = store.get_email_config()
+    if body.smtp is not None:
+        draft = body.smtp.model_dump()
+        draft["password"] = _merge_service_password(body.smtp.password, body.smtp.clearPassword, current["smtp"].get("password", ""))
+    else:
+        draft = current["smtp"]
+
+    if body.sendTestTo and ("@" not in body.sendTestTo or "." not in body.sendTestTo.split("@")[-1]):
+        raise HTTPException(400, "Invalid test recipient email address")
+
+    return test_smtp_connection(draft, store=store, send_test_to=body.sendTestTo)
+
+
+@router.post("/email-config/test-imap", response_model=Dict[str, Any])
+async def test_imap_service(
+    request: Request,
+    body: ImapTestIn = ImapTestIn(),
+    admin: dict = Depends(require_super_admin),
+):
+    """Test IMAP server connectivity, authentication, and mailbox selection."""
+    store: JsonStore = request.app.state.store
+    current = store.get_email_config()
+    if body.imap is not None:
+        draft = body.imap.model_dump()
+        draft["password"] = _merge_service_password(body.imap.password, body.imap.clearPassword, current["imap"].get("password", ""))
+    else:
+        draft = current["imap"]
+
+    return test_imap_connection(draft, store=store)
+
+
+@router.get("/email-config/imap/messages", response_model=Dict[str, Any])
+async def list_imap_inbox_messages(
+    request: Request,
+    limit: int = Query(15, ge=1, le=50),
+    unseenOnly: bool = Query(False),
+    admin: dict = Depends(require_super_admin),
+):
+    """Fetch recent headers from the configured IMAP mailbox for processing verification."""
+    store: JsonStore = request.app.state.store
+    return fetch_imap_messages(store, limit=limit, unseen_only=unseenOnly)

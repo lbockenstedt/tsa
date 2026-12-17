@@ -186,7 +186,7 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
 def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     sent_emails: list[dict[str, str]] = []
 
-    def fake_send_mail(to: str, subject: str, text: str) -> bool:
+    def fake_send_mail(to: str, subject: str, text: str, **kwargs: Any) -> bool:
         sent_emails.append({"to": to, "subject": subject, "text": text})
         return True
 
@@ -562,3 +562,213 @@ def test_admin_role_updates_and_rbac(client: TestClient) -> None:
     admin_js = (Path(__file__).resolve().parents[1] / "webui/js/pages/admin.js").read_text(encoding="utf-8")
     for role_name in ("ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"):
         assert f"u.role === '{role_name}' ? 'selected'" in admin_js
+
+
+def test_email_services_smtp_imap_and_cache_headers(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Verify WebUI JS/CSS/HTML carry no-cache headers to prevent stale ES module caching
+    for static_path in ("/", "/styles.css", "/js/pages/admin.js"):
+        resp = client.get(static_path)
+        assert resp.status_code == 200
+        assert "no-store" in resp.headers.get("cache-control", "")
+
+    env = _setup_two_states(client)
+    app_data_dir = Path(client.app.state.store.data_dir)
+
+    # 2. Unauthenticated, Judge, and State Admin cannot access /api/admin/email-config*
+    client.post("/api/auth/logout")
+    assert client.get("/api/admin/email-config").status_code == 401
+
+    login_as(client, "judge1@ks.local", "password123")
+    assert client.get("/api/admin/email-config").status_code == 403
+
+    login_as(client, "ksadmin@ks.local", "password123")
+    assert client.get("/api/admin/email-config").status_code == 403
+    assert client.put(
+        "/api/admin/email-config",
+        json={"smtp": {"enabled": True, "host": "smtp.example.org"}, "imap": {"enabled": False}},
+    ).status_code == 403
+
+    # 3. Super Admin saves SMTP + IMAP config; verify Fernet encryption & password masking
+    login_as(client, "admin@tsa.local", "password")
+    save_res = client.put(
+        "/api/admin/email-config",
+        json={
+            "smtp": {
+                "enabled": True,
+                "host": "smtp.example.org",
+                "port": 587,
+                "security": "starttls",
+                "username": "tsa-bot@example.org",
+                "password": "super-secret-smtp-password",
+                "fromAddress": "TSA <tsa-bot@example.org>",
+                "replyTo": "reply@example.org",
+                "timeoutSeconds": 12,
+            },
+            "imap": {
+                "enabled": True,
+                "host": "imap.example.org",
+                "port": 993,
+                "security": "ssl",
+                "username": "inbox@example.org",
+                "password": "super-secret-imap-password",
+                "mailbox": "INBOX",
+                "pollIntervalSeconds": 180,
+                "timeoutSeconds": 12,
+            },
+        },
+    )
+    assert save_res.status_code == 200, save_res.text
+    cfg_json = save_res.json()
+    assert cfg_json["smtpConfigured"] is True
+    assert cfg_json["effectiveSmtpSource"] == "stored"
+    assert cfg_json["smtp"]["password"] == "***"
+    assert cfg_json["smtp"]["hasPassword"] is True
+    assert cfg_json["imap"]["password"] == "***"
+    assert cfg_json["imap"]["hasPassword"] is True
+
+    # Verify raw file on disk is Fernet-encrypted with 0600 permissions and no plaintext secrets
+    cfg_path = app_data_dir / "email_config.json"
+    assert cfg_path.exists()
+    raw_disk = cfg_path.read_bytes()
+    assert raw_disk.startswith(b"TSA_ENC_V1:")
+    assert b"super-secret-smtp-password" not in raw_disk
+    assert b"super-secret-imap-password" not in raw_disk
+
+    # Re-submitting "***" preserves existing passwords
+    resave = client.put(
+        "/api/admin/email-config",
+        json={
+            "smtp": {
+                "enabled": True,
+                "host": "smtp.example.org",
+                "port": 587,
+                "security": "starttls",
+                "username": "tsa-bot@example.org",
+                "password": "***",
+                "fromAddress": "TSA <tsa-bot@example.org>",
+                "replyTo": "reply@example.org",
+            },
+            "imap": {
+                "enabled": True,
+                "host": "imap.example.org",
+                "port": 993,
+                "security": "ssl",
+                "username": "inbox@example.org",
+                "password": "***",
+                "mailbox": "INBOX",
+            },
+        },
+    )
+    assert resave.status_code == 200
+    raw_decrypted = client.app.state.store.get_email_config()
+    assert raw_decrypted["smtp"]["password"] == "super-secret-smtp-password"
+    assert raw_decrypted["imap"]["password"] == "super-secret-imap-password"
+
+    # 4. Mock smtplib & imaplib to verify connection tests, inbox fetch, and stored-SMTP email delivery
+    smtp_events: list[dict[str, Any]] = []
+
+    class FakeSMTP:
+        def __init__(self, host: str, port: int, timeout: int = 15) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.tls = False
+            self.logged_in: tuple[str, str] | None = None
+            smtp_events.append({"init": (host, port, timeout)})
+
+        def starttls(self) -> None:
+            self.tls = True
+            smtp_events.append({"starttls": True})
+
+        def login(self, user: str, password: str) -> None:
+            self.logged_in = (user, password)
+            smtp_events.append({"login": (user, password)})
+
+        def noop(self) -> tuple[int, bytes]:
+            smtp_events.append({"noop": True})
+            return (250, b"OK")
+
+        def send_message(self, msg: Any) -> None:
+            smtp_events.append({"sent_to": msg["To"], "subject": msg["Subject"], "from": msg["From"], "reply_to": msg.get("Reply-To")})
+
+        def quit(self) -> None:
+            smtp_events.append({"quit": True})
+
+    class FakeIMAP4SSL:
+        def __init__(self, host: str, port: int, timeout: int = 15) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+
+        def login(self, user: str, password: str) -> tuple[str, list[bytes]]:
+            assert user == "inbox@example.org"
+            assert password == "super-secret-imap-password"
+            return ("OK", [b"Logged in"])
+
+        def select(self, mailbox: str, readonly: bool = True) -> tuple[str, list[bytes]]:
+            assert mailbox == "INBOX"
+            assert readonly is True
+            return ("OK", [b"2"])
+
+        def search(self, charset: Any, criterion: str) -> tuple[str, list[bytes]]:
+            if criterion == "UNSEEN":
+                return ("OK", [b"2"])
+            return ("OK", [b"1 2"])
+
+        def fetch(self, msg_id: bytes, parts: str) -> tuple[str, list[Any]]:
+            if msg_id == b"2":
+                hdr = b"From: judge@example.org\r\nTo: inbox@example.org\r\nSubject: Rubric Question\r\nDate: Wed, 16 Dec 2026 17:30:00 -0600\r\nMessage-ID: <m2@example.org>\r\n\r\n"
+            else:
+                hdr = b"From: admin@example.org\r\nTo: inbox@example.org\r\nSubject: Schedule Notice\r\nDate: Wed, 16 Dec 2026 16:00:00 -0600\r\nMessage-ID: <m1@example.org>\r\n\r\n"
+            return ("OK", [(b"1 (BODY[HEADER] ...)", hdr)])
+
+        def logout(self) -> tuple[str, list[bytes]]:
+            return ("BYE", [])
+
+    monkeypatch.setattr("tsa.services.notifications.smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr("tsa.services.notifications.imaplib.IMAP4_SSL", FakeIMAP4SSL)
+
+    test_smtp = client.post("/api/admin/email-config/test-smtp", json={"sendTestTo": "verify@example.org"})
+    assert test_smtp.status_code == 200
+    assert test_smtp.json()["ok"] is True
+    assert test_smtp.json()["testEmailSent"] is True
+    assert {"login": ("tsa-bot@example.org", "super-secret-smtp-password")} in smtp_events
+    assert any(e.get("sent_to") == "verify@example.org" and e.get("reply_to") == "reply@example.org" for e in smtp_events)
+
+    test_imap = client.post("/api/admin/email-config/test-imap", json={})
+    assert test_imap.status_code == 200
+    assert test_imap.json()["ok"] is True
+    assert test_imap.json()["totalMessages"] == 2
+    assert test_imap.json()["unreadMessages"] == 1
+
+    inbox = client.get("/api/admin/email-config/imap/messages?limit=10")
+    assert inbox.status_code == 200
+    inbox_data = inbox.json()
+    assert inbox_data["ok"] is True
+    assert [m["subject"] for m in inbox_data["messages"]] == ["Rubric Question", "Schedule Notice"]
+
+    # 5. Judge signup uses stored SMTP config even with SMTP_HOST="" in env
+    smtp_events.clear()
+    login_as(client, "judge1@ks.local", "password123")
+    r_su = client.post(
+        f"/api/sessions/{env['sess_ks_1']['id']}/signups",
+        json={"role": "JUDGE", "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"], "phone": "555-444-1234"},
+    )
+    assert r_su.status_code == 201
+    assert any(e.get("sent_to") == "judge1@ks.local" for e in smtp_events)
+
+    # 6. Clear password flag removes saved password
+    login_as(client, "admin@tsa.local", "password")
+    clr = client.put(
+        "/api/admin/email-config",
+        json={
+            "smtp": {"enabled": False, "host": "smtp.example.org", "clearPassword": True},
+            "imap": {"enabled": False, "host": "imap.example.org", "clearPassword": True},
+        },
+    )
+    assert clr.status_code == 200
+    assert clr.json()["smtp"]["hasPassword"] is False
+    assert clr.json()["imap"]["hasPassword"] is False

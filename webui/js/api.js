@@ -7,6 +7,7 @@ export async function api(path, options = {}) {
   const res = await fetch('/api' + path, {
     method: options.method || 'GET',
     credentials: 'include',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {}),

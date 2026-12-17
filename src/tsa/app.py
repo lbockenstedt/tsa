@@ -20,6 +20,16 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
         store.seed_if_empty()
     app.state.store = store
 
+    @app.middleware("http")
+    async def disable_webui_cache(request: Request, call_next):
+        """Ensure browsers fetch fresh WebUI JS/CSS/HTML after updates."""
+        response = await call_next(request)
+        path = request.url.path or ""
+        if not path.startswith("/api/") and not path.startswith("/img/"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         return JSONResponse(status_code=exc.status_code, content={"error": str(exc.detail)})

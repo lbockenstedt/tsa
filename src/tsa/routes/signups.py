@@ -411,7 +411,7 @@ async def create_signup(
         }
         session["signups"] = session.get("signups", []) + [signup]
         store.save_session(session)
-        send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role)
+        send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role, store=store)
         if cookie_needs_refresh:
             set_session_cookie(response, db_user)
         return signup
@@ -470,7 +470,7 @@ async def approve_signup(
             if s["userId"] == signup["userId"] and s["role"] == "JUDGE" and not s["approved"]:
                 s["approved"] = True
         store.save_session(session)
-        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=True)
+        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=True, store=store)
         return signup
 
 
@@ -506,7 +506,7 @@ async def reject_signup(
         if not pending_judge_signups:
             db_user["judgeRequested"] = False
             store.save_user(db_user)
-        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=False)
+        send_judge_authorization_decision(db_user["email"], db_user["name"], approved=False, store=store)
 
 
 @router.get("/{session_id}/signups/export.csv")
