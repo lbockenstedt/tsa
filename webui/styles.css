@@ -676,6 +676,58 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   border-left: 2px solid var(--tsa-blue);
 }
 
+.event-short-desc {
+  margin: 0.5rem 0 0.75rem;
+  font-size: 0.95rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.event-details {
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--section-alt);
+  border-left: 3px solid var(--tsa-blue);
+  border-radius: var(--radius);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.event-details-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.inline-edit-form {
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--tsa-blue);
+  border-radius: var(--radius);
+}
+.inline-edit-form label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.inline-edit-form input,
+.inline-edit-form textarea {
+  width: 100%;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+}
+.inline-edit-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.inline-edit-error {
+  color: var(--danger);
+  font-size: 0.85rem;
+  margin-top: 0.35rem;
+}
+
 /* ---------- Admin Judge Email & Event Document Repository ---------- */
 .placeholder-section {
   margin: 0.75rem 0;

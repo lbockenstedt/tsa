@@ -518,10 +518,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           String(ev.level || '').toLowerCase().includes(q) ||
           String(ev.stateName || '').toLowerCase().includes(q) ||
           String(ev.location || '').toLowerCase().includes(q) ||
+          String(ev.description || '').toLowerCase().includes(q) ||
+          String(ev.details || '').toLowerCase().includes(q) ||
           evSessions.some(s =>
             String(s.name || '').toLowerCase().includes(q) ||
             String(s.location || '').toLowerCase().includes(q) ||
-            String(s.description || '').toLowerCase().includes(q)
+            String(s.description || '').toLowerCase().includes(q) ||
+            String(s.details || '').toLowerCase().includes(q)
           )
         );
         if (q && !eventMatches) return false;
@@ -564,6 +567,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           eventOpenCount += openSlots.reduce((n, sl) => n + (sl.judgeRemaining ?? 0), 0);
           sessionHtml += `<div class="search-result-card"><h3>${esc(s.name)}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
             `<p>Event: ${esc(s.eventName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
+          if (s.description) {
+            sessionHtml += `<p class="event-short-desc">${esc(s.description)}</p>`;
+          }
+          if (s.details) {
+            sessionHtml += `<div class="event-details">${esc(s.details)}</div>`;
+          }
           for (const sl of openSlots) {
             const slotKey = `${s.id}:${sl.id}`;
             if (sl.heldByMe && sl.holdExpiresAt) {
@@ -636,6 +645,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           '</h3>' +
           `<div class="judge-event-meta">${esc(ev.level || '')}${ev.stateName ? ' · ' + esc(ev.stateName) : ''}` +
           `${ev.location ? ' · ' + esc(ev.location) : ''}</div>${badge}</div>`;
+        if (ev.description) {
+          rHtml += `<p class="event-short-desc">${esc(ev.description)}</p>`;
+        }
+        if (ev.details) {
+          rHtml += `<div class="event-details">${esc(ev.details)}</div>`;
+        }
         rHtml += sessionHtml || '<p class="judge-event-empty">No open judge slots for this event right now.</p>';
         rHtml += '</div>';
       }

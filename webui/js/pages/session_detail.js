@@ -19,10 +19,58 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             <p><strong>Status:</strong> ${esc(session.status)}</p>
             <p><strong>Location:</strong> ${esc(session.location || '—')}</p>
             <p><strong>Dates:</strong> ${fmtDate(session.startsAt)} – ${fmtDate(session.endsAt)}</p>
-            ${session.description ? `<p><strong>Description:</strong> ${esc(session.description)}</p>` : ''}
+            ${session.description ? `<p class="event-short-desc"><strong>Short Description:</strong> ${esc(session.description)}</p>` : ''}
+            ${session.details ? `<div class="event-details"><strong>Details:</strong><div class="event-details-body">${esc(session.details)}</div></div>` : ''}
+            ${user.role === 'ADMIN' ? `
+              <div class="inline-edit-form" data-inline-edit-session="true" style="display:none;">
+                <label for="inline-session-desc">Short Description:</label>
+                <input type="text" id="inline-session-desc" maxlength="250" value="${esc(session.description || '')}">
+                <label for="inline-session-details">Details:</label>
+                <textarea id="inline-session-details" rows="5">${esc(session.details || '')}</textarea>
+                <div class="inline-edit-actions">
+                  <button type="button" data-save-session="true">Save</button>
+                  <button type="button" class="secondary" data-cancel-edit-session="true">Cancel</button>
+                </div>
+              </div>
+              <button type="button" class="btn btn-small secondary" data-toggle-edit-session="true">Edit Description &amp; Details</button>
+            ` : ''}
             <div id="session-msg"></div>
         `;
         container.appendChild(headerCard);
+
+        if (user.role === 'ADMIN') {
+          const toggleBtn = headerCard.querySelector('[data-toggle-edit-session]');
+          const editForm = headerCard.querySelector('[data-inline-edit-session]');
+          toggleBtn?.addEventListener('click', () => {
+            if (editForm) {
+              editForm.style.display = editForm.style.display === 'none' ? 'block' : 'none';
+            }
+          });
+
+          const cancelBtn = headerCard.querySelector('[data-cancel-edit-session]');
+          cancelBtn?.addEventListener('click', () => {
+            if (editForm) {
+              editForm.style.display = 'none';
+            }
+          });
+
+          const saveBtn = headerCard.querySelector('[data-save-session]');
+          saveBtn?.addEventListener('click', async () => {
+            const descInput = headerCard.querySelector('#inline-session-desc');
+            const detailsInput = headerCard.querySelector('#inline-session-details');
+            const msgDiv = headerCard.querySelector('#session-msg');
+
+            try {
+              await apiPatch(`/sessions/${id}`, {
+                description: descInput.value.trim(),
+                details: detailsInput.value.trim()
+              });
+              renderSessionDetail(container, { id, user, navigate });
+            } catch (error) {
+              msgDiv.textContent = error.message || 'Failed to save changes. Please try again.';
+            }
+          });
+        }
 
         // ── 2. Competitor / Interview Signup Card ───────────────────────────────
         if (session.status === 'OPEN') {

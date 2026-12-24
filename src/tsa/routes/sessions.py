@@ -28,6 +28,7 @@ class SessionCreateIn(BaseModel):
     eventId: int
     name: str
     description: str = ""
+    details: str = ""
     location: str = ""
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
@@ -42,6 +43,7 @@ class SessionCreateIn(BaseModel):
 class SessionUpdateIn(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
+    details: Optional[str] = None
     location: Optional[str] = None
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
@@ -113,6 +115,8 @@ def _enrich_summary(session: dict, events: list, states: list, hold_token: Optio
         "eventLevel": ev.get("level", ""),
         "eventCategory": ev.get("category") or "PUBLIC",
         "category": session.get("category") or "PUBLIC",
+        "description": session.get("description", ""),
+        "details": session.get("details", ""),
         "stateName": st.get("name", ""),
         "signupCount": len(session.get("signups", [])),
         "slotCount": len(session.get("timeSlots", [])),
@@ -137,6 +141,7 @@ def _public_session_summary(session: dict, events: list, states: list, hold_toke
         "stateName": summary.get("stateName", ""),
         "name": summary.get("name", ""),
         "description": summary.get("description", ""),
+        "details": summary.get("details", ""),
         "location": summary.get("location", ""),
         "sessionType": summary.get("sessionType"),
         "status": summary.get("status"),
@@ -281,7 +286,7 @@ async def list_sessions(
 
     if q:
         q_low = q.strip().lower()
-        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "location", "eventName", "stateName"))]
+        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "details", "location", "eventName", "stateName"))]
 
     if onlyOpenJudgeSlots:
         enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
@@ -350,7 +355,7 @@ async def list_public_sessions(
 
     if q:
         q_low = q.strip().lower()
-        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "location", "eventName", "stateName"))]
+        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "details", "location", "eventName", "stateName"))]
 
     if onlyOpenJudgeSlots:
         enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
@@ -518,6 +523,8 @@ async def get_session(session_id: int, request: Request, user: dict = Depends(re
         "eventName": ev.get("name", ""),
         "eventLevel": ev.get("level", ""),
         "stateName": st.get("name", ""),
+        "description": session.get("description", ""),
+        "details": session.get("details", ""),
         "timeSlots": enriched_slots,
         "availableJudgeSlots": [sl for sl in enriched_slots if sl["judgeRemaining"] > 0],
         "openJudgeSlots": sum(sl["judgeRemaining"] for sl in enriched_slots),
@@ -554,6 +561,7 @@ async def create_session(body: SessionCreateIn, request: Request, user: dict = D
         "stateId": event["stateId"],
         "name": body.name,
         "description": body.description,
+        "details": body.details,
         "location": body.location,
         "startsAt": starts_at,
         "endsAt": ends_at,
@@ -583,6 +591,8 @@ async def update_session(session_id: int, body: SessionUpdateIn, request: Reques
     for key, val in updates.items():
         session[key] = val
     store.save_session(session)
+    session["description"] = session.get("description", "")
+    session["details"] = session.get("details", "")
     return session
 
 

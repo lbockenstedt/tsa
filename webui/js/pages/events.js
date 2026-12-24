@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
 import { mountSampleBanner } from '../sample_panel.js';
 
 export async function renderEvents(container, { user, navigate }) {
@@ -35,41 +35,132 @@ export async function renderEvents(container, { user, navigate }) {
     </div>
   ` : '';
 
-  const eventCards = events.map(event => {
-    const eventSessions = sessions.filter(session => session.eventId === event.id);
-    const sessionsList = eventSessions.map(session => {
-      const sessionType = session.sessionType === 'INTERVIEW' ? 'Interview (1 per slot)' : 'Competition';
-      const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
-      const status = session.status || 'OPEN';
-      const timeSlots = session.timeSlots
-        .filter(sl => sl.judgeRemaining > 0)
-        .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
-        .join('');
+  function renderEventCards(eventsToRender, { searchQuery = '', onlyOpenJudge = false } = {}) {
+    return eventsToRender.map(event => {
+      const eventSessions = sessions.filter(session => session.eventId === event.id);
+      const eventMatchesSearch = !searchQuery ||
+        (event.name || '').toLowerCase().includes(searchQuery) ||
+        (event.description || '').toLowerCase().includes(searchQuery) ||
+        (event.details || '').toLowerCase().includes(searchQuery) ||
+        (event.location || '').toLowerCase().includes(searchQuery);
+
+      const filteredSessions = eventSessions.filter(session => {
+        const matchesSearch = eventMatchesSearch ||
+          (session.name || '').toLowerCase().includes(searchQuery) ||
+          (session.description || '').toLowerCase().includes(searchQuery) ||
+          (session.details || '').toLowerCase().includes(searchQuery) ||
+          (session.location || '').toLowerCase().includes(searchQuery);
+        const matchesOpenJudge = !onlyOpenJudge || (session.status === 'OPEN' && session.openJudgeSlots > 0);
+        return matchesSearch && matchesOpenJudge;
+      });
+
+      if (onlyOpenJudge && filteredSessions.length === 0) return '';
+      if (searchQuery && !eventMatchesSearch && filteredSessions.length === 0) return '';
+
+      const sessionsList = filteredSessions.map(session => {
+        const sessionType = session.sessionType === 'INTERVIEW' ? 'Interview (1 per slot)' : 'Competition';
+        const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
+        const status = session.status || 'OPEN';
+        const timeSlots = (session.timeSlots || [])
+          .filter(sl => sl.judgeRemaining > 0)
+          .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
+          .join('');
+        return `
+          <li>
+            <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
+            ${(session.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
+            <span class="badge">${esc(participationMode)}</span>
+            <span class="badge">${esc(status)}</span>
+            ${timeSlots}
+          </li>
+        `;
+      }).join('');
+
+      const catBadge = (event.category || 'PUBLIC') === 'RESTRICTED'
+        ? '<span class="badge restricted">Restricted (Admin Only)</span>'
+        : '<span class="badge">Public</span>';
+
+      const adminControls = user.role === 'ADMIN' ? `
+        <a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a>
+        <button type="button" data-edit-event="${event.id}">Edit</button>
+        <button type="button" data-delete-event="${event.id}">Delete</button>
+        <div class="inline-edit-form" data-inline-edit-event="${event.id}" style="display:none;">
+          <label for="inline-event-desc-${event.id}">Short Description:</label>
+          <input type="text" id="inline-event-desc-${event.id}" maxlength="250" value="${esc(event.description || '')}">
+          <label for="inline-event-details-${event.id}">Details:</label>
+          <textarea id="inline-event-details-${event.id}" rows="5">${esc(event.details || '')}</textarea>
+          <div class="inline-edit-actions">
+            <button type="button" data-save-event="${event.id}">Save</button>
+            <button type="button" class="secondary" data-cancel-edit-event="${event.id}">Cancel</button>
+          </div>
+          <div class="inline-edit-error" data-inline-edit-error="${event.id}"></div>
+        </div>
+      ` : '';
+
       return `
-        <li>
-          <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
-          ${(session.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
-          <span class="badge">${esc(participationMode)}</span>
-          <span class="badge">${esc(status)}</span>
-          ${timeSlots}
-        </li>
+        <div class="event-card">
+          <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
+          <p>Location: ${esc(event.location)}</p>
+          <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
+          ${event.description ? `<p class="event-short-desc">${esc(event.description)}</p>` : ''}
+          ${event.details ? `<div class="event-details">${esc(event.details)}</div>` : ''}
+          ${adminControls}
+          <ul>${sessionsList}</ul>
+        </div>
       `;
     }).join('');
+  }
 
-    const catBadge = (event.category || 'PUBLIC') === 'RESTRICTED'
-      ? '<span class="badge restricted">Restricted (Admin Only)</span>'
-      : '<span class="badge">Public</span>';
+  function wireEventCardActions() {
+    container.querySelectorAll('[data-delete-event]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const eventId = button.getAttribute('data-delete-event');
+        if (confirm('Are you sure you want to delete this event?')) {
+          await apiDelete(`/events/${eventId}`);
+          renderEvents(container, { user, navigate });
+        }
+      });
+    });
 
-    return `
-      <div class="event-card">
-        <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
-        <p>Location: ${esc(event.location)}</p>
-        <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
-        ${user.role === 'ADMIN' ? `<a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a> <button data-delete-event="${event.id}">Delete</button>` : ''}
-        <ul>${sessionsList}</ul>
-      </div>
-    `;
-  }).join('');
+    container.querySelectorAll('[data-edit-event]').forEach(button => {
+      button.addEventListener('click', () => {
+        const eventId = button.getAttribute('data-edit-event');
+        const form = container.querySelector(`[data-inline-edit-event="${eventId}"]`);
+        if (form) {
+          form.style.display = form.style.display === 'none' ? 'block' : 'none';
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-cancel-edit-event]').forEach(button => {
+      button.addEventListener('click', () => {
+        const eventId = button.getAttribute('data-cancel-edit-event');
+        const form = container.querySelector(`[data-inline-edit-event="${eventId}"]`);
+        if (form) {
+          form.style.display = 'none';
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-save-event]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const eventId = button.getAttribute('data-save-event');
+        const descInput = container.querySelector(`#inline-event-desc-${eventId}`);
+        const detailsInput = container.querySelector(`#inline-event-details-${eventId}`);
+        const errorDiv = container.querySelector(`[data-inline-edit-error="${eventId}"]`);
+
+        try {
+          await apiPatch(`/events/${eventId}`, {
+            description: descInput.value.trim(),
+            details: detailsInput.value.trim()
+          });
+          renderEvents(container, { user, navigate });
+        } catch (error) {
+          errorDiv.textContent = error.message || 'Failed to save changes. Please try again.';
+        }
+      });
+    });
+  }
 
   container.innerHTML = `
     <div id="sample-banner-host"></div>
@@ -77,7 +168,7 @@ export async function renderEvents(container, { user, navigate }) {
     ${adminButtons}
     ${onboardingCard}
     <div class="event-list">
-      ${eventCards}
+      ${renderEventCards(events)}
     </div>
   `;
 
@@ -92,83 +183,29 @@ export async function renderEvents(container, { user, navigate }) {
   document.getElementById('session-search').addEventListener('input', () => filterEvents());
   document.getElementById('only-open-judge').addEventListener('change', () => filterEvents());
 
-  document.querySelectorAll('[data-delete-event]').forEach(button => {
-    button.addEventListener('click', async () => {
-      const eventId = button.getAttribute('data-delete-event');
-      if (confirm('Are you sure you want to delete this event?')) {
-        await apiDelete(`/events/${eventId}`);
-        renderEvents(container, { user, navigate });
-      }
-    });
-  });
+  wireEventCardActions();
 
   document.getElementById('new-event-btn')?.addEventListener('click', () => navigate('#/admin/event-new'));
   document.getElementById('new-session-btn')?.addEventListener('click', () => navigate('#/admin/session-new'));
 
   function filterEvents() {
-    const searchQuery = document.getElementById('session-search').value.toLowerCase();
+    const searchQuery = document.getElementById('session-search').value.trim().toLowerCase();
     const onlyOpenJudge = document.getElementById('only-open-judge').checked;
     const stateFilter = document.getElementById('state-filter').value;
     const levelFilter = document.getElementById('level-filter').value;
     const sessionTypeFilter = document.getElementById('session-type-filter').value;
 
     const filteredEvents = events.filter(event => {
-      const matchesState = stateFilter === 'All states' || event.stateId === Number(stateFilter);
-      const matchesLevel = levelFilter === 'All levels' || event.level === levelFilter;
-      const matchesSessionType = eventSessions.some(session => {
-        return sessionTypeFilter === 'All types' || session.type === sessionTypeFilter;
-      });
+      const matchesState = !stateFilter || stateFilter === 'All states' || event.stateId === Number(stateFilter);
+      const matchesLevel = !levelFilter || levelFilter === 'All levels' || event.level === levelFilter;
+      const eventSessions = sessions.filter(session => session.eventId === event.id);
+      const matchesSessionType = !sessionTypeFilter || sessionTypeFilter === 'All types' || eventSessions.some(session => session.sessionType === sessionTypeFilter);
 
       return matchesState && matchesLevel && matchesSessionType;
     });
 
-    const filteredEventCards = filteredEvents.map(event => {
-      const eventSessions = sessions.filter(session => session.eventId === event.id);
-      const sessionsList = eventSessions
-        .filter(session => {
-          const matchesSearch = session.name.toLowerCase().includes(searchQuery) ||
-                              session.description.toLowerCase().includes(searchQuery) ||
-                              session.location.toLowerCase().includes(searchQuery) ||
-                              event.name.toLowerCase().includes(searchQuery) ||
-                              event.location.toLowerCase().includes(searchQuery);
-          const matchesOpenJudge = !onlyOpenJudge || (session.status === 'OPEN' && session.openJudgeSlots > 0);
-          return matchesSearch && matchesOpenJudge;
-        })
-        .map(session => {
-          const sessionType = session.type === 'INTERVIEW' ? `Interview (${session.capacity} slot)` : 'Competition';
-          const participationMode = session.participationMode === 'BOTH' ? 'Individual/Team' : session.participationMode;
-          const status = session.isCancelled ? 'Cancelled' : 'Active';
-          const timeSlots = session.timeSlots
-            .filter(sl => sl.judgeRemaining > 0)
-            .map(sl => `<div>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room: ${esc(sl.room)}, ${sl.judgeRemaining} judge slot(s) open</div>`)
-            .join('');
-          return `
-            <li>
-              <a href="#/sessions/${session.id}">${esc(session.name)} (${sessionType})</a>
-              ${(session.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
-              <span class="badge">${esc(participationMode)}</span>
-              <span class="badge">${esc(status)}</span>
-              ${timeSlots}
-            </li>
-          `;
-        }).join('');
-
-      const catBadge = (event.category || 'PUBLIC') === 'RESTRICTED'
-        ? '<span class="badge restricted">Restricted (Admin Only)</span>'
-        : '<span class="badge">Public</span>';
-
-      return `
-        <div class="event-card">
-          <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
-          <p>Location: ${esc(event.location)}</p>
-          <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
-          ${user.role === 'ADMIN' ? `<a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a> <button data-delete-event="${event.id}">Delete</button>` : ''}
-          <ul>${sessionsList}</ul>
-        </div>
-      `;
-    }).join('');
-
-    document.querySelector('.event-list').innerHTML = filteredEventCards;
+    container.querySelector('.event-list').innerHTML = renderEventCards(filteredEvents, { searchQuery, onlyOpenJudge });
+    wireEventCardActions();
   }
 }
 
@@ -196,8 +233,10 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
       </select>
       <label for="event-location">Location:</label>
       <input type="text" id="event-location" required>
-      <label for="event-description">Description:</label>
-      <textarea id="event-description"></textarea>
+      <label for="event-description">Short Description:</label>
+      <input type="text" id="event-description" maxlength="250" placeholder="Brief summary shown on event cards">
+      <label for="event-details">Details:</label>
+      <textarea id="event-details" rows="5" placeholder="Full event details, schedule notes, parking, instructions..."></textarea>
       <label for="event-starts">Starts:</label>
       <input type="datetime-local" id="event-starts" required>
       <label for="event-ends">Ends:</label>
@@ -216,7 +255,8 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
     const level = document.getElementById('event-level').value;
     const category = document.getElementById('event-category').value;
     const location = document.getElementById('event-location').value;
-    const description = document.getElementById('event-description').value;
+    const description = document.getElementById('event-description').value.trim();
+    const details = document.getElementById('event-details').value.trim();
     const startsVal = document.getElementById('event-starts').value;
     const endsVal = document.getElementById('event-ends').value;
 
@@ -227,6 +267,7 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
       category,
       location,
       description,
+      details,
       startsAt: toIsoLocal(startsVal),
       endsAt: toIsoLocal(endsVal),
     };
@@ -250,8 +291,10 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
       <select id="parent-event" required>${eventOptions}</select>
       <label for="session-name">Session Name:</label>
       <input type="text" id="session-name" required>
-      <label for="session-description">Description:</label>
-      <textarea id="session-description"></textarea>
+      <label for="session-description">Short Description:</label>
+      <input type="text" id="session-description" maxlength="250" placeholder="Brief summary of this competition/interview">
+      <label for="session-details">Details:</label>
+      <textarea id="session-details" rows="5" placeholder="Full judging criteria, rules overview, room notes..."></textarea>
       <label for="session-location">Location:</label>
       <input type="text" id="session-location" required>
       <label for="session-starts">Starts:</label>
@@ -332,6 +375,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const eventId = parseInt(document.getElementById('parent-event').value, 10);
     const name = document.getElementById('session-name').value.trim();
     const description = document.getElementById('session-description').value.trim();
+    const details = document.getElementById('session-details').value.trim();
     const location = document.getElementById('session-location').value.trim();
     const startsAt = toIsoLocal(document.getElementById('session-starts').value);
     const endsAt = toIsoLocal(document.getElementById('session-ends').value);
@@ -357,6 +401,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
       eventId,
       name,
       description,
+      details,
       location,
       startsAt,
       endsAt,

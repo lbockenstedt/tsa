@@ -13,6 +13,7 @@ class EventCreateIn(BaseModel):
     name: str = Field(..., min_length=1)
     level: Literal["STATE", "REGIONAL", "CHAPTER", "NATIONAL"] = "STATE"
     description: str = ""
+    details: str = ""
     location: str = ""
     startsAt: str
     endsAt: str
@@ -23,6 +24,7 @@ class EventUpdateIn(BaseModel):
     name: Optional[str] = None
     level: Optional[Literal["STATE", "REGIONAL", "CHAPTER", "NATIONAL"]] = None
     description: Optional[str] = None
+    details: Optional[str] = None
     location: Optional[str] = None
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
@@ -67,6 +69,8 @@ async def list_events(
         events = [e for e in events if e["id"] in allowed_ids]
     for event in events:
         event["category"] = event.get("category") or "PUBLIC"
+        event["description"] = event.get("description", "")
+        event["details"] = event.get("details", "")
 
     states = {s["id"]: s["name"] for s in store.list_states()}
     for event in events:
@@ -108,6 +112,7 @@ async def list_public_events(
             "name": event.get("name", ""),
             "level": event.get("level", ""),
             "description": event.get("description", ""),
+            "details": event.get("details", ""),
             "location": event.get("location", ""),
             "startsAt": event.get("startsAt"),
             "endsAt": event.get("endsAt"),
@@ -132,6 +137,8 @@ async def get_event(
     assert_state_access(user, event["stateId"])
 
     event["category"] = event.get("category") or "PUBLIC"
+    event["description"] = event.get("description", "")
+    event["details"] = event.get("details", "")
     if user.get("role") != "ADMIN":
         if event["category"] != "PUBLIC":
             raise HTTPException(403, "This event is restricted to administrators")
@@ -150,10 +157,12 @@ async def get_event(
             "status": s["status"],
             "startsAt": s["startsAt"],
             "endsAt": s["endsAt"],
-            "signupClosesAt": s["signupClosesAt"],
-            "location": s["location"],
-            "slotCount": s["slotCount"],
-            "signupCount": s["signupCount"]
+            "signupClosesAt": s.get("signupClosesAt"),
+            "location": s.get("location", ""),
+            "slotCount": s.get("slotCount", len(s.get("timeSlots", []))),
+            "signupCount": s.get("signupCount", len(s.get("signups", []))),
+            "description": s.get("description", ""),
+            "details": s.get("details", "")
         }
         for s in store.list_sessions(state_id=event["stateId"], event_id=event["id"])
     ]
@@ -187,6 +196,7 @@ async def create_event(
         "name": body.name,
         "level": body.level,
         "description": body.description,
+        "details": body.details,
         "location": body.location,
         "startsAt": body.startsAt,
         "endsAt": body.endsAt,
@@ -215,12 +225,14 @@ async def update_event(
         raise HTTPException(404, "Event not found")
     assert_state_access(user, event["stateId"])
 
-    update_data = body.dict(exclude_unset=True)
+    update_data = body.model_dump(exclude_unset=True)
     event.update(update_data)
     updated_event = store.save_event(event)
 
     updated_event["stateName"] = next((s["name"] for s in store.list_states() if s["id"] == updated_event["stateId"]), "Unknown")
     updated_event["sessionCount"] = len(store.list_sessions(state_id=updated_event["stateId"], event_id=updated_event["id"]))
+    updated_event["description"] = updated_event.get("description", "")
+    updated_event["details"] = updated_event.get("details", "")
 
     return updated_event
 
