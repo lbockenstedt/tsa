@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPut, apiDelete, esc, fmtDate } from '../api.js';
+import { mountEmailRulesSection } from './admin_email_rules.js';
 
 const MAX_DOC_BYTES = 10 * 1024 * 1024;
 
@@ -382,6 +383,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
         <div id="email-template-msg"></div>
         <div id="email-preview-host"></div>
       </div>
+      <div id="email-rules-host"></div>
     `;
 
     if (emailCfg) {
@@ -550,6 +552,8 @@ export async function renderAdminEmailTemplates(container, { user }) {
         msgEl.innerHTML = `<div class="error">${esc(err.message || 'Test send failed')}</div>`;
       }
     });
+
+    await mountEmailRulesSection(container.querySelector('#email-rules-host'), { user, states });
   }
 
   await loadAndRender();

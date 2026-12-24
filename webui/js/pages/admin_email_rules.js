@@ -1,0 +1,477 @@
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, toIsoLocal } from '../api.js';
+
+function toLocalDatetimeInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatTriggerSummary(rule) {
+  if (rule.triggerType === 'ON_SIGNUP') {
+    return 'On Signup (Immediate)';
+  }
+  if (rule.triggerType === 'SPECIFIC_DATE') {
+    return `Specific Date: ${fmtDate(rule.scheduledAt) || rule.scheduledAt || '—'}`;
+  }
+  const val = rule.offsetValue ?? 0;
+  const unit = (rule.offsetUnit || 'DAYS').toLowerCase();
+  const dir = (rule.offsetDirection || 'BEFORE').toLowerCase();
+  const ref = rule.referencePoint === 'EVENT_END' ? 'event end' : 'event start';
+  return `${val} ${unit} ${dir} ${ref}`;
+}
+
+function formatScopeLabel(rule) {
+  if (rule.scope === 'GLOBAL') return 'Global (All States & Events)';
+  if (rule.scope === 'STATE') return `State: ${rule.stateName || rule.stateId || '—'}`;
+  return `Event: ${rule.eventName || rule.eventId || '—'}`;
+}
+
+export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
+  if (!hostEl || !user || user.role !== 'ADMIN') return;
+
+  let editingRuleId = null;
+  let formVisible = false;
+  let activeTokenTarget = 'body';
+
+  async function renderRules(notice = '') {
+    const [rulesRes, events, deliveriesRes] = await Promise.all([
+      apiGet('/admin/email-rules'),
+      apiGet('/events'),
+      apiGet('/admin/email-rules/deliveries?limit=50'),
+    ]);
+
+    const rules = rulesRes.rules || [];
+    const placeholders = rulesRes.placeholders || [];
+    const deliveries = deliveriesRes.deliveries || [];
+    const editingRule = editingRuleId ? rules.find(r => r.id === editingRuleId) || null : null;
+
+    const defaultStateId = user.isSuperAdmin
+      ? (editingRule?.stateId ?? states[0]?.id ?? '')
+      : (user.stateId ?? '');
+    const defaultScope = editingRule?.scope || 'EVENT';
+    const defaultTrigger = editingRule?.triggerType || 'RELATIVE_TO_EVENT';
+    const selectedRoles = new Set(editingRule?.recipientRoles || ['JUDGE']);
+
+    const ruleRows = rules.length
+      ? `
+        <table class="email-rules-table">
+          <thead>
+            <tr>
+              <th>Rule</th>
+              <th>Scope</th>
+              <th>Audience</th>
+              <th>Trigger</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rules.map(r => `
+              <tr>
+                <td>
+                  <strong>${esc(r.name)}</strong>
+                  <div class="doc-meta">${esc(r.subject)}</div>
+                </td>
+                <td>${esc(formatScopeLabel(r))}</td>
+                <td>
+                  <div>${(r.recipientRoles || []).map(role => `<span class="badge">${esc(role)}</span>`).join(' ')}</div>
+                  <div class="doc-meta">${r.recipientScope === 'STATE_USERS' ? 'All matching users in state' : 'Signed-up users'}</div>
+                </td>
+                <td>${esc(formatTriggerSummary(r))}</td>
+                <td>
+                  <button type="button" class="btn-small secondary" data-toggle-rule="${esc(String(r.id))}">
+                    ${r.enabled ? 'Enabled' : 'Paused'}
+                  </button>
+                </td>
+                <td class="doc-item-actions">
+                  <button type="button" class="btn-small secondary" data-edit-rule="${esc(String(r.id))}">Edit</button>
+                  <button type="button" class="btn-small secondary" data-test-rule="${esc(String(r.id))}">Test</button>
+                  <button type="button" class="btn-small" data-send-rule-now="${esc(String(r.id))}">Send Now</button>
+                  <button type="button" class="btn-small danger" data-delete-rule="${esc(String(r.id))}">Delete</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `
+      : '<p class="muted">No scheduled or event email rules configured yet. Click "+ New Email Rule" to create one.</p>';
+
+    const placeholderChips = placeholders.map(p => (
+      `<button type="button" class="secondary btn-small placeholder-chip" data-rule-token="${esc(p.token)}" title="${esc(p.description)}">${esc(p.token)}</button>`
+    )).join('');
+
+    const formCardHtml = formVisible ? `
+      <div class="card email-rule-form" id="email-rule-form-card">
+        <h3>${editingRule ? 'Edit Email Rule' : 'New Email Rule'}</h3>
+        <form id="email-rule-form">
+          <div class="doc-form-grid">
+            <div>
+              <label for="rule-name">Rule Name</label>
+              <input type="text" id="rule-name" value="${esc(editingRule?.name || '')}" placeholder="e.g. 3-Day Judge Reminder" required maxlength="200">
+            </div>
+            <div>
+              <label for="rule-scope">Target Scope</label>
+              <select id="rule-scope">
+                <option value="EVENT" ${defaultScope === 'EVENT' ? 'selected' : ''}>Specific Event / Conference</option>
+                <option value="STATE" ${defaultScope === 'STATE' ? 'selected' : ''}>All Events in State</option>
+                ${user.isSuperAdmin ? `<option value="GLOBAL" ${defaultScope === 'GLOBAL' ? 'selected' : ''}>Global (All States &amp; Events)</option>` : ''}
+              </select>
+            </div>
+            <div id="rule-state-wrap">
+              <label for="rule-state-id">State</label>
+              <select id="rule-state-id" ${user.isSuperAdmin ? '' : 'disabled'}>
+                ${states.map(s => `<option value="${esc(String(s.id))}" ${String(s.id) === String(defaultStateId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div id="rule-event-wrap">
+              <label for="rule-event-id">Event / Conference</label>
+              <select id="rule-event-id">
+                ${events.map(ev => `<option value="${esc(String(ev.id))}" ${String(ev.id) === String(editingRule?.eventId ?? '') ? 'selected' : ''}>${esc(ev.name)}${ev.stateName ? ' (' + esc(ev.stateName) + ')' : ''}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="doc-form-grid">
+            <div>
+              <label>Recipient User Types</label>
+              <div class="role-checkbox-group">
+                <label><input type="checkbox" name="ruleRole" value="JUDGE" ${selectedRoles.has('JUDGE') ? 'checked' : ''}> Judges</label>
+                <label><input type="checkbox" name="ruleRole" value="STUDENT" ${selectedRoles.has('STUDENT') ? 'checked' : ''}> Students</label>
+                <label><input type="checkbox" name="ruleRole" value="ADMIN" ${selectedRoles.has('ADMIN') ? 'checked' : ''}> Admins</label>
+              </div>
+            </div>
+            <div>
+              <label for="rule-recipient-scope">Who Receives It</label>
+              <select id="rule-recipient-scope">
+                <option value="EVENT_SIGNUPS" ${(editingRule?.recipientScope || 'EVENT_SIGNUPS') === 'EVENT_SIGNUPS' ? 'selected' : ''}>Users signed up for the event (plus admins if selected)</option>
+                <option value="STATE_USERS" ${editingRule?.recipientScope === 'STATE_USERS' ? 'selected' : ''}>All users of selected role(s) in the state</option>
+              </select>
+            </div>
+            <div>
+              <label for="rule-trigger-type">When to Send</label>
+              <select id="rule-trigger-type">
+                <option value="RELATIVE_TO_EVENT" ${defaultTrigger === 'RELATIVE_TO_EVENT' ? 'selected' : ''}>Relative to Event Start / End</option>
+                <option value="SPECIFIC_DATE" ${defaultTrigger === 'SPECIFIC_DATE' ? 'selected' : ''}>Specific Date &amp; Time</option>
+                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Triggered at Signup</option>
+              </select>
+            </div>
+            <div>
+              <label><input type="checkbox" id="rule-enabled" ${editingRule ? (editingRule.enabled ? 'checked' : '') : 'checked'}> Rule Enabled</label>
+            </div>
+          </div>
+
+          <div id="rule-relative-wrap" class="doc-form-grid">
+            <div>
+              <label for="rule-offset-val">Amount of Time</label>
+              <input type="number" id="rule-offset-val" min="0" max="36500" value="${esc(String(editingRule?.offsetValue ?? 3))}">
+            </div>
+            <div>
+              <label for="rule-offset-unit">Unit</label>
+              <select id="rule-offset-unit">
+                <option value="MINUTES" ${editingRule?.offsetUnit === 'MINUTES' ? 'selected' : ''}>Minutes</option>
+                <option value="HOURS" ${editingRule?.offsetUnit === 'HOURS' ? 'selected' : ''}>Hours</option>
+                <option value="DAYS" ${(editingRule?.offsetUnit || 'DAYS') === 'DAYS' ? 'selected' : ''}>Days</option>
+              </select>
+            </div>
+            <div>
+              <label for="rule-offset-dir">Direction</label>
+              <select id="rule-offset-dir">
+                <option value="BEFORE" ${(editingRule?.offsetDirection || 'BEFORE') === 'BEFORE' ? 'selected' : ''}>Before</option>
+                <option value="AFTER" ${editingRule?.offsetDirection === 'AFTER' ? 'selected' : ''}>After</option>
+              </select>
+            </div>
+            <div>
+              <label for="rule-ref-point">Reference Point</label>
+              <select id="rule-ref-point">
+                <option value="EVENT_START" ${(editingRule?.referencePoint || 'EVENT_START') === 'EVENT_START' ? 'selected' : ''}>Event Start</option>
+                <option value="EVENT_END" ${editingRule?.referencePoint === 'EVENT_END' ? 'selected' : ''}>Event End</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="rule-specific-wrap">
+            <label for="rule-scheduled-at">Send At (Date &amp; Time)</label>
+            <input type="datetime-local" id="rule-scheduled-at" value="${esc(toLocalDatetimeInput(editingRule?.scheduledAt))}">
+          </div>
+
+          <div id="rule-signup-hint" class="muted" style="display:none;margin:0.5rem 0;">
+            Fires automatically as soon as a Judge or Student signs up for a matching event (and notifies Admins if selected).
+          </div>
+
+          <label for="rule-subject">Email Subject</label>
+          <input type="text" id="rule-subject" value="${esc(editingRule?.subject || '')}" placeholder="e.g. Reminder: {event_name} starts soon!" required maxlength="300">
+          <label for="rule-body">Email Body</label>
+          <textarea id="rule-body" rows="8" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {event_name} ({event_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
+
+          <div class="placeholder-section">
+            <span class="muted">Click a variable to insert into subject or body:</span>
+            <div class="placeholder-chips">${placeholderChips}</div>
+          </div>
+
+          <div class="muted-btn-row">
+            <button type="submit" class="btn-primary">${editingRule ? 'Update Rule' : 'Create Rule'}</button>
+            <button type="button" id="btn-preview-rule" class="secondary">Preview Rendered Email</button>
+            <button type="button" id="btn-cancel-rule" class="secondary">Cancel</button>
+          </div>
+        </form>
+        <div id="email-rule-preview-host"></div>
+      </div>
+    ` : '';
+
+    const deliveryRows = deliveries.length
+      ? `
+        <table class="delivery-log-table">
+          <thead>
+            <tr>
+              <th>Sent</th>
+              <th>Rule</th>
+              <th>Event</th>
+              <th>Recipient</th>
+              <th>Role</th>
+              <th>Trigger</th>
+              <th>Subject</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${deliveries.map(d => `
+              <tr>
+                <td>${esc(fmtDate(d.sentAt))}</td>
+                <td>${esc(d.ruleName || ('#' + d.ruleId))}</td>
+                <td>${esc(d.eventName || '—')}</td>
+                <td>${esc(d.recipientEmail)}</td>
+                <td><span class="badge">${esc(d.recipientRole || '')}</span></td>
+                <td>${esc(d.triggerType || '')}</td>
+                <td>${esc(d.subject || '')}</td>
+                <td><span class="badge ${d.delivered ? 'ok' : 'warn'}">${d.delivered ? 'Delivered' : 'Dev Log / Failed'}</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `
+      : '<p class="muted">No automated rule emails have been sent yet.</p>';
+
+    hostEl.innerHTML = `
+      <h2>Scheduled &amp; Event Email Automations</h2>
+      <div class="card">
+        <p>Create as many variablized email rules as needed — relative to an event (e.g. 3 days before), on a specific date/time, or immediately at signup — targeting Judges, Students, and/or Admins.</p>
+        <div class="muted-btn-row">
+          <button type="button" id="btn-new-email-rule" class="btn-primary">+ New Email Rule</button>
+          <button type="button" id="btn-run-due-rules" class="secondary">Run Due Emails Now</button>
+        </div>
+        <div id="email-rules-msg">${notice ? `<div class="notice">${esc(notice)}</div>` : ''}</div>
+        ${formCardHtml}
+        <div class="doc-section">
+          <h3>Configured Email Rules</h3>
+          ${ruleRows}
+        </div>
+        <div class="doc-section">
+          <h3>Recent Automated Email Deliveries</h3>
+          ${deliveryRows}
+        </div>
+      </div>
+    `;
+
+    const msgEl = hostEl.querySelector('#email-rules-msg');
+    const showErr = (err) => {
+      msgEl.innerHTML = `<div class="error">${esc(err?.message || String(err))}</div>`;
+    };
+
+    hostEl.querySelector('#btn-new-email-rule').addEventListener('click', () => {
+      editingRuleId = null;
+      formVisible = true;
+      renderRules();
+    });
+
+    hostEl.querySelector('#btn-run-due-rules').addEventListener('click', async () => {
+      msgEl.innerHTML = '<p class="muted">Evaluating due email rules…</p>';
+      try {
+        const res = await apiPost('/admin/email-rules/run-due', {});
+        await renderRules(`Processed ${res.processedRules} rule(s): ${res.sentCount} sent (${res.deliveredCount} delivered via SMTP, ${res.skippedCount} already sent).`);
+      } catch (err) {
+        showErr(err);
+      }
+    });
+
+    hostEl.querySelectorAll('[data-toggle-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-toggle-rule'));
+        const rule = rules.find(r => r.id === id);
+        if (!rule) return;
+        try {
+          await apiPatch(`/admin/email-rules/${id}`, { enabled: !rule.enabled });
+          await renderRules(`Rule "${rule.name}" ${!rule.enabled ? 'enabled' : 'paused'}.`);
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    });
+
+    hostEl.querySelectorAll('[data-edit-rule]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        editingRuleId = Number(btn.getAttribute('data-edit-rule'));
+        formVisible = true;
+        renderRules();
+      });
+    });
+
+    hostEl.querySelectorAll('[data-test-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-test-rule'));
+        const target = prompt('Send test email to:', user.email || '');
+        if (target === null) return;
+        try {
+          const res = await apiPost(`/admin/email-rules/${id}/test`, { toEmail: target.trim() || undefined });
+          await renderRules(`Test email processed for ${res.to} (${res.delivered ? 'Delivered via SMTP' : 'Logged in dev mode'}).`);
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    });
+
+    hostEl.querySelectorAll('[data-send-rule-now]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-send-rule-now'));
+        const rule = rules.find(r => r.id === id);
+        if (!confirm(`Send "${rule?.name || 'this rule'}" immediately to all matching recipients?`)) return;
+        try {
+          const res = await apiPost(`/admin/email-rules/${id}/send-now`, {});
+          await renderRules(`Sent "${rule?.name || 'rule'}" to ${res.sentCount} recipient(s).`);
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    });
+
+    hostEl.querySelectorAll('[data-delete-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-delete-rule'));
+        if (!confirm('Delete this email rule?')) return;
+        try {
+          await apiDelete(`/admin/email-rules/${id}`);
+          if (editingRuleId === id) {
+            editingRuleId = null;
+            formVisible = false;
+          }
+          await renderRules('Email rule deleted.');
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    });
+
+    if (formVisible) {
+      const formEl = hostEl.querySelector('#email-rule-form');
+      const scopeEl = hostEl.querySelector('#rule-scope');
+      const stateWrap = hostEl.querySelector('#rule-state-wrap');
+      const eventWrap = hostEl.querySelector('#rule-event-wrap');
+      const triggerEl = hostEl.querySelector('#rule-trigger-type');
+      const relWrap = hostEl.querySelector('#rule-relative-wrap');
+      const specWrap = hostEl.querySelector('#rule-specific-wrap');
+      const signupHint = hostEl.querySelector('#rule-signup-hint');
+      const subjectEl = hostEl.querySelector('#rule-subject');
+      const bodyEl = hostEl.querySelector('#rule-body');
+      const previewHost = hostEl.querySelector('#email-rule-preview-host');
+
+      const syncFormVisibility = () => {
+        const sc = scopeEl.value;
+        stateWrap.style.display = sc === 'STATE' ? 'block' : 'none';
+        eventWrap.style.display = sc === 'EVENT' ? 'block' : 'none';
+        const tr = triggerEl.value;
+        relWrap.style.display = tr === 'RELATIVE_TO_EVENT' ? 'grid' : 'none';
+        specWrap.style.display = tr === 'SPECIFIC_DATE' ? 'block' : 'none';
+        signupHint.style.display = tr === 'ON_SIGNUP' ? 'block' : 'none';
+      };
+      syncFormVisibility();
+      scopeEl.addEventListener('change', syncFormVisibility);
+      triggerEl.addEventListener('change', syncFormVisibility);
+
+      subjectEl.addEventListener('focus', () => { activeTokenTarget = 'subject'; });
+      bodyEl.addEventListener('focus', () => { activeTokenTarget = 'body'; });
+
+      hostEl.querySelectorAll('[data-rule-token]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const token = chip.getAttribute('data-rule-token');
+          const targetEl = activeTokenTarget === 'subject' ? subjectEl : bodyEl;
+          const start = targetEl.selectionStart ?? targetEl.value.length;
+          const end = targetEl.selectionEnd ?? targetEl.value.length;
+          targetEl.value = targetEl.value.slice(0, start) + token + targetEl.value.slice(end);
+          targetEl.focus();
+          targetEl.selectionStart = targetEl.selectionEnd = start + token.length;
+        });
+      });
+
+      hostEl.querySelector('#btn-cancel-rule').addEventListener('click', () => {
+        editingRuleId = null;
+        formVisible = false;
+        renderRules();
+      });
+
+      hostEl.querySelector('#btn-preview-rule').addEventListener('click', async () => {
+        try {
+          const roles = Array.from(formEl.querySelectorAll('input[name="ruleRole"]:checked')).map(c => c.value);
+          const res = await apiPost('/admin/email-rules/preview', {
+            subject: subjectEl.value,
+            body: bodyEl.value,
+            eventId: scopeEl.value === 'EVENT' && hostEl.querySelector('#rule-event-id').value ? Number(hostEl.querySelector('#rule-event-id').value) : null,
+            stateId: scopeEl.value === 'STATE' && hostEl.querySelector('#rule-state-id').value ? Number(hostEl.querySelector('#rule-state-id').value) : null,
+            recipientRole: roles[0] || 'JUDGE',
+          });
+          previewHost.innerHTML = `
+            <div class="email-preview-box">
+              <h4>Preview</h4>
+              <div><strong>Subject:</strong> ${esc(res.subject)}</div>
+              <pre>${esc(res.body)}</pre>
+            </div>
+          `;
+        } catch (err) {
+          showErr(err);
+        }
+      });
+
+      formEl.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const recipientRoles = Array.from(formEl.querySelectorAll('input[name="ruleRole"]:checked')).map(c => c.value);
+        if (!recipientRoles.length) {
+          showErr('Select at least one recipient user type (Judges, Students, or Admins).');
+          return;
+        }
+        const scope = scopeEl.value;
+        const triggerType = triggerEl.value;
+        const payload = {
+          name: hostEl.querySelector('#rule-name').value.trim(),
+          enabled: hostEl.querySelector('#rule-enabled').checked,
+          scope,
+          stateId: scope === 'STATE' ? Number(hostEl.querySelector('#rule-state-id').value) : null,
+          eventId: scope === 'EVENT' ? Number(hostEl.querySelector('#rule-event-id').value) : null,
+          recipientRoles,
+          recipientScope: hostEl.querySelector('#rule-recipient-scope').value,
+          triggerType,
+          offsetValue: triggerType === 'RELATIVE_TO_EVENT' ? Number(hostEl.querySelector('#rule-offset-val').value || 0) : null,
+          offsetUnit: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-unit').value : null,
+          offsetDirection: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-dir').value : null,
+          referencePoint: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-ref-point').value : null,
+          scheduledAt: triggerType === 'SPECIFIC_DATE' ? toIsoLocal(hostEl.querySelector('#rule-scheduled-at').value) : null,
+          subject: subjectEl.value.trim(),
+          body: bodyEl.value,
+        };
+        try {
+          if (editingRule) {
+            await apiPatch(`/admin/email-rules/${editingRule.id}`, payload);
+          } else {
+            await apiPost('/admin/email-rules', payload);
+          }
+          editingRuleId = null;
+          formVisible = false;
+          await renderRules(editingRule ? 'Email rule updated.' : 'Email rule created.');
+        } catch (err) {
+          showErr(err);
+        }
+      });
+    }
+  }
+
+  await renderRules();
+}

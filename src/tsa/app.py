@@ -1,4 +1,6 @@
 from __future__ import annotations
+import asyncio
+from contextlib import asynccontextmanager
 import secrets
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException
@@ -9,15 +11,29 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.encoders import jsonable_encoder
 from tsa.store import JsonStore
 from tsa.config import get_settings
-from tsa.routes import auth, states, events, sessions, session_ops, admin, signups, organizations, documents
+from tsa.routes import auth, states, events, sessions, session_ops, admin, signups, organizations, documents, email_rules
+from tsa.services.email_scheduler import email_scheduler_loop
 
 BOOT_ID = secrets.token_hex(8)
 
 def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI:
-    app = FastAPI(title="TSA Student Competition & Interview Platform")
     store = JsonStore(data_dir or get_settings().data_dir)
     if seed:
         store.seed_if_empty()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(email_scheduler_loop(store, interval_seconds=60))
+        try:
+            yield
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    app = FastAPI(title="TSA Student Competition & Interview Platform", lifespan=lifespan)
     app.state.store = store
 
     @app.middleware("http")
@@ -53,6 +69,7 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
     app.include_router(admin.router)
     app.include_router(organizations.router)
     app.include_router(documents.router)
+    app.include_router(email_rules.router)
 
     webui_dir = Path(__file__).resolve().parents[2] / "webui"
     if (webui_dir / "js").is_dir():

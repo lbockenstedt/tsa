@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from tsa.config import get_settings
+from tsa.services.notifications import (
+    _safe_render,
+    _unique_nonempty,
+    format_slots_summary,
+    is_smtp_configured,
+    send_mail,
+)
+from tsa.store import JsonStore, utc_now_iso
+
+logger = logging.getLogger(__name__)
+
+EMAIL_RULE_PLACEHOLDERS: list[dict[str, str]] = [
+    {"token": "{recipient_name}", "description": "Recipient's full name"},
+    {"token": "{recipient_email}", "description": "Recipient's email address"},
+    {"token": "{recipient_role}", "description": "Recipient role (JUDGE, STUDENT, ADMIN)"},
+    {"token": "{judge_name}", "description": "Alias for recipient name"},
+    {"token": "{judge_email}", "description": "Alias for recipient email"},
+    {"token": "{event_name}", "description": "Conference / event name"},
+    {"token": "{event_level}", "description": "Event level (STATE, REGIONAL, CHAPTER, NATIONAL)"},
+    {"token": "{event_description}", "description": "Event short description"},
+    {"token": "{event_details}", "description": "Event longer details"},
+    {"token": "{event_location}", "description": "Event location"},
+    {"token": "{event_starts_at}", "description": "Event start date/time"},
+    {"token": "{event_ends_at}", "description": "Event end date/time"},
+    {"token": "{state_name}", "description": "State name"},
+    {"token": "{session_name}", "description": "Session name(s)"},
+    {"token": "{session_description}", "description": "Session short description(s)"},
+    {"token": "{session_details}", "description": "Session details"},
+    {"token": "{slot_time}", "description": "Time window(s)"},
+    {"token": "{room}", "description": "Assigned room(s)"},
+    {"token": "{location}", "description": "Event or session location"},
+    {"token": "{slot_count}", "description": "Number of slots"},
+    {"token": "{slots_summary}", "description": "Formatted list of slots"},
+    {"token": "{signup_user_name}", "description": "Name of user who signed up (for On Signup rules)"},
+    {"token": "{signup_user_email}", "description": "Email of user who signed up (for On Signup rules)"},
+    {"token": "{signup_role}", "description": "Role of user who signed up (JUDGE or STUDENT)"},
+    {"token": "{portal_url}", "description": "Base URL of the TSA portal"},
+]
+
+
+def _parse_iso_utc(raw: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO-8601 string to a timezone-aware UTC datetime."""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def render_email_rule(
+    subject_tpl: str,
+    body_tpl: str,
+    context: dict[str, Any],
+    portal_url: Optional[str] = None,
+) -> tuple[str, str]:
+    """Render an email rule's subject and plain-text body with safe placeholder substitution."""
+    cfg = get_settings()
+    base_url = (portal_url or cfg.app_base_url or "").strip()
+
+    event = context.get("event") or {}
+    session = context.get("session") or {}
+    slots: list[dict[str, Any]] = list(context.get("slots") or [])
+
+    recipient_name = str(context.get("recipientName") or "Participant").strip() or "Participant"
+    recipient_email = str(context.get("recipientEmail") or "").strip()
+    recipient_role = str(context.get("recipientRole") or "").strip()
+
+    event_names = _unique_nonempty([event.get("name"), *[s.get("eventName") for s in slots]])
+    session_names = _unique_nonempty([session.get("name"), *[s.get("sessionName") for s in slots]])
+    session_descs = _unique_nonempty([session.get("description"), *[s.get("sessionDescription") for s in slots]])
+    session_details = _unique_nonempty([session.get("details"), *[s.get("sessionDetails") for s in slots]])
+    rooms = _unique_nonempty([s.get("room") for s in slots])
+    locations = _unique_nonempty([session.get("location"), *[s.get("location") for s in slots], event.get("location")])
+    state_names = _unique_nonempty([context.get("stateName"), *[s.get("stateName") for s in slots]])
+    slot_times = _unique_nonempty(
+        [
+            f"{s.get('startsAt', '')} to {s.get('endsAt', '')}".strip()
+            for s in slots
+            if s.get("startsAt") or s.get("endsAt")
+        ]
+    )
+
+    values = {
+        "recipient_name": recipient_name,
+        "recipient_email": recipient_email,
+        "recipient_role": recipient_role,
+        "judge_name": recipient_name,
+        "judge_email": recipient_email,
+        "event_name": ", ".join(event_names) if event_names else "TSA Event",
+        "event_level": str(event.get("level") or ""),
+        "event_description": str(event.get("description") or ""),
+        "event_details": str(event.get("details") or ""),
+        "event_location": str(event.get("location") or ""),
+        "event_starts_at": str(event.get("startsAt") or ""),
+        "event_ends_at": str(event.get("endsAt") or ""),
+        "state_name": ", ".join(state_names) if state_names else "",
+        "session_name": ", ".join(session_names) if session_names else "TSA Session",
+        "session_description": " | ".join(session_descs),
+        "session_details": "\n\n".join(session_details),
+        "slot_time": "; ".join(slot_times) if slot_times else "TBD",
+        "room": ", ".join(rooms) if rooms else "TBD",
+        "location": ", ".join(locations) if locations else "TBD",
+        "slot_count": str(len(slots)),
+        "slots_summary": format_slots_summary(slots),
+        "signup_user_name": str(context.get("signupUserName") or ""),
+        "signup_user_email": str(context.get("signupUserEmail") or ""),
+        "signup_role": str(context.get("signupRole") or ""),
+        "portal_url": base_url,
+    }
+    subject = _safe_render(subject_tpl, values).strip() or "TSA Event Notification"
+    body = _safe_render(body_tpl, values)
+    return subject, body
+
+
+def compute_rule_fire_time(rule: dict[str, Any], event: Optional[dict[str, Any]] = None) -> Optional[datetime]:
+    """Compute the UTC datetime when a scheduled rule should fire for an event (or standalone)."""
+    trigger = rule.get("triggerType")
+    if trigger == "SPECIFIC_DATE":
+        return _parse_iso_utc(rule.get("scheduledAt"))
+    if trigger != "RELATIVE_TO_EVENT" or not event:
+        return None
+
+    ref_key = "endsAt" if rule.get("referencePoint") == "EVENT_END" else "startsAt"
+    base_dt = _parse_iso_utc(event.get(ref_key))
+    if base_dt is None:
+        return None
+
+    val = int(rule.get("offsetValue") or 0)
+    unit = rule.get("offsetUnit") or "DAYS"
+    if unit == "MINUTES":
+        delta = timedelta(minutes=val)
+    elif unit == "HOURS":
+        delta = timedelta(hours=val)
+    else:
+        delta = timedelta(days=val)
+
+    if (rule.get("offsetDirection") or "BEFORE") == "BEFORE":
+        return base_dt - delta
+    return base_dt + delta
+
+
+def _merge_recipient(
+    by_email: dict[str, dict[str, Any]],
+    email: Optional[str],
+    name: Optional[str],
+    role: str,
+    user_id: Optional[int],
+    slot: Optional[dict[str, Any]] = None,
+) -> None:
+    cleaned = str(email or "").strip()
+    if not cleaned:
+        return
+    key = cleaned.lower()
+    existing = by_email.get(key)
+    if existing is None:
+        existing = {
+            "email": cleaned,
+            "name": str(name or "").strip() or cleaned,
+            "role": role,
+            "userId": user_id,
+            "slots": [],
+        }
+        by_email[key] = existing
+    if slot is not None:
+        existing["slots"].append(slot)
+
+
+def resolve_rule_recipients(
+    store: JsonStore,
+    rule: dict[str, Any],
+    event: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """Resolve deduplicated recipient dicts for a rule and optional event."""
+    roles = set(rule.get("recipientRoles") or [])
+    rec_scope = rule.get("recipientScope") or "EVENT_SIGNUPS"
+    by_email: dict[str, dict[str, Any]] = {}
+
+    if rec_scope == "EVENT_SIGNUPS" and event is not None:
+        users_by_id = {u["id"]: u for u in store.list_users()}
+        state_obj = store.get_state(event["stateId"]) if event.get("stateId") is not None else None
+        state_name = state_obj.get("name", "") if state_obj else ""
+
+        for sess in store.list_sessions(state_id=event.get("stateId"), event_id=event.get("id")):
+            slots_by_id = {ts["id"]: ts for ts in sess.get("timeSlots", [])}
+            for su in sess.get("signups", []):
+                su_role = su.get("role")
+                target_role = "JUDGE" if su_role == "JUDGE" else ("STUDENT" if su_role == "COMPETITOR" else None)
+                if target_role is None or target_role not in roles:
+                    continue
+                user_obj = users_by_id.get(su.get("userId"))
+                if not user_obj:
+                    continue
+                ts = slots_by_id.get(su.get("timeSlotId"), {})
+                slot_dict = {
+                    "eventName": event.get("name", ""),
+                    "sessionName": sess.get("name", ""),
+                    "sessionDescription": sess.get("description", ""),
+                    "sessionDetails": sess.get("details", ""),
+                    "startsAt": ts.get("startsAt", sess.get("startsAt", "")),
+                    "endsAt": ts.get("endsAt", sess.get("endsAt", "")),
+                    "room": ts.get("room", ""),
+                    "location": sess.get("location") or event.get("location", ""),
+                    "stateName": state_name,
+                }
+                _merge_recipient(by_email, user_obj.get("email"), user_obj.get("name"), target_role, user_obj.get("id"), slot_dict)
+
+        if "ADMIN" in roles:
+            for u in store.list_users(state_id=event.get("stateId"), include_super_admins=True):
+                if u.get("role") == "ADMIN":
+                    _merge_recipient(by_email, u.get("email"), u.get("name"), "ADMIN", u.get("id"))
+    else:
+        target_state_id = event.get("stateId") if event is not None else rule.get("stateId")
+        users = store.list_users(state_id=target_state_id, include_super_admins=("ADMIN" in roles))
+        for u in users:
+            u_role = u.get("role")
+            mapped_role = "JUDGE" if u_role == "JUDGE" else ("STUDENT" if u_role == "COMPETITOR" else ("ADMIN" if u_role == "ADMIN" else None))
+            if mapped_role and mapped_role in roles:
+                _merge_recipient(by_email, u.get("email"), u.get("name"), mapped_role, u.get("id"))
+
+    return list(by_email.values())
+
+
+def _matching_events_for_rule(store: JsonStore, rule: dict[str, Any]) -> list[dict[str, Any]]:
+    scope = rule.get("scope") or "EVENT"
+    if scope == "EVENT":
+        ev_id = rule.get("eventId")
+        ev = store.get_event(int(ev_id)) if ev_id is not None else None
+        return [ev] if ev else []
+    if scope == "STATE":
+        st_id = rule.get("stateId")
+        return store.list_events(state_id=st_id) if st_id is not None else []
+    return store.list_events()
+
+
+def _send_and_record(
+    store: JsonStore,
+    rule: dict[str, Any],
+    recipient: dict[str, Any],
+    event: Optional[dict[str, Any]],
+    subject: str,
+    body: str,
+    dedupe_key: str,
+) -> dict[str, Any]:
+    delivered = send_mail(recipient["email"], subject, body, store=store)
+    entry = store.record_email_delivery(
+        {
+            "ruleId": rule["id"],
+            "ruleName": rule.get("name", ""),
+            "eventId": event.get("id") if event else None,
+            "eventName": event.get("name", "") if event else "",
+            "stateId": event.get("stateId") if event else rule.get("stateId"),
+            "recipientEmail": recipient["email"],
+            "recipientName": recipient.get("name", ""),
+            "recipientRole": recipient.get("role", ""),
+            "triggerType": rule.get("triggerType", ""),
+            "subject": subject,
+            "delivered": bool(delivered),
+            "smtpConfigured": is_smtp_configured(store),
+            "dedupeKey": dedupe_key,
+            "sentAt": utc_now_iso(),
+        }
+    )
+    return entry
+
+
+def process_due_email_rules(
+    store: JsonStore,
+    now: Optional[datetime] = None,
+    rule_id: Optional[int] = None,
+    force: bool = False,
+    state_id: Optional[int] = None,
+) -> dict[str, Any]:
+    """Evaluate due scheduled email rules and deliver idempotently."""
+    now_dt = now or datetime.now(timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    else:
+        now_dt = now_dt.astimezone(timezone.utc)
+
+    rules = store.list_email_rules(state_id=state_id)
+    if rule_id is not None:
+        rules = [r for r in rules if r.get("id") == rule_id]
+
+    states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    processed_rules = 0
+    sent_count = 0
+    delivered_count = 0
+    skipped_count = 0
+    deliveries: list[dict[str, Any]] = []
+
+    for rule in rules:
+        if not force and (not rule.get("enabled", True) or rule.get("triggerType") == "ON_SIGNUP"):
+            continue
+        processed_rules += 1
+        trigger = rule.get("triggerType")
+
+        if trigger == "SPECIFIC_DATE":
+            fire_at = compute_rule_fire_time(rule, None)
+            if not force and (fire_at is None or now_dt < fire_at):
+                continue
+            if rule.get("scope") == "EVENT" or (rule.get("recipientScope") or "EVENT_SIGNUPS") == "EVENT_SIGNUPS":
+                targets: list[Optional[dict[str, Any]]] = list(_matching_events_for_rule(store, rule))
+            else:
+                targets = [None]
+        elif trigger == "RELATIVE_TO_EVENT":
+            targets = []
+            for ev in _matching_events_for_rule(store, rule):
+                fire_at = compute_rule_fire_time(rule, ev)
+                if force or (fire_at is not None and now_dt >= fire_at):
+                    targets.append(ev)
+        else:
+            # Forced ON_SIGNUP manual send
+            targets = list(_matching_events_for_rule(store, rule)) if force else []
+
+        for ev in targets:
+            ev_key = str(ev["id"]) if ev else "none"
+            state_name = states_by_id.get(ev.get("stateId") if ev else rule.get("stateId"), "")
+            recipients = resolve_rule_recipients(store, rule, ev)
+            for rec in recipients:
+                if force:
+                    dedupe_key = f"manual:{rule['id']}:event:{ev_key}:to:{rec['email'].lower()}:{utc_now_iso()}"
+                else:
+                    dedupe_key = f"rule:{rule['id']}:event:{ev_key}:to:{rec['email'].lower()}"
+                if not force and store.has_email_delivery(dedupe_key):
+                    skipped_count += 1
+                    continue
+                subject, body = render_email_rule(
+                    rule.get("subject", ""),
+                    rule.get("body", ""),
+                    {
+                        "recipientName": rec["name"],
+                        "recipientEmail": rec["email"],
+                        "recipientRole": rec["role"],
+                        "event": ev or {},
+                        "stateName": state_name,
+                        "slots": rec.get("slots", []),
+                    },
+                )
+                entry = _send_and_record(store, rule, rec, ev, subject, body, dedupe_key)
+                deliveries.append(entry)
+                sent_count += 1
+                if entry.get("delivered"):
+                    delivered_count += 1
+
+    return {
+        "processedRules": processed_rules,
+        "sentCount": sent_count,
+        "deliveredCount": delivered_count,
+        "skippedCount": skipped_count,
+        "deliveries": deliveries,
+    }
+
+
+def dispatch_signup_email_rules(
+    store: JsonStore,
+    signup_user: dict[str, Any],
+    signup_role: str,
+    slots: list[dict[str, Any]],
+    event: Optional[dict[str, Any]] = None,
+    session: Optional[dict[str, Any]] = None,
+) -> list[dict[str, Any]]:
+    """Fire matching enabled ON_SIGNUP rules for a judge or student signup."""
+    norm_role = "STUDENT" if signup_role == "COMPETITOR" else signup_role
+    ev_id = event.get("id") if event else (session.get("eventId") if session else None)
+    st_id = event.get("stateId") if event else (session.get("stateId") if session else None)
+    state_obj = store.get_state(st_id) if st_id is not None else None
+    state_name = state_obj.get("name", "") if state_obj else ""
+
+    recorded: list[dict[str, Any]] = []
+    for rule in store.list_email_rules():
+        if not rule.get("enabled", True) or rule.get("triggerType") != "ON_SIGNUP":
+            continue
+        scope = rule.get("scope") or "EVENT"
+        if scope == "STATE" and rule.get("stateId") != st_id:
+            continue
+        if scope == "EVENT" and rule.get("eventId") != ev_id:
+            continue
+
+        target_roles = set(rule.get("recipientRoles") or [])
+        base_ctx = {
+            "event": event or {},
+            "session": session or {},
+            "slots": slots,
+            "stateName": state_name,
+            "signupUserName": signup_user.get("name", ""),
+            "signupUserEmail": signup_user.get("email", ""),
+            "signupRole": norm_role,
+        }
+
+        sent_emails: set[str] = set()
+        if norm_role in target_roles and signup_user.get("email"):
+            rec = {
+                "email": signup_user["email"],
+                "name": signup_user.get("name") or signup_user["email"],
+                "role": norm_role,
+                "userId": signup_user.get("id"),
+                "slots": slots,
+            }
+            sent_emails.add(rec["email"].lower())
+            subject, body = render_email_rule(
+                rule.get("subject", ""),
+                rule.get("body", ""),
+                {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": norm_role},
+            )
+            dedupe_key = f"signup:{rule['id']}:event:{ev_id}:to:{rec['email'].lower()}:{utc_now_iso()}"
+            recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key))
+
+        if "ADMIN" in target_roles:
+            admins = [
+                u for u in store.list_users(state_id=st_id, include_super_admins=True)
+                if u.get("role") == "ADMIN" and u.get("email")
+            ]
+            for adm in admins:
+                adm_key = adm["email"].lower()
+                if adm_key in sent_emails:
+                    continue
+                sent_emails.add(adm_key)
+                rec = {
+                    "email": adm["email"],
+                    "name": adm.get("name") or adm["email"],
+                    "role": "ADMIN",
+                    "userId": adm.get("id"),
+                    "slots": slots,
+                }
+                subject, body = render_email_rule(
+                    rule.get("subject", ""),
+                    rule.get("body", ""),
+                    {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": "ADMIN"},
+                )
+                dedupe_key = f"signup:{rule['id']}:event:{ev_id}:admin:{adm_key}:{utc_now_iso()}"
+                recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key))
+
+    return recorded
+
+
+async def email_scheduler_loop(store: JsonStore, interval_seconds: int = 60) -> None:
+    """Background loop that periodically evaluates due scheduled email rules."""
+    while True:
+        try:
+            process_due_email_rules(store)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Email scheduler tick failed: %s", exc)
+        await asyncio.sleep(interval_seconds)

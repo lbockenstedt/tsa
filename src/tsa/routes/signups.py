@@ -13,6 +13,7 @@ from tsa.services.notifications import (
     send_judge_approval_request,
     send_judge_authorization_decision,
 )
+from tsa.services.email_scheduler import dispatch_signup_email_rules
 from tsa.routes.sessions import active_judge_holds
 from tsa.utils.csv_export import to_csv
 
@@ -308,6 +309,12 @@ async def batch_create_judge_signups(
             succeeded_slots,
             state_id=email_state_id,
         )
+        slots_by_event: dict[Any, list[dict]] = {}
+        for slot_item in succeeded_slots:
+            slots_by_event.setdefault(slot_item.get("eventId"), []).append(slot_item)
+        for ev_id, ev_slots in slots_by_event.items():
+            ev_obj = store.get_event(int(ev_id)) if ev_id is not None else None
+            dispatch_signup_email_rules(store, latest_user, "JUDGE", ev_slots, event=ev_obj)
         email_sent = True
 
     if not signups and failed:
@@ -346,6 +353,8 @@ async def create_signup(
             [slot_info],
             state_id=slot_info.get("stateId"),
         )
+        ev_obj = store.get_event(int(slot_info["eventId"])) if slot_info.get("eventId") is not None else None
+        dispatch_signup_email_rules(store, db_user, "JUDGE", [slot_info], event=ev_obj)
         return signup
 
     with store.transaction():
@@ -412,6 +421,20 @@ async def create_signup(
         session["signups"] = session.get("signups", []) + [signup]
         store.save_session(session)
         send_signup_confirmation(db_user["email"], db_user["name"], session["name"], body.role, store=store)
+        state_obj = store.get_state(session["stateId"]) if session.get("stateId") is not None else None
+        student_slot_info = {
+            "stateId": session.get("stateId"),
+            "stateName": state_obj.get("name", "") if state_obj else "",
+            "eventId": session.get("eventId"),
+            "eventName": (event or {}).get("name", ""),
+            "sessionId": session["id"],
+            "sessionName": session.get("name", ""),
+            "startsAt": slot.get("startsAt", ""),
+            "endsAt": slot.get("endsAt", ""),
+            "room": slot.get("room", ""),
+            "location": session.get("location") or (event or {}).get("location", ""),
+        }
+        dispatch_signup_email_rules(store, db_user, "STUDENT", [student_slot_info], event=event, session=session)
         if cookie_needs_refresh:
             set_session_cookie(response, db_user)
         return signup

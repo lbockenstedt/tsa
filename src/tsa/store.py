@@ -129,6 +129,7 @@ class JsonStore:
                 except (IndexError, ValueError):
                     pass
         self.delete_state_email_template(state_id)
+        self.delete_state_email_rules(state_id)
         state_file.unlink()
         shutil.rmtree(event_dir, ignore_errors=True)
         shutil.rmtree(sessions_state_dir, ignore_errors=True)
@@ -180,6 +181,7 @@ class JsonStore:
                         except (IndexError, ValueError):
                             pass
                 self._remove_doc_list_and_blobs(self._event_docs_path(event_id))
+                self.delete_event_email_rules(event_id)
                 event_file.unlink()
                 shutil.rmtree(sessions_event_dir, ignore_errors=True)
                 return True
@@ -462,6 +464,125 @@ class JsonStore:
             data["states"] = states_map
             self._write_json(self.data_dir / "email_templates.json", data)
             return True
+
+    # ── Scheduled & Event Email Rules / Deliveries ────────────────────────
+
+    def list_email_rules(
+        self,
+        state_id: Optional[int] = None,
+        event_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return persisted email automation rules, optionally filtered by stateId/eventId."""
+        rules = self._read_json(self.data_dir / "email_rules.json", [])
+        if not isinstance(rules, list):
+            return []
+        if state_id is not None:
+            rules = [r for r in rules if r.get("stateId") == state_id]
+        if event_id is not None:
+            rules = [r for r in rules if r.get("eventId") == event_id]
+        return sorted(rules, key=lambda r: int(r.get("id") or 0))
+
+    def get_email_rule(self, rule_id: int) -> Optional[Dict[str, Any]]:
+        """Return a single email automation rule by ID."""
+        for rule in self.list_email_rules():
+            if rule.get("id") == rule_id:
+                return rule
+        return None
+
+    def save_email_rule(self, rule: Dict[str, Any]) -> Dict[str, Any]:
+        """Create or update an email automation rule encrypted at rest."""
+        with self.transaction():
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if not isinstance(rules, list):
+                rules = []
+            now_iso = utc_now_iso()
+            entry = dict(rule)
+            if not entry.get("id"):
+                entry["id"] = self.next_id("email_rule")
+                entry.setdefault("createdAt", now_iso)
+            else:
+                existing = next((r for r in rules if r.get("id") == entry["id"]), None)
+                entry.setdefault("createdAt", existing.get("createdAt", now_iso) if existing else now_iso)
+            entry["updatedAt"] = now_iso
+            rules = [r for r in rules if r.get("id") != entry["id"]]
+            rules.append(entry)
+            self._write_json(self.data_dir / "email_rules.json", rules)
+            return entry
+
+    def delete_email_rule(self, rule_id: int) -> bool:
+        """Delete an email automation rule by ID."""
+        with self.transaction():
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if not isinstance(rules, list):
+                return False
+            filtered = [r for r in rules if r.get("id") != rule_id]
+            if len(filtered) == len(rules):
+                return False
+            self._write_json(self.data_dir / "email_rules.json", filtered)
+            return True
+
+    def delete_state_email_rules(self, state_id: int) -> int:
+        """Remove all STATE/EVENT email rules belonging to a deleted state."""
+        with self.transaction():
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if not isinstance(rules, list):
+                return 0
+            filtered = [r for r in rules if r.get("stateId") != state_id]
+            removed = len(rules) - len(filtered)
+            if removed:
+                self._write_json(self.data_dir / "email_rules.json", filtered)
+            return removed
+
+    def delete_event_email_rules(self, event_id: int) -> int:
+        """Remove all EVENT-scoped email rules belonging to a deleted event."""
+        with self.transaction():
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if not isinstance(rules, list):
+                return 0
+            filtered = [r for r in rules if not (r.get("scope") == "EVENT" and r.get("eventId") == event_id)]
+            removed = len(rules) - len(filtered)
+            if removed:
+                self._write_json(self.data_dir / "email_rules.json", filtered)
+            return removed
+
+    def list_email_deliveries(
+        self,
+        rule_id: Optional[int] = None,
+        state_id: Optional[int] = None,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """Return recent email automation delivery entries (newest first)."""
+        items = self._read_json(self.data_dir / "email_deliveries.json", [])
+        if not isinstance(items, list):
+            return []
+        if rule_id is not None:
+            items = [d for d in items if d.get("ruleId") == rule_id]
+        if state_id is not None:
+            items = [d for d in items if d.get("stateId") == state_id]
+        return list(reversed(items))[:limit]
+
+    def has_email_delivery(self, dedupe_key: str) -> bool:
+        """Return True if an automated delivery with dedupe_key was already recorded."""
+        items = self._read_json(self.data_dir / "email_deliveries.json", [])
+        if not isinstance(items, list):
+            return False
+        return any(d.get("dedupeKey") == dedupe_key for d in items)
+
+    def record_email_delivery(self, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Record a sent automated email delivery (capped at 2000 newest entries)."""
+        with self.transaction():
+            items = self._read_json(self.data_dir / "email_deliveries.json", [])
+            if not isinstance(items, list):
+                items = []
+            record = dict(entry)
+            if not record.get("id"):
+                record["id"] = self.next_id("email_delivery")
+            record.setdefault("sentAt", utc_now_iso())
+            items.append(record)
+            if len(items) > 2000:
+                items = items[-2000:]
+            self._write_json(self.data_dir / "email_deliveries.json", items)
+            return record
 
     # ── Event & Session Document Repository ───────────────────────────────
 

@@ -1,0 +1,400 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from tsa.auth import assert_state_access, is_super_admin, require_role
+from tsa.services.email_scheduler import (
+    EMAIL_RULE_PLACEHOLDERS,
+    process_due_email_rules,
+    render_email_rule,
+)
+from tsa.services.notifications import is_smtp_configured, send_mail
+from tsa.store import JsonStore
+
+router = APIRouter(prefix="/api/admin/email-rules", tags=["email-rules"])
+
+
+class EmailRuleCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    enabled: bool = True
+    scope: Literal["GLOBAL", "STATE", "EVENT"] = "EVENT"
+    stateId: Optional[int] = None
+    eventId: Optional[int] = None
+    recipientRoles: List[Literal["JUDGE", "STUDENT", "ADMIN"]] = Field(..., min_length=1)
+    recipientScope: Literal["EVENT_SIGNUPS", "STATE_USERS"] = "EVENT_SIGNUPS"
+    triggerType: Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP"] = "RELATIVE_TO_EVENT"
+    offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
+    offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
+    offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
+    referencePoint: Optional[Literal["EVENT_START", "EVENT_END"]] = None
+    scheduledAt: Optional[str] = None
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=20000)
+
+
+class EmailRuleUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    enabled: Optional[bool] = None
+    scope: Optional[Literal["GLOBAL", "STATE", "EVENT"]] = None
+    stateId: Optional[int] = None
+    eventId: Optional[int] = None
+    recipientRoles: Optional[List[Literal["JUDGE", "STUDENT", "ADMIN"]]] = Field(default=None, min_length=1)
+    recipientScope: Optional[Literal["EVENT_SIGNUPS", "STATE_USERS"]] = None
+    triggerType: Optional[Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP"]] = None
+    offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
+    offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
+    offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
+    referencePoint: Optional[Literal["EVENT_START", "EVENT_END"]] = None
+    scheduledAt: Optional[str] = None
+    subject: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    body: Optional[str] = Field(default=None, min_length=1, max_length=20000)
+
+
+class EmailRulePreviewIn(BaseModel):
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=20000)
+    eventId: Optional[int] = None
+    stateId: Optional[int] = None
+    recipientRole: Literal["JUDGE", "STUDENT", "ADMIN"] = "JUDGE"
+
+
+class EmailRuleTestIn(BaseModel):
+    toEmail: Optional[str] = None
+    eventId: Optional[int] = None
+
+
+def _assert_rule_access(admin: Dict[str, Any], rule: Dict[str, Any]) -> None:
+    if rule.get("scope") == "GLOBAL":
+        if not is_super_admin(admin):
+            raise HTTPException(403, "Only super admins can manage global email rules")
+        return
+    assert_state_access(admin, rule.get("stateId"))
+
+
+def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: Dict[str, Any]) -> Dict[str, Any]:
+    data = dict(raw)
+    data["name"] = str(data.get("name") or "").strip()
+    data["subject"] = str(data.get("subject") or "").strip()
+    data["body"] = str(data.get("body") or "")
+    if not data["name"] or not data["subject"] or not data["body"].strip():
+        raise HTTPException(400, "Name, subject, and body are required")
+
+    roles: list[str] = []
+    for role in data.get("recipientRoles") or []:
+        if role not in roles:
+            roles.append(role)
+    if not roles:
+        raise HTTPException(400, "At least one recipient role must be selected")
+    data["recipientRoles"] = roles
+
+    scope = data.get("scope") or "EVENT"
+    if scope == "GLOBAL":
+        if not is_super_admin(admin):
+            raise HTTPException(403, "Only super admins can manage global email rules")
+        data["stateId"] = None
+        data["eventId"] = None
+    elif scope == "STATE":
+        target_state_id = data.get("stateId")
+        if target_state_id is None and not is_super_admin(admin):
+            target_state_id = admin.get("stateId")
+        if target_state_id is None:
+            raise HTTPException(400, "stateId is required for STATE scope")
+        assert_state_access(admin, int(target_state_id))
+        if not store.get_state(int(target_state_id)):
+            raise HTTPException(404, "State not found")
+        data["stateId"] = int(target_state_id)
+        data["eventId"] = None
+    elif scope == "EVENT":
+        event_id = data.get("eventId")
+        if event_id is None:
+            raise HTTPException(400, "eventId is required for EVENT scope")
+        ev = store.get_event(int(event_id))
+        if not ev:
+            raise HTTPException(404, "Event not found")
+        assert_state_access(admin, ev["stateId"])
+        data["eventId"] = ev["id"]
+        data["stateId"] = ev["stateId"]
+    else:
+        raise HTTPException(400, "Invalid rule scope")
+
+    trigger = data.get("triggerType") or "RELATIVE_TO_EVENT"
+    if trigger == "RELATIVE_TO_EVENT":
+        offset_val = data.get("offsetValue")
+        if offset_val is None or int(offset_val) < 0:
+            raise HTTPException(400, "offsetValue (>= 0) is required for relative event schedules")
+        data["offsetValue"] = int(offset_val)
+        data["offsetUnit"] = data.get("offsetUnit") or "DAYS"
+        data["offsetDirection"] = data.get("offsetDirection") or "BEFORE"
+        data["referencePoint"] = data.get("referencePoint") or "EVENT_START"
+        data["scheduledAt"] = None
+    elif trigger == "SPECIFIC_DATE":
+        raw_dt = str(data.get("scheduledAt") or "").strip()
+        if not raw_dt:
+            raise HTTPException(400, "scheduledAt is required for specific-date schedules")
+        try:
+            parsed = datetime.fromisoformat(raw_dt.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(400, "scheduledAt must be a valid ISO-8601 datetime") from exc
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        data["scheduledAt"] = parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        data["offsetValue"] = None
+        data["offsetUnit"] = None
+        data["offsetDirection"] = None
+        data["referencePoint"] = None
+    elif trigger == "ON_SIGNUP":
+        data["offsetValue"] = None
+        data["offsetUnit"] = None
+        data["offsetDirection"] = None
+        data["referencePoint"] = None
+        data["scheduledAt"] = None
+    else:
+        raise HTTPException(400, "Invalid triggerType")
+
+    data["enabled"] = bool(data.get("enabled", True))
+    data["recipientScope"] = data.get("recipientScope") or "EVENT_SIGNUPS"
+    data["updatedBy"] = admin.get("email", "admin")
+    return data
+
+
+def _enrich_rule(rule: Dict[str, Any], events_by_id: Dict[int, Dict[str, Any]], states_by_id: Dict[int, str]) -> Dict[str, Any]:
+    ev = events_by_id.get(rule.get("eventId")) if rule.get("eventId") is not None else None
+    st_name = states_by_id.get(rule.get("stateId"), "") if rule.get("stateId") is not None else ""
+    return {
+        **rule,
+        "eventName": ev.get("name", "") if ev else "",
+        "stateName": st_name,
+    }
+
+
+def _sample_context(
+    store: JsonStore,
+    admin: Dict[str, Any],
+    event_id: Optional[int],
+    state_id: Optional[int],
+    recipient_role: str = "JUDGE",
+) -> Dict[str, Any]:
+    ev: Dict[str, Any] = {}
+    if event_id is not None:
+        found = store.get_event(event_id)
+        if not found:
+            raise HTTPException(404, "Event not found")
+        assert_state_access(admin, found["stateId"])
+        ev = found
+    elif state_id is not None:
+        assert_state_access(admin, state_id)
+        ev_list = store.list_events(state_id=state_id)
+        if ev_list:
+            ev = ev_list[0]
+    if not ev:
+        ev = {
+            "name": "Kansas State Conference",
+            "level": "STATE",
+            "description": "Annual statewide TSA competition and leadership conference",
+            "details": "Check-in opens at 8:00 AM in the Main Lobby. Parking is available in Lot B.",
+            "location": "Wichita Convention Center",
+            "startsAt": "2027-04-15T09:00:00Z",
+            "endsAt": "2027-04-16T17:00:00Z",
+            "stateId": state_id,
+        }
+    resolved_state_id = ev.get("stateId") if ev.get("stateId") is not None else state_id
+    state_obj = store.get_state(resolved_state_id) if resolved_state_id is not None else None
+    state_name = state_obj.get("name", "") if state_obj else "Kansas"
+    return {
+        "recipientName": admin.get("name") or "Alex Rivera",
+        "recipientEmail": admin.get("email") or "recipient@example.org",
+        "recipientRole": recipient_role,
+        "event": ev,
+        "session": {
+            "name": "Software Development",
+            "description": "Team software design and presentation",
+            "details": "Bring a charged laptop and 3 printed copies of your documentation.",
+            "location": "Room 204",
+        },
+        "stateName": state_name,
+        "slots": [
+            {
+                "eventName": ev.get("name", "TSA Event"),
+                "sessionName": "Software Development",
+                "startsAt": ev.get("startsAt", "2027-04-15T09:00:00Z"),
+                "endsAt": ev.get("endsAt", "2027-04-15T11:00:00Z"),
+                "room": "Room 204",
+                "location": ev.get("location", "Main Hall"),
+                "stateName": state_name,
+            }
+        ],
+        "signupUserName": "Taylor Jordan",
+        "signupUserEmail": "taylor.jordan@example.org",
+        "signupRole": recipient_role if recipient_role in ("JUDGE", "STUDENT") else "JUDGE",
+    }
+
+
+@router.get("", response_model=Dict[str, Any])
+async def list_email_rules(
+    request: Request,
+    stateId: Optional[int] = Query(None),
+    eventId: Optional[int] = Query(None),
+    triggerType: Optional[str] = Query(None),
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    if not is_super_admin(admin):
+        if stateId is not None and stateId != admin.get("stateId"):
+            raise HTTPException(403, "Access denied: resource belongs to another state")
+        effective_state_id = admin.get("stateId")
+    else:
+        effective_state_id = stateId
+
+    rules = store.list_email_rules(state_id=effective_state_id, event_id=eventId)
+    if triggerType:
+        rules = [r for r in rules if r.get("triggerType") == triggerType]
+
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    return {
+        "rules": [_enrich_rule(r, events_by_id, states_by_id) for r in rules],
+        "placeholders": EMAIL_RULE_PLACEHOLDERS,
+        "smtpConfigured": is_smtp_configured(store),
+    }
+
+
+@router.post("", status_code=201, response_model=Dict[str, Any])
+async def create_email_rule(
+    request: Request,
+    body: EmailRuleCreateIn,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    normalized = _validate_and_normalize_rule(store, admin, body.model_dump())
+    saved = store.save_email_rule(normalized)
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    return _enrich_rule(saved, events_by_id, states_by_id)
+
+
+@router.patch("/{rule_id}", response_model=Dict[str, Any])
+async def update_email_rule(
+    request: Request,
+    rule_id: int,
+    body: EmailRuleUpdateIn,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    existing = store.get_email_rule(rule_id)
+    if not existing:
+        raise HTTPException(404, "Email rule not found")
+    _assert_rule_access(admin, existing)
+
+    merged = {**existing, **body.model_dump(exclude_unset=True), "id": rule_id}
+    normalized = _validate_and_normalize_rule(store, admin, merged)
+    saved = store.save_email_rule(normalized)
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    return _enrich_rule(saved, events_by_id, states_by_id)
+
+
+@router.delete("/{rule_id}", status_code=204)
+async def delete_email_rule(
+    request: Request,
+    rule_id: int,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    existing = store.get_email_rule(rule_id)
+    if not existing:
+        raise HTTPException(404, "Email rule not found")
+    _assert_rule_access(admin, existing)
+    store.delete_email_rule(rule_id)
+    return None
+
+
+@router.post("/preview", response_model=Dict[str, Any])
+async def preview_email_rule(
+    request: Request,
+    body: EmailRulePreviewIn,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target_state_id = body.stateId if is_super_admin(admin) else admin.get("stateId")
+    ctx = _sample_context(store, admin, body.eventId, target_state_id, body.recipientRole)
+    subject, rendered_body = render_email_rule(body.subject, body.body, ctx)
+    return {"subject": subject, "body": rendered_body}
+
+
+@router.post("/{rule_id}/test", response_model=Dict[str, Any])
+async def send_test_email_rule(
+    request: Request,
+    rule_id: int,
+    body: EmailRuleTestIn,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    rule = store.get_email_rule(rule_id)
+    if not rule:
+        raise HTTPException(404, "Email rule not found")
+    _assert_rule_access(admin, rule)
+
+    to_email = (body.toEmail or admin.get("email") or "").strip()
+    if not to_email or "@" not in to_email:
+        raise HTTPException(400, "A valid recipient email address is required")
+
+    ev_id = body.eventId if body.eventId is not None else rule.get("eventId")
+    roles = rule.get("recipientRoles") or ["JUDGE"]
+    ctx = _sample_context(store, admin, ev_id, rule.get("stateId"), roles[0])
+    ctx["recipientEmail"] = to_email
+    subject, rendered_body = render_email_rule(rule.get("subject", ""), rule.get("body", ""), ctx)
+    delivered = send_mail(to_email, subject, rendered_body, store=store)
+    return {
+        "ok": True,
+        "to": to_email,
+        "delivered": delivered,
+        "smtpConfigured": is_smtp_configured(store),
+        "subject": subject,
+        "body": rendered_body,
+    }
+
+
+@router.post("/{rule_id}/send-now", response_model=Dict[str, Any])
+async def send_email_rule_now(
+    request: Request,
+    rule_id: int,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    rule = store.get_email_rule(rule_id)
+    if not rule:
+        raise HTTPException(404, "Email rule not found")
+    _assert_rule_access(admin, rule)
+    return process_due_email_rules(store, rule_id=rule_id, force=True)
+
+
+@router.post("/run-due", response_model=Dict[str, Any])
+async def run_due_email_rules(
+    request: Request,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target_state_id = None if is_super_admin(admin) else admin.get("stateId")
+    return process_due_email_rules(store, state_id=target_state_id)
+
+
+@router.get("/deliveries", response_model=Dict[str, Any])
+async def list_email_deliveries(
+    request: Request,
+    ruleId: Optional[int] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    if ruleId is not None:
+        rule = store.get_email_rule(ruleId)
+        if not rule:
+            raise HTTPException(404, "Email rule not found")
+        _assert_rule_access(admin, rule)
+    target_state_id = None if is_super_admin(admin) else admin.get("stateId")
+    deliveries = store.list_email_deliveries(rule_id=ruleId, state_id=target_state_id, limit=limit)
+    return {"deliveries": deliveries}
