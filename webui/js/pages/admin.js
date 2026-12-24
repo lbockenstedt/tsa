@@ -132,7 +132,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     <ul id="pending-judge-approvals">
       ${users.filter(u => u.judgeRequested).map(u => `
         <li>
-          <span>${esc(u.name)} (${esc(u.email)})</span>
+          <span><a href="#/admin/users/${u.id}"><strong>${esc(u.name)}</strong></a> (${esc(u.email)})</span>
           <div class="actions-right">
             <button type="button" class="btn-small" data-approve-user="${u.id}">Approve as Judge</button>
             <button type="button" class="btn-small danger" data-reject-user="${u.id}">Reject</button>
@@ -155,7 +155,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
       <tbody>
         ${users.map(u => `
           <tr>
-            <td>${esc(u.name)}</td>
+            <td><a href="#/admin/users/${u.id}"><strong>${esc(u.name)}</strong></a></td>
             <td>${esc(u.email)}</td>
             <td>${esc(u.stateName)}</td>
             <td>${esc(u.chapter)}</td>
@@ -168,6 +168,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
               </select>
             </td>
             <td class="actions-col">
+              <a class="btn btn-small secondary" href="#/admin/users/${u.id}">Details</a>
               <button type="button" class="btn-small danger" data-delete-user="${u.id}">Delete</button>
             </td>
           </tr>

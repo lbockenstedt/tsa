@@ -73,9 +73,17 @@ export function renderRegister(container, { onAuth, navigate }) {
               <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
             </select>
           </div>
+          <div class="form-group span-full">
+            <label for="heardFrom">Where did you hear about us? (optional)</label>
+            <input type="text" id="heardFrom" name="heardFrom" placeholder="e.g. Chapter advisor, colleague, website...">
+          </div>
         </div>
         <div id="judgeNote" class="note" style="display: none;">
-          <p>Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
+          <div class="checklist-grid">
+            <label><input type="checkbox" id="reg-returning-judge"> Returning Judge</label>
+            <label><input type="checkbox" id="reg-has-laptop"> I have a laptop</label>
+          </div>
+          <p class="subtle" style="margin:0.25rem 0 0;">Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
         </div>
         <div id="error" class="error" style="display:none;"></div>
         <div class="actions-right">
@@ -128,7 +136,17 @@ export function renderRegister(container, { onAuth, navigate }) {
     }
 
     try {
-      const user = await apiPost('/auth/register', { email, password, name, requestJudge: role === 'JUDGE', chapter: chapter || undefined, phone: phoneVal || undefined });
+      const user = await apiPost('/auth/register', {
+        email,
+        password,
+        name,
+        requestJudge: role === 'JUDGE',
+        chapter: chapter || undefined,
+        phone: phoneVal || undefined,
+        heardFrom: (document.getElementById('heardFrom')?.value || '').trim() || undefined,
+        returningJudge: role === 'JUDGE' && Boolean(document.getElementById('reg-returning-judge')?.checked),
+        hasLaptop: role === 'JUDGE' && Boolean(document.getElementById('reg-has-laptop')?.checked),
+      });
       onAuth(user);
       navigate('/events');
     } catch (error) {

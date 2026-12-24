@@ -258,7 +258,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     <tbody>
                         ${signups.map(s => `
                             <tr>
-                                <td>${esc(s.user?.name || s.userId || '—')}</td>
+                                <td>${s.userId ? `<a href="#/admin/users/${s.userId}"><strong>${esc(s.user?.name || s.userId || '—')}</strong></a>` : esc(s.user?.name || '—')}</td>
                                 <td>${esc(s.phone || s.user?.phone || '—')}</td>
                                 <td>${esc(s.role)}</td>
                                 <td>${s.approved ? '<span class="badge badge-ok">Approved</span>' : '<span class="badge badge-pending">Pending</span>'}</td>
@@ -318,9 +318,9 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                             <tr>
                                 <td>${esc(a.timeSlot?.room || '—')}</td>
                                 <td>${fmtDate(a.timeSlot?.startsAt)} – ${fmtDate(a.timeSlot?.endsAt)}</td>
-                                <td>${esc(a.teamName || a.user?.name || '—')}</td>
-                                <td>${esc(a.chapter || '—')}</td>
-                                <td>${esc(a.judgeUser?.name || (a.judgeUserId ? '' : 'Unassigned'))}</td>
+                                <td>${isAdmin && (a.competitorUserId || a.signup?.userId) ? `<a href="#/admin/users/${a.competitorUserId || a.signup?.userId}">${esc(a.signup?.teamName || a.competitor?.name || a.teamName || a.user?.name || '—')}</a>` : esc(a.signup?.teamName || a.competitor?.name || a.teamName || a.user?.name || '—')}</td>
+                                <td>${esc(a.signup?.chapter || a.chapter || '—')}</td>
+                                <td>${isAdmin && a.judgeUserId ? `<a href="#/admin/users/${a.judgeUserId}">${esc(a.judge?.name || a.judgeUser?.name || 'Judge')}</a>` : esc(a.judge?.name || a.judgeUser?.name || (a.judgeUserId ? '' : 'Unassigned'))}</td>
                                 ${isAdmin ? `
                                     <td>
                                         <select data-aid="${a.id}">

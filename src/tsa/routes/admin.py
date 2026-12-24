@@ -29,14 +29,44 @@ from tsa.services.notifications import (
 from tsa.services.updater import get_update_status as fetch_update_status, trigger_update as run_trigger_update
 from tsa.services.sample_data import get_sample_data_status, load_sample_data, purge_sample_data
 import copy
+import re
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
+
+
+def _split_name(full_name: str) -> tuple[str, str]:
+    parts = str(full_name or "").strip().split(None, 1)
+    if not parts:
+        return "", ""
+    if len(parts) == 1:
+        return parts[0], ""
+    return parts[0], parts[1]
+
+
+def _user_profile_fields(u: dict) -> dict:
+    derived_first, derived_last = _split_name(u.get("name", ""))
+    return {
+        "firstName": u.get("firstName") if u.get("firstName") is not None else derived_first,
+        "lastName": u.get("lastName") if u.get("lastName") is not None else derived_last,
+        "phone": u.get("phone") or "",
+        "heardFrom": u.get("heardFrom") or "",
+        "returningJudge": bool(u.get("returningJudge", False)),
+        "initialEmailConfirmation": bool(u.get("initialEmailConfirmation", False)),
+        "hasLaptop": bool(u.get("hasLaptop", False)),
+        "finalConfirmation": bool(u.get("finalConfirmation", False)),
+        "judgingComplete": bool(u.get("judgingComplete", False)),
+        "generalNotes": u.get("generalNotes") or "",
+    }
+
 
 def _user_summary(u: dict, state_map: dict[int, str]) -> dict:
     return {
         "id": u["id"],
         "email": u["email"],
         "name": u["name"],
+        **_user_profile_fields(u),
         "role": u["role"],
         "stateId": u.get("stateId"),
         "stateName": state_map.get(u.get("stateId")),
@@ -58,6 +88,22 @@ class AdminCreateUserIn(BaseModel):
 
 class RoleIn(BaseModel):
     role: Literal["ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"]
+
+
+class AdminUpdateUserIn(BaseModel):
+    firstName: Optional[str] = Field(default=None, max_length=120)
+    lastName: Optional[str] = Field(default=None, max_length=120)
+    name: Optional[str] = Field(default=None, max_length=240)
+    email: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    heardFrom: Optional[str] = Field(default=None, max_length=300)
+    chapter: Optional[str] = Field(default=None, max_length=200)
+    returningJudge: Optional[bool] = None
+    initialEmailConfirmation: Optional[bool] = None
+    hasLaptop: Optional[bool] = None
+    finalConfirmation: Optional[bool] = None
+    judgingComplete: Optional[bool] = None
+    generalNotes: Optional[str] = Field(default=None, max_length=10000)
 
 class VaultConfigIn(BaseModel):
     provider: Literal["none", "azure", "oci"]
@@ -165,15 +211,26 @@ async def create_user(
     if store.find_user_by_email(body.email):
         raise HTTPException(409, "Email already registered")
     password_hash = hash_password(body.password) if body.password else ""
+    first_name, last_name = _split_name(body.name)
     user = {
         "id": store.next_id("user"),
         "email": body.email.strip().lower(),
         "passwordHash": password_hash,
         "name": body.name,
+        "firstName": first_name,
+        "lastName": last_name,
         "role": body.role,
         "stateId": body.stateId,
         "judgeRequested": False,
         "chapter": body.chapter,
+        "phone": None,
+        "heardFrom": "",
+        "returningJudge": False,
+        "initialEmailConfirmation": False,
+        "hasLaptop": False,
+        "finalConfirmation": False,
+        "judgingComplete": False,
+        "generalNotes": "",
         "createdAt": utc_now_iso(),
     }
     vault_ref = body.vaultPasswordSecret or body.vaultSecretRef
@@ -230,6 +287,122 @@ async def reject_judge(
     send_judge_authorization_decision(target["email"], target["name"], approved=False, store=store)
     state_map = {s["id"]: s["name"] for s in store.list_states()}
     return _user_summary(target, state_map)
+
+def _collect_user_signups(store: JsonStore, target: dict) -> list[dict[str, Any]]:
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    signups: list[dict[str, Any]] = []
+    for sess in store.list_sessions(state_id=target.get("stateId")):
+        slots_by_id = {sl["id"]: sl for sl in sess.get("timeSlots", [])}
+        ev = events_by_id.get(sess.get("eventId"), {})
+        for su in sess.get("signups", []):
+            if su.get("userId") != target["id"]:
+                continue
+            slot = slots_by_id.get(su.get("timeSlotId"), {})
+            signups.append({
+                "id": su.get("id"),
+                "sessionId": sess.get("id"),
+                "sessionName": sess.get("name", ""),
+                "eventId": sess.get("eventId"),
+                "eventName": ev.get("name", ""),
+                "role": su.get("role", ""),
+                "approved": bool(su.get("approved")),
+                "startsAt": slot.get("startsAt", sess.get("startsAt", "")),
+                "endsAt": slot.get("endsAt", sess.get("endsAt", "")),
+                "room": slot.get("room", ""),
+                "teamName": su.get("teamName") or "",
+                "chapter": su.get("chapter") or "",
+            })
+    return signups
+
+
+@router.get("/users/{user_id}", response_model=Dict[str, Any])
+async def get_user_detail(
+    request: Request,
+    user_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target = store.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.get("stateId") is None and not is_super_admin(admin):
+        raise HTTPException(403, "Only super admins can view global admin accounts")
+    assert_state_access(admin, target.get("stateId"))
+    state_map = {s["id"]: s["name"] for s in store.list_states()}
+    return {**_user_summary(target, state_map), "signups": _collect_user_signups(store, target)}
+
+
+@router.patch("/users/{user_id}", response_model=Dict[str, Any])
+async def update_user_detail(
+    request: Request,
+    user_id: int,
+    body: AdminUpdateUserIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target = store.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target.get("stateId") is None and not is_super_admin(admin):
+        raise HTTPException(403, "Only super admins can update global admin accounts")
+    assert_state_access(admin, target.get("stateId"))
+    if target.get("role") == "ADMIN" and not is_super_admin(admin) and target["id"] != admin["id"]:
+        raise HTTPException(403, "State admins cannot edit other admin accounts")
+
+    updates = body.model_dump(exclude_unset=True)
+    if "email" in updates:
+        cleaned_email = str(updates["email"] or "").strip().lower()
+        if "@" not in cleaned_email or "." not in cleaned_email.split("@", 1)[1]:
+            raise HTTPException(400, "Invalid email format")
+        existing = store.find_user_by_email(cleaned_email)
+        if existing and existing["id"] != target["id"]:
+            raise HTTPException(409, "Email already registered")
+        target["email"] = cleaned_email
+
+    if "phone" in updates:
+        cleaned_phone = str(updates["phone"] or "").strip()
+        if cleaned_phone and not PHONE_RE.match(cleaned_phone):
+            raise HTTPException(400, "Phone number must be formatted as 555-444-1234")
+        target["phone"] = cleaned_phone or None
+
+    if "firstName" in updates or "lastName" in updates:
+        cur_first, cur_last = _split_name(target.get("name", ""))
+        fn = str(updates["firstName"] if "firstName" in updates else (target.get("firstName") if target.get("firstName") is not None else cur_first)).strip()
+        ln = str(updates["lastName"] if "lastName" in updates else (target.get("lastName") if target.get("lastName") is not None else cur_last)).strip()
+        combined = " ".join(p for p in (fn, ln) if p).strip()
+        if not combined:
+            raise HTTPException(400, "Name cannot be empty")
+        target["firstName"] = fn
+        target["lastName"] = ln
+        target["name"] = combined
+    elif "name" in updates:
+        cleaned_name = str(updates["name"] or "").strip()
+        if not cleaned_name:
+            raise HTTPException(400, "Name cannot be empty")
+        target["name"] = cleaned_name
+        target["firstName"], target["lastName"] = _split_name(cleaned_name)
+
+    if "heardFrom" in updates:
+        target["heardFrom"] = str(updates["heardFrom"] or "").strip()
+    if "chapter" in updates:
+        target["chapter"] = str(updates["chapter"] or "").strip() or None
+    if "generalNotes" in updates:
+        target["generalNotes"] = str(updates["generalNotes"] or "")
+
+    for bool_field in (
+        "returningJudge",
+        "initialEmailConfirmation",
+        "hasLaptop",
+        "finalConfirmation",
+        "judgingComplete",
+    ):
+        if bool_field in updates and updates[bool_field] is not None:
+            target[bool_field] = bool(updates[bool_field])
+
+    store.save_user(target)
+    state_map = {s["id"]: s["name"] for s in store.list_states()}
+    return {**_user_summary(target, state_map), "signups": _collect_user_signups(store, target)}
+
 
 @router.patch("/users/{user_id}/role", response_model=Dict[str, Any])
 async def update_user_role(

@@ -53,6 +53,9 @@ class RegisterIn(BaseModel):
     role: str | None = None
     phone: str | None = None
     orgToken: str | None = None
+    heardFrom: str | None = None
+    returningJudge: bool = False
+    hasLaptop: bool = False
 
     @field_validator('email')
     @classmethod
@@ -95,11 +98,16 @@ async def register(request: Request, response: Response, body: RegisterIn):
             if not state:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid state")
         judge_requested = bool(body.requestJudge or body.role == "JUDGE")
+        name_parts = body.name.strip().split(None, 1)
+        first_name = name_parts[0] if name_parts else ""
+        last_name = name_parts[1] if len(name_parts) > 1 else ""
         user = {
             "id": store.next_id("user"),
             "email": email,
             "passwordHash": hash_password(body.password),
-            "name": body.name,
+            "name": body.name.strip(),
+            "firstName": first_name,
+            "lastName": last_name,
             "role": "JUDGE" if judge_requested else "COMPETITOR",
             "stateId": org["stateId"] if org else body.stateId,
             "judgeRequested": False,
@@ -107,6 +115,13 @@ async def register(request: Request, response: Response, body: RegisterIn):
             "organizationId": org["id"] if org else None,
             "organizationName": org["name"] if org else None,
             "phone": body.phone,
+            "heardFrom": (body.heardFrom or "").strip(),
+            "returningJudge": bool(body.returningJudge),
+            "initialEmailConfirmation": False,
+            "hasLaptop": bool(body.hasLaptop),
+            "finalConfirmation": False,
+            "judgingComplete": False,
+            "generalNotes": "",
             "createdAt": utc_now_iso()
         }
         store.save_user(user)

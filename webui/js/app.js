@@ -4,6 +4,7 @@ import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from '
 import { renderSessionDetail } from './pages/session_detail.js';
 import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
 import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations } from './pages/admin.js';
+import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 
 let currentUser = null;
@@ -159,6 +160,9 @@ function render() {
         run(() => renderAdminEventCreate(mainView, { user: currentUser, navigate }));
       } else if (path.startsWith('admin/session-new')) {
         run(() => renderAdminSessionCreate(mainView, { user: currentUser, navigate }));
+      } else if (path.startsWith('admin/users/')) {
+        const userId = path.slice('admin/users/'.length);
+        run(() => renderAdminUserDetail(mainView, { id: userId, user: currentUser, navigate }));
       } else if (path.startsWith('admin/users')) {
         run(() => renderAdminUsers(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/states')) {

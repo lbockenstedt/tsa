@@ -511,6 +511,11 @@ def dispatch_judge_signup_confirmation(
     }
     dedupe_key = f"signup:{active_rule['id']}:judge:{email.lower()}:{utc_now_iso()}"
     entry = _send_and_record(store, active_rule, rec, event, subject, body, dedupe_key)
+    if signup_user.get("id") is not None:
+        db_u = store.get_user(int(signup_user["id"]))
+        if db_u and not db_u.get("initialEmailConfirmation"):
+            db_u["initialEmailConfirmation"] = True
+            store.save_user(db_u)
     return {
         "sent": bool(entry.get("delivered")),
         "attempted": True,

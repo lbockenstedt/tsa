@@ -622,7 +622,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 sessionHtml += '<div class="judge-admin-signups">';
                 for (const js of slotJudges) {
                   sessionHtml += '<div class="judge-admin-signup-row">' +
-                    `<span>${esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''} ` +
+                    `<span>${js.userId ? `<a href="#/admin/users/${esc(String(js.userId))}"><strong>${esc(js.userName || js.userEmail)}</strong></a>` : esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''} ` +
                     `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span></span>` +
                     `<button type="button" class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
                     `data-deny-signup="${esc(String(js.id))}">Deny Approval</button>` +
@@ -840,8 +840,16 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <input type="text" id="modal-reg-chapter" value="${esc(orgInfo ? orgInfo.name : '')}"${orgInfo ? ' readonly' : ''}>
               ${orgInfo ? '<span class="hint">Auto-filled from your organization invite link.</span>' : ''}
             </div>
+            <div class="form-group">
+              <label for="modal-reg-heard-from">Where did you hear about us? (optional)</label>
+              <input type="text" id="modal-reg-heard-from" placeholder="e.g. Chapter advisor, colleague, email...">
+            </div>
+            <div class="checklist-grid">
+              <label><input type="checkbox" id="modal-reg-returning"> Returning Judge</label>
+              <label><input type="checkbox" id="modal-reg-laptop"> I have a laptop</label>
+            </div>
             <p class="subtle">Judges are automatically approved. An admin can review the schedule and deny approval if needed.</p>
-            <button type="submit" class="btn-primary">Create Account &amp; Sign Up</button>
+            <div class="actions-right"><button type="submit" class="btn-primary">Create Account &amp; Sign Up</button></div>
           </form>
         </div>
         <div id="judge-modal-error" class="error" style="display:none;"></div>
@@ -958,7 +966,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           requestJudge: true,
           orgToken: orgToken || undefined,
           chapter: (orgInfo ? orgInfo.name : backdrop.querySelector('#modal-reg-chapter').value) || undefined,
-          phone: regPhone
+          phone: regPhone,
+          heardFrom: (backdrop.querySelector('#modal-reg-heard-from')?.value || '').trim() || undefined,
+          returningJudge: Boolean(backdrop.querySelector('#modal-reg-returning')?.checked),
+          hasLaptop: Boolean(backdrop.querySelector('#modal-reg-laptop')?.checked),
         });
         await completeAuth(authedUser, regPhone);
       } catch (err) {
