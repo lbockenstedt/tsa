@@ -867,3 +867,21 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   margin: 0.85rem 0;
   border-left: 4px solid var(--tsa-blue);
 }
+.email-rule-form input[type="text"],
+.email-rule-form input[type="number"],
+.email-rule-form input[type="datetime-local"],
+.email-rule-form select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.email-composer-fields {
+  margin-top: 0.75rem;
+  width: 100%;
+}
+.email-body-textarea {
+  width: 100%;
+  min-height: 260px;
+  resize: both;
+  box-sizing: border-box;
+  line-height: 1.5;
+}

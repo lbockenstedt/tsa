@@ -455,3 +455,73 @@ def test_cleanup_on_event_and_state_delete(client: TestClient):
     assert client.delete(f"/api/states/{ks['stateId']}").status_code == 204
     rules_after_st = client.get("/api/admin/email-rules").json()["rules"]
     assert all(r["id"] != st_rule["id"] for r in rules_after_st)
+
+
+def test_unified_judge_signup_rule_sync_pause_and_delivery_log(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        "tsa.services.email_scheduler.send_mail",
+        lambda to, subject, text, store=None, smtp_override=None: sent.append((to, subject, text)) or True,
+    )
+
+    login_as(client, "admin@tsa.local", "password")
+    ks = _create_state_and_users(client, "Kansas", "KS")
+    start_dt = datetime.now(timezone.utc) + timedelta(days=6)
+    ev_id, sess_id, slot_id = _create_event_with_session(client, ks["stateId"], start_dt, start_dt + timedelta(hours=3), "KS Unified Conf")
+
+    # Built-in Global Judge Signup Confirmation appears automatically and cannot be deleted
+    super_rules = client.get("/api/admin/email-rules").json()["rules"]
+    builtin_global = next(r for r in super_rules if r.get("systemKey") == "judge_signup_global")
+    assert builtin_global["triggerType"] == "ON_SIGNUP"
+    assert builtin_global["recipientRoles"] == ["JUDGE"]
+    assert client.delete(f"/api/admin/email-rules/{builtin_global['id']}").status_code == 400
+
+    # State Admin sees it as inherited/read-only until customized
+    client.post("/api/auth/logout")
+    login_as(client, ks["adminEmail"], "password123")
+    ks_rules = client.get("/api/admin/email-rules").json()["rules"]
+    inherited = next(r for r in ks_rules if r.get("systemKey") == "judge_signup_global")
+    assert inherited["inherited"] is True
+    assert inherited["readOnly"] is True
+
+    # State Admin can test the inherited rule, then customize it for Kansas
+    assert client.post(f"/api/admin/email-rules/{inherited['id']}/test", json={"toEmail": ks["adminEmail"]}).status_code == 200
+    cust = client.post("/api/admin/email-rules/judge-signup/customize", json={})
+    assert cust.status_code == 200
+    ks_rule_id = cust.json()["id"]
+    assert cust.json()["systemKey"] == f"judge_signup_state_{ks['stateId']}"
+
+    upd = client.patch(
+        f"/api/admin/email-rules/{ks_rule_id}",
+        json={"subject": "Unified KS Welcome: {event_name}", "body": "Unified Body {judge_name} for {event_name}"},
+    )
+    assert upd.status_code == 200
+
+    # Judge signs up -> sends ONLY ONE combined email using the customized rule and logs it in deliveries
+    sent.clear()
+    client.post("/api/auth/logout")
+    login_as(client, ks["judge1Email"], "password123")
+    assert client.post(f"/api/sessions/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-8888"}).status_code == 201
+    assert len(sent) == 1
+    assert sent[0][1] == "Unified KS Welcome: KS Unified Conf"
+    assert "Unified Body KS Judge One" in sent[0][2]
+
+    login_as(client, ks["adminEmail"], "password123")
+    deliveries = client.get("/api/admin/email-rules/deliveries", params={"ruleId": ks_rule_id}).json()["deliveries"]
+    assert len(deliveries) == 1
+    assert deliveries[0]["recipientEmail"] == ks["judge1Email"]
+
+    # Pausing the override suppresses built-in confirmation email on signup
+    assert client.patch(f"/api/admin/email-rules/{ks_rule_id}", json={"enabled": False}).status_code == 200
+    sent.clear()
+    client.post("/api/auth/logout")
+    login_as(client, ks["judge2Email"], "password123")
+    res_j2 = client.post(f"/api/sessions/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-9999"})
+    assert res_j2.status_code == 201
+    assert len(sent) == 0
+
+    # Deleting the state override resets back to Global Default
+    login_as(client, ks["adminEmail"], "password123")
+    assert client.delete(f"/api/admin/email-rules/{ks_rule_id}").status_code == 204
+    ks_rules_after = client.get("/api/admin/email-rules").json()["rules"]
+    assert any(r.get("systemKey") == "judge_signup_global" and r.get("inherited") is True for r in ks_rules_after)

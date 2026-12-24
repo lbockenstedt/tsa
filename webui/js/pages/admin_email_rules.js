@@ -44,8 +44,11 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
 
     const rules = rulesRes.rules || [];
     const placeholders = rulesRes.placeholders || [];
+    const defaults = rulesRes.defaults || {};
+    const smtpConfigured = Boolean(rulesRes.smtpConfigured);
     const deliveries = deliveriesRes.deliveries || [];
     const editingRule = editingRuleId ? rules.find(r => r.id === editingRuleId) || null : null;
+    const isEditingBuiltinJudgeRule = Boolean(editingRule && String(editingRule.systemKey || '').startsWith('judge_signup_'));
 
     const defaultStateId = user.isSuperAdmin
       ? (editingRule?.stateId ?? states[0]?.id ?? '')
@@ -68,31 +71,48 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             </tr>
           </thead>
           <tbody>
-            ${rules.map(r => `
-              <tr>
-                <td>
-                  <strong>${esc(r.name)}</strong>
-                  <div class="doc-meta">${esc(r.subject)}</div>
-                </td>
-                <td>${esc(formatScopeLabel(r))}</td>
-                <td>
-                  <div>${(r.recipientRoles || []).map(role => `<span class="badge">${esc(role)}</span>`).join(' ')}</div>
-                  <div class="doc-meta">${r.recipientScope === 'STATE_USERS' ? 'All matching users in state' : 'Signed-up users'}</div>
-                </td>
-                <td>${esc(formatTriggerSummary(r))}</td>
-                <td>
-                  <button type="button" class="btn-small secondary" data-toggle-rule="${esc(String(r.id))}">
-                    ${r.enabled ? 'Enabled' : 'Paused'}
-                  </button>
-                </td>
-                <td class="doc-item-actions">
+            ${rules.map(r => {
+              const sysKey = String(r.systemKey || '');
+              const isBuiltin = sysKey.startsWith('judge_signup_');
+              const isGlobalBuiltin = sysKey === 'judge_signup_global';
+              const isStateBuiltin = sysKey.startsWith('judge_signup_state_');
+              const isReadOnly = Boolean(r.readOnly);
+              const badgeHtml = r.inherited
+                ? ' <span class="badge warn">Inherited from Global</span>'
+                : (isBuiltin ? ' <span class="badge">Built-in</span>' : '');
+              const actionsHtml = isReadOnly
+                ? `
+                  <button type="button" class="btn-small" data-customize-judge-rule>Customize for State</button>
+                  <button type="button" class="btn-small secondary" data-test-rule="${esc(String(r.id))}">Test</button>
+                `
+                : `
                   <button type="button" class="btn-small secondary" data-edit-rule="${esc(String(r.id))}">Edit</button>
                   <button type="button" class="btn-small secondary" data-test-rule="${esc(String(r.id))}">Test</button>
-                  <button type="button" class="btn-small" data-send-rule-now="${esc(String(r.id))}">Send Now</button>
-                  <button type="button" class="btn-small danger" data-delete-rule="${esc(String(r.id))}">Delete</button>
-                </td>
-              </tr>
-            `).join('')}
+                  ${!isBuiltin ? `<button type="button" class="btn-small" data-send-rule-now="${esc(String(r.id))}">Send Now</button>` : ''}
+                  ${!isGlobalBuiltin ? `<button type="button" class="btn-small danger" data-delete-rule="${esc(String(r.id))}">${isStateBuiltin ? 'Reset to Global' : 'Delete'}</button>` : ''}
+                `;
+              return `
+                <tr>
+                  <td>
+                    <strong>${esc(r.name)}</strong>${badgeHtml}
+                    <div class="doc-meta">${esc(r.subject)}</div>
+                  </td>
+                  <td>${esc(formatScopeLabel(r))}</td>
+                  <td>
+                    <div>${(r.recipientRoles || []).map(role => `<span class="badge">${esc(role)}</span>`).join(' ')}</div>
+                    <div class="doc-meta">${r.recipientScope === 'STATE_USERS' ? 'All matching users in state' : 'Signed-up users'}</div>
+                  </td>
+                  <td>${esc(formatTriggerSummary(r))}</td>
+                  <td>
+                    ${isReadOnly
+                      ? `<span class="badge ${r.enabled ? 'ok' : 'warn'}">${r.enabled ? 'Enabled' : 'Paused'}</span>`
+                      : `<button type="button" class="btn-small secondary" data-toggle-rule="${esc(String(r.id))}">${r.enabled ? 'Enabled' : 'Paused'}</button>`
+                    }
+                  </td>
+                  <td class="doc-item-actions">${actionsHtml}</td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       `
@@ -105,6 +125,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
     const formCardHtml = formVisible ? `
       <div class="card email-rule-form" id="email-rule-form-card">
         <h3>${editingRule ? 'Edit Email Rule' : 'New Email Rule'}</h3>
+        ${isEditingBuiltinJudgeRule ? '<p class="muted">Built-in Judge Signup Confirmation rule: fires immediately when a judge signs up (combining multi-slot signups into one email). Scope, audience, and trigger are fixed; edit the name, status, subject, or message below.</p>' : ''}
         <form id="email-rule-form">
           <div class="doc-form-grid">
             <div>
@@ -113,7 +134,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             </div>
             <div>
               <label for="rule-scope">Target Scope</label>
-              <select id="rule-scope">
+              <select id="rule-scope" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 <option value="EVENT" ${defaultScope === 'EVENT' ? 'selected' : ''}>Specific Event / Conference</option>
                 <option value="STATE" ${defaultScope === 'STATE' ? 'selected' : ''}>All Events in State</option>
                 ${user.isSuperAdmin ? `<option value="GLOBAL" ${defaultScope === 'GLOBAL' ? 'selected' : ''}>Global (All States &amp; Events)</option>` : ''}
@@ -121,13 +142,13 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             </div>
             <div id="rule-state-wrap">
               <label for="rule-state-id">State</label>
-              <select id="rule-state-id" ${user.isSuperAdmin ? '' : 'disabled'}>
+              <select id="rule-state-id" ${(user.isSuperAdmin && !isEditingBuiltinJudgeRule) ? '' : 'disabled'}>
                 ${states.map(s => `<option value="${esc(String(s.id))}" ${String(s.id) === String(defaultStateId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
             </div>
             <div id="rule-event-wrap">
               <label for="rule-event-id">Event / Conference</label>
-              <select id="rule-event-id">
+              <select id="rule-event-id" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 ${events.map(ev => `<option value="${esc(String(ev.id))}" ${String(ev.id) === String(editingRule?.eventId ?? '') ? 'selected' : ''}>${esc(ev.name)}${ev.stateName ? ' (' + esc(ev.stateName) + ')' : ''}</option>`).join('')}
               </select>
             </div>
@@ -137,21 +158,21 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             <div>
               <label>Recipient User Types</label>
               <div class="role-checkbox-group">
-                <label><input type="checkbox" name="ruleRole" value="JUDGE" ${selectedRoles.has('JUDGE') ? 'checked' : ''}> Judges</label>
-                <label><input type="checkbox" name="ruleRole" value="STUDENT" ${selectedRoles.has('STUDENT') ? 'checked' : ''}> Students</label>
-                <label><input type="checkbox" name="ruleRole" value="ADMIN" ${selectedRoles.has('ADMIN') ? 'checked' : ''}> Admins</label>
+                <label><input type="checkbox" name="ruleRole" value="JUDGE" ${selectedRoles.has('JUDGE') ? 'checked' : ''} ${isEditingBuiltinJudgeRule ? 'disabled' : ''}> Judges</label>
+                <label><input type="checkbox" name="ruleRole" value="STUDENT" ${selectedRoles.has('STUDENT') ? 'checked' : ''} ${isEditingBuiltinJudgeRule ? 'disabled' : ''}> Students</label>
+                <label><input type="checkbox" name="ruleRole" value="ADMIN" ${selectedRoles.has('ADMIN') ? 'checked' : ''} ${isEditingBuiltinJudgeRule ? 'disabled' : ''}> Admins</label>
               </div>
             </div>
             <div>
               <label for="rule-recipient-scope">Who Receives It</label>
-              <select id="rule-recipient-scope">
+              <select id="rule-recipient-scope" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 <option value="EVENT_SIGNUPS" ${(editingRule?.recipientScope || 'EVENT_SIGNUPS') === 'EVENT_SIGNUPS' ? 'selected' : ''}>Users signed up for the event (plus admins if selected)</option>
                 <option value="STATE_USERS" ${editingRule?.recipientScope === 'STATE_USERS' ? 'selected' : ''}>All users of selected role(s) in the state</option>
               </select>
             </div>
             <div>
               <label for="rule-trigger-type">When to Send</label>
-              <select id="rule-trigger-type">
+              <select id="rule-trigger-type" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 <option value="RELATIVE_TO_EVENT" ${defaultTrigger === 'RELATIVE_TO_EVENT' ? 'selected' : ''}>Relative to Event Start / End</option>
                 <option value="SPECIFIC_DATE" ${defaultTrigger === 'SPECIFIC_DATE' ? 'selected' : ''}>Specific Date &amp; Time</option>
                 <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Triggered at Signup</option>
@@ -197,13 +218,18 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           </div>
 
           <div id="rule-signup-hint" class="muted" style="display:none;margin:0.5rem 0;">
-            Fires automatically as soon as a Judge or Student signs up for a matching event (and notifies Admins if selected).
+            Fires automatically as soon as a matching user signs up (and notifies Admins if selected).
           </div>
 
-          <label for="rule-subject">Email Subject</label>
-          <input type="text" id="rule-subject" value="${esc(editingRule?.subject || '')}" placeholder="e.g. Reminder: {event_name} starts soon!" required maxlength="300">
-          <label for="rule-body">Email Body</label>
-          <textarea id="rule-body" rows="8" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {event_name} ({event_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
+          <div class="email-composer-fields">
+            <label for="rule-subject">Email Subject</label>
+            <input type="text" id="rule-subject" value="${esc(editingRule?.subject || '')}" placeholder="e.g. Reminder: {event_name} starts soon!" required maxlength="300">
+          </div>
+
+          <div class="email-composer-fields">
+            <label for="rule-body">Email Body</label>
+            <textarea id="rule-body" class="email-body-textarea" rows="14" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {event_name} ({event_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
+          </div>
 
           <div class="placeholder-section">
             <span class="muted">Click a variable to insert into subject or body:</span>
@@ -213,6 +239,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           <div class="muted-btn-row">
             <button type="submit" class="btn-primary">${editingRule ? 'Update Rule' : 'Create Rule'}</button>
             <button type="button" id="btn-preview-rule" class="secondary">Preview Rendered Email</button>
+            ${isEditingBuiltinJudgeRule ? '<button type="button" id="btn-restore-judge-default" class="secondary">Load Built-in Default</button>' : ''}
             <button type="button" id="btn-cancel-rule" class="secondary">Cancel</button>
           </div>
         </form>
@@ -251,12 +278,14 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           </tbody>
         </table>
       `
-      : '<p class="muted">No automated rule emails have been sent yet.</p>';
+      : '<p class="muted">No automated emails have been sent yet.</p>';
 
     hostEl.innerHTML = `
-      <h2>Scheduled &amp; Event Email Automations</h2>
+      <h2>Email Automations &amp; Templates</h2>
       <div class="card">
-        <p>Create as many variablized email rules as needed — relative to an event (e.g. 3 days before), on a specific date/time, or immediately at signup — targeting Judges, Students, and/or Admins.</p>
+        <p>Manage all automated emails in one place — including the built-in Judge Signup Confirmation plus unlimited scheduled reminders (e.g. 3 days before an event), specific-date blasts, and signup triggers for Judges, Students, and Admins.
+          <span class="badge ${smtpConfigured ? 'ok' : 'warn'}">${smtpConfigured ? 'SMTP Configured' : 'SMTP Dev Log Mode'}</span>
+        </p>
         <div class="muted-btn-row">
           <button type="button" id="btn-new-email-rule" class="btn-primary">+ New Email Rule</button>
           <button type="button" id="btn-run-due-rules" class="secondary">Run Due Emails Now</button>
@@ -293,6 +322,21 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       } catch (err) {
         showErr(err);
       }
+    });
+
+    hostEl.querySelectorAll('[data-customize-judge-rule]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          const created = await apiPost('/admin/email-rules/judge-signup/customize', {
+            stateId: user.stateId ?? null,
+          });
+          editingRuleId = created.id;
+          formVisible = true;
+          await renderRules('Created state override for Judge Signup Confirmation. Edit and click Update Rule to customize.');
+        } catch (err) {
+          showErr(err);
+        }
+      });
     });
 
     hostEl.querySelectorAll('[data-toggle-rule]').forEach(btn => {
@@ -348,14 +392,16 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
     hostEl.querySelectorAll('[data-delete-rule]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const id = Number(btn.getAttribute('data-delete-rule'));
-        if (!confirm('Delete this email rule?')) return;
+        const rule = rules.find(r => r.id === id);
+        const isStateBuiltin = String(rule?.systemKey || '').startsWith('judge_signup_state_');
+        if (!confirm(isStateBuiltin ? 'Reset Judge Signup Confirmation back to the Global Default?' : 'Delete this email rule?')) return;
         try {
           await apiDelete(`/admin/email-rules/${id}`);
           if (editingRuleId === id) {
             editingRuleId = null;
             formVisible = false;
           }
-          await renderRules('Email rule deleted.');
+          await renderRules(isStateBuiltin ? 'State override cleared — now inheriting Global Default.' : 'Email rule deleted.');
         } catch (err) {
           showErr(err);
         }
@@ -403,6 +449,12 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
         });
       });
 
+      hostEl.querySelector('#btn-restore-judge-default')?.addEventListener('click', () => {
+        subjectEl.value = defaults.judgeSignupSubject || '';
+        bodyEl.value = defaults.judgeSignupBody || '';
+        msgEl.innerHTML = '<div class="notice">Loaded built-in default text. Click Update Rule to save.</div>';
+      });
+
       hostEl.querySelector('#btn-cancel-rule').addEventListener('click', () => {
         editingRuleId = null;
         formVisible = false;
@@ -433,30 +485,39 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
 
       formEl.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const recipientRoles = Array.from(formEl.querySelectorAll('input[name="ruleRole"]:checked')).map(c => c.value);
+        const recipientRoles = isEditingBuiltinJudgeRule
+          ? ['JUDGE']
+          : Array.from(formEl.querySelectorAll('input[name="ruleRole"]:checked')).map(c => c.value);
         if (!recipientRoles.length) {
           showErr('Select at least one recipient user type (Judges, Students, or Admins).');
           return;
         }
         const scope = scopeEl.value;
         const triggerType = triggerEl.value;
-        const payload = {
-          name: hostEl.querySelector('#rule-name').value.trim(),
-          enabled: hostEl.querySelector('#rule-enabled').checked,
-          scope,
-          stateId: scope === 'STATE' ? Number(hostEl.querySelector('#rule-state-id').value) : null,
-          eventId: scope === 'EVENT' ? Number(hostEl.querySelector('#rule-event-id').value) : null,
-          recipientRoles,
-          recipientScope: hostEl.querySelector('#rule-recipient-scope').value,
-          triggerType,
-          offsetValue: triggerType === 'RELATIVE_TO_EVENT' ? Number(hostEl.querySelector('#rule-offset-val').value || 0) : null,
-          offsetUnit: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-unit').value : null,
-          offsetDirection: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-dir').value : null,
-          referencePoint: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-ref-point').value : null,
-          scheduledAt: triggerType === 'SPECIFIC_DATE' ? toIsoLocal(hostEl.querySelector('#rule-scheduled-at').value) : null,
-          subject: subjectEl.value.trim(),
-          body: bodyEl.value,
-        };
+        const payload = isEditingBuiltinJudgeRule
+          ? {
+              name: hostEl.querySelector('#rule-name').value.trim(),
+              enabled: hostEl.querySelector('#rule-enabled').checked,
+              subject: subjectEl.value.trim(),
+              body: bodyEl.value,
+            }
+          : {
+              name: hostEl.querySelector('#rule-name').value.trim(),
+              enabled: hostEl.querySelector('#rule-enabled').checked,
+              scope,
+              stateId: scope === 'STATE' ? Number(hostEl.querySelector('#rule-state-id').value) : null,
+              eventId: scope === 'EVENT' ? Number(hostEl.querySelector('#rule-event-id').value) : null,
+              recipientRoles,
+              recipientScope: hostEl.querySelector('#rule-recipient-scope').value,
+              triggerType,
+              offsetValue: triggerType === 'RELATIVE_TO_EVENT' ? Number(hostEl.querySelector('#rule-offset-val').value || 0) : null,
+              offsetUnit: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-unit').value : null,
+              offsetDirection: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-dir').value : null,
+              referencePoint: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-ref-point').value : null,
+              scheduledAt: triggerType === 'SPECIFIC_DATE' ? toIsoLocal(hostEl.querySelector('#rule-scheduled-at').value) : null,
+              subject: subjectEl.value.trim(),
+              body: bodyEl.value,
+            };
         try {
           if (editingRule) {
             await apiPatch(`/admin/email-rules/${editingRule.id}`, payload);

@@ -6,14 +6,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from tsa.config import get_settings
+from tsa.services import notifications as _notifications
 from tsa.services.notifications import (
     _safe_render,
     _unique_nonempty,
     format_slots_summary,
     is_smtp_configured,
-    send_mail,
 )
 from tsa.store import JsonStore, utc_now_iso
+
+send_mail = _notifications.send_mail
+_ORIG_SEND_MAIL = send_mail
+
+
+def _deliver_mail(to: str, subject: str, text: str, store: Optional[JsonStore] = None) -> bool:
+    """Dispatch via whichever send_mail reference is active (supports test monkeypatching on either module)."""
+    fn = send_mail if send_mail is not _ORIG_SEND_MAIL else _notifications.send_mail
+    return fn(to, subject, text, store=store)
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +262,7 @@ def _send_and_record(
     body: str,
     dedupe_key: str,
 ) -> dict[str, Any]:
-    delivered = send_mail(recipient["email"], subject, body, store=store)
+    delivered = _deliver_mail(recipient["email"], subject, body, store=store)
     entry = store.record_email_delivery(
         {
             "ruleId": rule["id"],
@@ -380,6 +389,8 @@ def dispatch_signup_email_rules(
 
     recorded: list[dict[str, Any]] = []
     for rule in store.list_email_rules():
+        if str(rule.get("systemKey") or "").startswith("judge_signup_"):
+            continue
         if not rule.get("enabled", True) or rule.get("triggerType") != "ON_SIGNUP":
             continue
         scope = rule.get("scope") or "EVENT"
@@ -443,6 +454,73 @@ def dispatch_signup_email_rules(
                 recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key))
 
     return recorded
+
+
+def dispatch_judge_signup_confirmation(
+    store: JsonStore,
+    signup_user: dict[str, Any],
+    slots: list[dict[str, Any]],
+    state_id: Optional[int] = None,
+) -> dict[str, Any]:
+    """Send the unified built-in Judge Signup Confirmation rule and record it in email deliveries."""
+    global_rule = store.ensure_default_judge_signup_rule()
+    rules = store.list_email_rules()
+    active_rule = None
+    if state_id is not None:
+        state_key = f"judge_signup_state_{state_id}"
+        active_rule = next((r for r in rules if r.get("systemKey") == state_key), None)
+    if active_rule is None:
+        active_rule = next((r for r in rules if r.get("systemKey") == "judge_signup_global"), global_rule)
+
+    if not active_rule.get("enabled", True):
+        return {
+            "sent": False,
+            "attempted": False,
+            "skipped": True,
+            "smtpConfigured": is_smtp_configured(store),
+            "subject": "",
+            "body": "",
+            "ruleId": active_rule.get("id"),
+        }
+
+    first_event_id = slots[0].get("eventId") if slots else None
+    event = store.get_event(int(first_event_id)) if first_event_id is not None else None
+    state_obj = store.get_state(state_id) if state_id is not None else None
+    state_name = state_obj.get("name", "") if state_obj else ""
+
+    email = str(signup_user.get("email") or "").strip()
+    name = str(signup_user.get("name") or email or "Judge").strip()
+    ctx = {
+        "recipientName": name,
+        "recipientEmail": email,
+        "recipientRole": "JUDGE",
+        "event": event or {},
+        "stateName": state_name,
+        "slots": slots,
+        "signupUserName": name,
+        "signupUserEmail": email,
+        "signupRole": "JUDGE",
+    }
+    subject, body = render_email_rule(active_rule.get("subject", ""), active_rule.get("body", ""), ctx)
+    rec = {
+        "email": email,
+        "name": name,
+        "role": "JUDGE",
+        "userId": signup_user.get("id"),
+        "slots": slots,
+    }
+    dedupe_key = f"signup:{active_rule['id']}:judge:{email.lower()}:{utc_now_iso()}"
+    entry = _send_and_record(store, active_rule, rec, event, subject, body, dedupe_key)
+    return {
+        "sent": bool(entry.get("delivered")),
+        "attempted": True,
+        "skipped": False,
+        "smtpConfigured": is_smtp_configured(store),
+        "subject": subject,
+        "body": body,
+        "ruleId": active_rule.get("id"),
+        "delivery": entry,
+    }
 
 
 async def email_scheduler_loop(store: JsonStore, interval_seconds: int = 60) -> None:

@@ -12,7 +12,12 @@ from tsa.services.email_scheduler import (
     process_due_email_rules,
     render_email_rule,
 )
-from tsa.services.notifications import is_smtp_configured, send_mail
+from tsa.services.notifications import (
+    DEFAULT_JUDGE_SIGNUP_BODY,
+    DEFAULT_JUDGE_SIGNUP_SUBJECT,
+    is_smtp_configured,
+    send_mail,
+)
 from tsa.store import JsonStore
 
 router = APIRouter(prefix="/api/admin/email-rules", tags=["email-rules"])
@@ -65,6 +70,10 @@ class EmailRulePreviewIn(BaseModel):
 class EmailRuleTestIn(BaseModel):
     toEmail: Optional[str] = None
     eventId: Optional[int] = None
+
+
+class JudgeSignupCustomizeIn(BaseModel):
+    stateId: Optional[int] = None
 
 
 def _assert_rule_access(admin: Dict[str, Any], rule: Dict[str, Any]) -> None:
@@ -161,13 +170,22 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
     return data
 
 
-def _enrich_rule(rule: Dict[str, Any], events_by_id: Dict[int, Dict[str, Any]], states_by_id: Dict[int, str]) -> Dict[str, Any]:
+def _enrich_rule(
+    rule: Dict[str, Any],
+    events_by_id: Dict[int, Dict[str, Any]],
+    states_by_id: Dict[int, str],
+    *,
+    inherited: bool = False,
+    read_only: bool = False,
+) -> Dict[str, Any]:
     ev = events_by_id.get(rule.get("eventId")) if rule.get("eventId") is not None else None
     st_name = states_by_id.get(rule.get("stateId"), "") if rule.get("stateId") is not None else ""
     return {
         **rule,
         "eventName": ev.get("name", "") if ev else "",
         "stateName": st_name,
+        "inherited": inherited,
+        "readOnly": read_only,
     }
 
 
@@ -255,10 +273,23 @@ async def list_email_rules(
 
     events_by_id = {e["id"]: e for e in store.list_events()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    enriched = [_enrich_rule(r, events_by_id, states_by_id) for r in rules]
+
+    if not is_super_admin(admin) and eventId is None and (not triggerType or triggerType == "ON_SIGNUP"):
+        admin_state_id = admin.get("stateId")
+        state_sys_key = f"judge_signup_state_{admin_state_id}"
+        if not any(r.get("systemKey") == state_sys_key for r in enriched):
+            global_rule = store.ensure_default_judge_signup_rule()
+            enriched.insert(0, _enrich_rule(global_rule, events_by_id, states_by_id, inherited=True, read_only=True))
+
     return {
-        "rules": [_enrich_rule(r, events_by_id, states_by_id) for r in rules],
+        "rules": enriched,
         "placeholders": EMAIL_RULE_PLACEHOLDERS,
         "smtpConfigured": is_smtp_configured(store),
+        "defaults": {
+            "judgeSignupSubject": DEFAULT_JUDGE_SIGNUP_SUBJECT,
+            "judgeSignupBody": DEFAULT_JUDGE_SIGNUP_BODY,
+        },
     }
 
 
@@ -290,11 +321,67 @@ async def update_email_rule(
     _assert_rule_access(admin, existing)
 
     merged = {**existing, **body.model_dump(exclude_unset=True), "id": rule_id}
+    sys_key = str(existing.get("systemKey") or "")
+    if sys_key:
+        merged["systemKey"] = sys_key
+    if sys_key.startswith("judge_signup_"):
+        merged["scope"] = existing["scope"]
+        merged["stateId"] = existing.get("stateId")
+        merged["eventId"] = None
+        merged["recipientRoles"] = ["JUDGE"]
+        merged["recipientScope"] = "EVENT_SIGNUPS"
+        merged["triggerType"] = "ON_SIGNUP"
     normalized = _validate_and_normalize_rule(store, admin, merged)
+    if sys_key:
+        normalized["systemKey"] = sys_key
     saved = store.save_email_rule(normalized)
     events_by_id = {e["id"]: e for e in store.list_events()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
     return _enrich_rule(saved, events_by_id, states_by_id)
+
+
+@router.post("/judge-signup/customize", response_model=Dict[str, Any])
+async def customize_judge_signup_rule(
+    request: Request,
+    body: JudgeSignupCustomizeIn,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target_state_id = body.stateId if is_super_admin(admin) else admin.get("stateId")
+    if body.stateId is not None:
+        assert_state_access(admin, body.stateId)
+        target_state_id = body.stateId
+    if target_state_id is None:
+        raise HTTPException(400, "stateId is required to customize Judge Signup Confirmation")
+    if not store.get_state(int(target_state_id)):
+        raise HTTPException(404, "State not found")
+
+    global_rule = store.ensure_default_judge_signup_rule()
+    sys_key = f"judge_signup_state_{int(target_state_id)}"
+    existing = next((r for r in store.list_email_rules(state_id=int(target_state_id)) if r.get("systemKey") == sys_key), None)
+    if existing is None:
+        existing = store.save_email_rule({
+            "systemKey": sys_key,
+            "name": "Judge Signup Confirmation (State Override)",
+            "enabled": True,
+            "scope": "STATE",
+            "stateId": int(target_state_id),
+            "eventId": None,
+            "recipientRoles": ["JUDGE"],
+            "recipientScope": "EVENT_SIGNUPS",
+            "triggerType": "ON_SIGNUP",
+            "offsetValue": None,
+            "offsetUnit": None,
+            "offsetDirection": None,
+            "referencePoint": None,
+            "scheduledAt": None,
+            "subject": global_rule.get("subject", DEFAULT_JUDGE_SIGNUP_SUBJECT),
+            "body": global_rule.get("body", DEFAULT_JUDGE_SIGNUP_BODY),
+            "updatedBy": admin.get("email", "admin"),
+        })
+    events_by_id = {e["id"]: e for e in store.list_events()}
+    states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
+    return _enrich_rule(existing, events_by_id, states_by_id)
 
 
 @router.delete("/{rule_id}", status_code=204)
@@ -308,6 +395,8 @@ async def delete_email_rule(
     if not existing:
         raise HTTPException(404, "Email rule not found")
     _assert_rule_access(admin, existing)
+    if existing.get("systemKey") == "judge_signup_global":
+        raise HTTPException(400, "The built-in Global Judge Signup Confirmation rule cannot be deleted; pause it instead.")
     store.delete_email_rule(rule_id)
     return None
 
@@ -336,7 +425,8 @@ async def send_test_email_rule(
     rule = store.get_email_rule(rule_id)
     if not rule:
         raise HTTPException(404, "Email rule not found")
-    _assert_rule_access(admin, rule)
+    if rule.get("systemKey") != "judge_signup_global":
+        _assert_rule_access(admin, rule)
 
     to_email = (body.toEmail or admin.get("email") or "").strip()
     if not to_email or "@" not in to_email:

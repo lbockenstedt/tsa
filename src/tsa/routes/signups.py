@@ -9,11 +9,13 @@ from tsa.store import JsonStore, utc_now_iso
 from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access, set_session_cookie
 from tsa.services.notifications import (
     send_signup_confirmation,
-    send_judge_signup_confirmation,
     send_judge_approval_request,
     send_judge_authorization_decision,
 )
-from tsa.services.email_scheduler import dispatch_signup_email_rules
+from tsa.services.email_scheduler import (
+    dispatch_judge_signup_confirmation,
+    dispatch_signup_email_rules,
+)
 from tsa.routes.sessions import active_judge_holds
 from tsa.utils.csv_export import to_csv
 
@@ -302,10 +304,9 @@ async def batch_create_judge_signups(
     if succeeded_slots and latest_user is not None:
         state_ids = {s.get("stateId") for s in succeeded_slots if s.get("stateId") is not None}
         email_state_id = next(iter(state_ids)) if len(state_ids) == 1 else None
-        send_judge_signup_confirmation(
+        conf_res = dispatch_judge_signup_confirmation(
             store,
-            latest_user["email"],
-            latest_user["name"],
+            latest_user,
             succeeded_slots,
             state_id=email_state_id,
         )
@@ -315,7 +316,7 @@ async def batch_create_judge_signups(
         for ev_id, ev_slots in slots_by_event.items():
             ev_obj = store.get_event(int(ev_id)) if ev_id is not None else None
             dispatch_signup_email_rules(store, latest_user, "JUDGE", ev_slots, event=ev_obj)
-        email_sent = True
+        email_sent = bool(conf_res.get("attempted", True))
 
     if not signups and failed:
         raise HTTPException(status_code=failed[0]["statusCode"], detail=failed[0]["detail"])
@@ -346,10 +347,9 @@ async def create_signup(
             )
             if cookie_needs_refresh:
                 set_session_cookie(response, db_user)
-        send_judge_signup_confirmation(
+        dispatch_judge_signup_confirmation(
             store,
-            db_user["email"],
-            db_user["name"],
+            db_user,
             [slot_info],
             state_id=slot_info.get("stateId"),
         )

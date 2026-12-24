@@ -412,7 +412,108 @@ class JsonStore:
             self._write_json(self.data_dir / "email_config.json", payload)
             return payload
 
-    # ── Email Templates ───────────────────────────────────────────────────
+    # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────
+
+    def _sync_legacy_template_from_rule(self, rule: Dict[str, Any]) -> None:
+        """Keep email_templates.json mirrored when a built-in judge_signup_* rule changes."""
+        sys_key = str(rule.get("systemKey") or "")
+        if not sys_key.startswith("judge_signup_"):
+            return
+        data = self.get_email_templates()
+        entry = {
+            "judgeSignupSubject": rule.get("subject", ""),
+            "judgeSignupBody": rule.get("body", ""),
+            "updatedAt": rule.get("updatedAt") or utc_now_iso(),
+            "updatedBy": rule.get("updatedBy") or "admin",
+        }
+        if sys_key == "judge_signup_global":
+            data["global"] = entry
+        elif sys_key.startswith("judge_signup_state_"):
+            state_key = sys_key.split("judge_signup_state_", 1)[1]
+            data.setdefault("states", {})[state_key] = entry
+        self._write_json(self.data_dir / "email_templates.json", data)
+
+    def ensure_default_judge_signup_rule(self) -> Dict[str, Any]:
+        """Ensure built-in Judge Signup Confirmation rule(s) exist in email_rules.json."""
+        from tsa.services.notifications import DEFAULT_JUDGE_SIGNUP_BODY, DEFAULT_JUDGE_SIGNUP_SUBJECT
+
+        rules = self._read_json(self.data_dir / "email_rules.json", [])
+        if not isinstance(rules, list):
+            rules = []
+        templates = self.get_email_templates()
+        states_map = templates.get("states", {}) or {}
+        has_global = any(r.get("systemKey") == "judge_signup_global" for r in rules)
+        missing_states = [
+            sk for sk in states_map
+            if not any(r.get("systemKey") == f"judge_signup_state_{sk}" for r in rules)
+        ]
+        if has_global and not missing_states:
+            return next(r for r in rules if r.get("systemKey") == "judge_signup_global")
+
+        with self.transaction():
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if not isinstance(rules, list):
+                rules = []
+            now_iso = utc_now_iso()
+            global_tpl = templates.get("global", {}) or {}
+            global_rule = next((r for r in rules if r.get("systemKey") == "judge_signup_global"), None)
+            if global_rule is None:
+                global_rule = {
+                    "id": self.next_id("email_rule"),
+                    "systemKey": "judge_signup_global",
+                    "name": "Judge Signup Confirmation (Global Default)",
+                    "enabled": True,
+                    "scope": "GLOBAL",
+                    "stateId": None,
+                    "eventId": None,
+                    "recipientRoles": ["JUDGE"],
+                    "recipientScope": "EVENT_SIGNUPS",
+                    "triggerType": "ON_SIGNUP",
+                    "offsetValue": None,
+                    "offsetUnit": None,
+                    "offsetDirection": None,
+                    "referencePoint": None,
+                    "scheduledAt": None,
+                    "subject": str(global_tpl.get("judgeSignupSubject") or "").strip() or DEFAULT_JUDGE_SIGNUP_SUBJECT,
+                    "body": str(global_tpl.get("judgeSignupBody") or "").strip() or DEFAULT_JUDGE_SIGNUP_BODY,
+                    "createdAt": now_iso,
+                    "updatedAt": global_tpl.get("updatedAt") or now_iso,
+                    "updatedBy": global_tpl.get("updatedBy") or "system",
+                }
+                rules.append(global_rule)
+
+            for sk, st_tpl in states_map.items():
+                sys_key = f"judge_signup_state_{sk}"
+                if any(r.get("systemKey") == sys_key for r in rules):
+                    continue
+                try:
+                    st_id_int: Optional[int] = int(sk)
+                except ValueError:
+                    continue
+                rules.append({
+                    "id": self.next_id("email_rule"),
+                    "systemKey": sys_key,
+                    "name": "Judge Signup Confirmation (State Override)",
+                    "enabled": True,
+                    "scope": "STATE",
+                    "stateId": st_id_int,
+                    "eventId": None,
+                    "recipientRoles": ["JUDGE"],
+                    "recipientScope": "EVENT_SIGNUPS",
+                    "triggerType": "ON_SIGNUP",
+                    "offsetValue": None,
+                    "offsetUnit": None,
+                    "offsetDirection": None,
+                    "referencePoint": None,
+                    "scheduledAt": None,
+                    "subject": str(st_tpl.get("judgeSignupSubject") or "").strip() or global_rule["subject"],
+                    "body": str(st_tpl.get("judgeSignupBody") or "").strip() or global_rule["body"],
+                    "createdAt": now_iso,
+                    "updatedAt": st_tpl.get("updatedAt") or now_iso,
+                    "updatedBy": st_tpl.get("updatedBy") or "system",
+                })
+            self._write_json(self.data_dir / "email_rules.json", rules)
+            return global_rule
 
     def get_email_templates(self) -> Dict[str, Any]:
         """Return persisted email template configuration (global and per-state)."""
@@ -425,7 +526,7 @@ class JsonStore:
         }
 
     def save_global_email_template(self, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
-        """Persist the global default judge signup email template."""
+        """Persist the global default judge signup email template and sync its automation rule."""
         with self.transaction():
             data = self.get_email_templates()
             entry = {
@@ -436,10 +537,15 @@ class JsonStore:
             }
             data["global"] = entry
             self._write_json(self.data_dir / "email_templates.json", data)
+            global_rule = self.ensure_default_judge_signup_rule()
+            global_rule["subject"] = subject
+            global_rule["body"] = body
+            global_rule["updatedBy"] = updated_by
+            self.save_email_rule(global_rule)
             return entry
 
     def save_state_email_template(self, state_id: int, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
-        """Persist a per-state judge signup email template override."""
+        """Persist a per-state judge signup email template override and sync its automation rule."""
         with self.transaction():
             data = self.get_email_templates()
             entry = {
@@ -450,20 +556,50 @@ class JsonStore:
             }
             data.setdefault("states", {})[str(state_id)] = entry
             self._write_json(self.data_dir / "email_templates.json", data)
+            self.ensure_default_judge_signup_rule()
+            sys_key = f"judge_signup_state_{state_id}"
+            existing = next((r for r in self._read_json(self.data_dir / "email_rules.json", []) if r.get("systemKey") == sys_key), None)
+            rule_payload = dict(existing) if existing else {
+                "systemKey": sys_key,
+                "name": "Judge Signup Confirmation (State Override)",
+                "enabled": True,
+                "scope": "STATE",
+                "stateId": state_id,
+                "eventId": None,
+                "recipientRoles": ["JUDGE"],
+                "recipientScope": "EVENT_SIGNUPS",
+                "triggerType": "ON_SIGNUP",
+                "offsetValue": None,
+                "offsetUnit": None,
+                "offsetDirection": None,
+                "referencePoint": None,
+                "scheduledAt": None,
+            }
+            rule_payload["subject"] = subject
+            rule_payload["body"] = body
+            rule_payload["updatedBy"] = updated_by
+            self.save_email_rule(rule_payload)
             return entry
 
     def delete_state_email_template(self, state_id: int) -> bool:
-        """Remove a state-level email template override so it reverts to the global template."""
+        """Remove a state-level email template override and its synced automation rule."""
         with self.transaction():
             data = self.get_email_templates()
             states_map = data.get("states", {})
             key = str(state_id)
-            if key not in states_map:
-                return False
-            del states_map[key]
-            data["states"] = states_map
-            self._write_json(self.data_dir / "email_templates.json", data)
-            return True
+            existed = key in states_map
+            if existed:
+                del states_map[key]
+                data["states"] = states_map
+                self._write_json(self.data_dir / "email_templates.json", data)
+            sys_key = f"judge_signup_state_{state_id}"
+            rules = self._read_json(self.data_dir / "email_rules.json", [])
+            if isinstance(rules, list):
+                filtered = [r for r in rules if r.get("systemKey") != sys_key]
+                if len(filtered) != len(rules):
+                    self._write_json(self.data_dir / "email_rules.json", filtered)
+                    existed = True
+            return existed
 
     # ── Scheduled & Event Email Rules / Deliveries ────────────────────────
 
@@ -473,6 +609,7 @@ class JsonStore:
         event_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """Return persisted email automation rules, optionally filtered by stateId/eventId."""
+        self.ensure_default_judge_signup_rule()
         rules = self._read_json(self.data_dir / "email_rules.json", [])
         if not isinstance(rules, list):
             return []
@@ -507,6 +644,7 @@ class JsonStore:
             rules = [r for r in rules if r.get("id") != entry["id"]]
             rules.append(entry)
             self._write_json(self.data_dir / "email_rules.json", rules)
+            self._sync_legacy_template_from_rule(entry)
             return entry
 
     def delete_email_rule(self, rule_id: int) -> bool:
@@ -515,10 +653,20 @@ class JsonStore:
             rules = self._read_json(self.data_dir / "email_rules.json", [])
             if not isinstance(rules, list):
                 return False
-            filtered = [r for r in rules if r.get("id") != rule_id]
-            if len(filtered) == len(rules):
+            target = next((r for r in rules if r.get("id") == rule_id), None)
+            if target is None:
                 return False
+            filtered = [r for r in rules if r.get("id") != rule_id]
             self._write_json(self.data_dir / "email_rules.json", filtered)
+            sys_key = str(target.get("systemKey") or "")
+            if sys_key.startswith("judge_signup_state_"):
+                state_key = sys_key.split("judge_signup_state_", 1)[1]
+                data = self.get_email_templates()
+                states_map = data.get("states", {})
+                if state_key in states_map:
+                    del states_map[state_key]
+                    data["states"] = states_map
+                    self._write_json(self.data_dir / "email_templates.json", data)
             return True
 
     def delete_state_email_rules(self, state_id: int) -> int:

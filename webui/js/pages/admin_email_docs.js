@@ -294,95 +294,17 @@ export async function renderAdminEmailTemplates(container, { user }) {
     return;
   }
 
-  container.innerHTML = '<p>Loading judge email settings…</p>';
+  container.innerHTML = '<p>Loading email settings…</p>';
   const states = user.isSuperAdmin
     ? await apiGet('/states')
     : [{ id: user.stateId, name: user.stateName, code: '' }];
 
-  let selectedScope = user.isSuperAdmin ? 'global' : 'state';
-  let selectedStateId = user.isSuperAdmin ? (states[0]?.id ?? '') : (user.stateId ?? '');
-
   async function loadAndRender(notice = '') {
-    const query = selectedScope === 'state' && selectedStateId
-      ? '?stateId=' + encodeURIComponent(String(selectedStateId))
-      : '';
-    const [data, emailCfg] = await Promise.all([
-      apiGet('/admin/email-templates/judge-signup' + query),
-      user.isSuperAdmin ? apiGet('/admin/email-config') : Promise.resolve(null),
-    ]);
-
-    const stateOverride = selectedStateId
-      ? (data.stateOverrides?.[String(selectedStateId)] || null)
-      : null;
-
-    const currentSubject = selectedScope === 'global'
-      ? data.global.subject
-      : (stateOverride?.subject || data.global.subject);
-    const currentBody = selectedScope === 'global'
-      ? data.global.body
-      : (stateOverride?.body || data.global.body);
-
-    const scopeControls = user.isSuperAdmin
-      ? `
-        <div class="row">
-          <div>
-            <label for="email-scope">Template Scope</label>
-            <select id="email-scope">
-              <option value="global" ${selectedScope === 'global' ? 'selected' : ''}>Global Default (All States)</option>
-              ${states.length ? `<option value="state" ${selectedScope === 'state' ? 'selected' : ''}>State Override</option>` : ''}
-            </select>
-          </div>
-          ${selectedScope === 'state' && states.length ? `
-            <div>
-              <label for="email-state-id">State</label>
-              <select id="email-state-id">
-                ${states.map(s => `<option value="${s.id}" ${String(s.id) === String(selectedStateId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
-            </div>
-          ` : ''}
-        </div>
-      `
-      : `<p class="muted">Configuring State override for <strong>${esc(user.stateName || 'your state')}</strong>. ${stateOverride ? 'A custom state template is active.' : 'Currently inheriting the Global Default template.'}</p>`;
-
-    const placeholderChips = (data.placeholders || []).map(p => (
-      `<button type="button" class="secondary btn-small placeholder-chip" data-insert-token="${esc(p.token)}" title="${esc(p.description)}">${esc(p.token)}</button>`
-    )).join('');
+    const emailCfg = user.isSuperAdmin ? await apiGet('/admin/email-config') : null;
 
     container.innerHTML = `
       ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email) : ''}
-      <h2>Judge Signup Confirmation Email</h2>
-      <div class="card">
-        <p>Judges receive this email as soon as they sign up (multi-slot signups send one combined email).
-          <span class="badge ${data.smtpConfigured ? 'ok' : 'warn'}">${data.smtpConfigured ? 'SMTP Configured' : 'SMTP Dev Log Mode'}</span>
-        </p>
-        ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
-        ${scopeControls}
-        <form id="judge-email-template-form">
-          <label for="email-tpl-subject">Email Subject</label>
-          <input type="text" id="email-tpl-subject" value="${esc(currentSubject)}" required maxlength="300">
-          <label for="email-tpl-body">Email Body</label>
-          <textarea id="email-tpl-body" rows="11" required maxlength="20000">${esc(currentBody)}</textarea>
-          <div class="placeholder-section">
-            <span class="muted">Click a placeholder to insert into body:</span>
-            <div class="placeholder-chips">${placeholderChips}</div>
-          </div>
-          <div class="muted-btn-row">
-            <button type="submit" class="btn-primary">Save Template</button>
-            <button type="button" id="btn-preview-email" class="secondary">Preview Sample</button>
-            <button type="button" id="btn-restore-builtin" class="secondary">Load Built-in Default</button>
-            ${selectedScope === 'state' && stateOverride ? '<button type="button" id="btn-reset-state-email" class="danger">Reset State to Global Default</button>' : ''}
-          </div>
-        </form>
-        <div class="email-test-row">
-          <label for="email-test-to">Send Test Email To</label>
-          <div class="row">
-            <input type="email" id="email-test-to" value="${esc(user.email || '')}" placeholder="you@example.org">
-            <button type="button" id="btn-send-test-email" class="secondary">Send Test Email</button>
-          </div>
-        </div>
-        <div id="email-template-msg"></div>
-        <div id="email-preview-host"></div>
-      </div>
+      ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
       <div id="email-rules-host"></div>
     `;
 
@@ -456,102 +378,6 @@ export async function renderAdminEmailTemplates(container, { user }) {
         }
       });
     }
-
-    const msgEl = container.querySelector('#email-template-msg');
-    const previewHost = container.querySelector('#email-preview-host');
-    const subjectEl = container.querySelector('#email-tpl-subject');
-    const bodyEl = container.querySelector('#email-tpl-body');
-
-    container.querySelector('#email-scope')?.addEventListener('change', (e) => {
-      selectedScope = e.target.value;
-      if (selectedScope === 'state' && !selectedStateId && states.length) {
-        selectedStateId = states[0].id;
-      }
-      loadAndRender();
-    });
-
-    container.querySelector('#email-state-id')?.addEventListener('change', (e) => {
-      selectedStateId = e.target.value;
-      loadAndRender();
-    });
-
-    container.querySelectorAll('[data-insert-token]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const token = btn.getAttribute('data-insert-token');
-        const start = bodyEl.selectionStart ?? bodyEl.value.length;
-        const end = bodyEl.selectionEnd ?? bodyEl.value.length;
-        bodyEl.value = bodyEl.value.slice(0, start) + token + bodyEl.value.slice(end);
-        bodyEl.focus();
-        bodyEl.selectionStart = bodyEl.selectionEnd = start + token.length;
-      });
-    });
-
-    container.querySelector('#btn-restore-builtin').addEventListener('click', () => {
-      subjectEl.value = data.defaults.subject;
-      bodyEl.value = data.defaults.body;
-      msgEl.innerHTML = '<div class="notice">Loaded built-in default text. Click Save Template to persist.</div>';
-    });
-
-    container.querySelector('#judge-email-template-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      msgEl.innerHTML = '';
-      try {
-        await apiPut('/admin/email-templates/judge-signup', {
-          scope: selectedScope,
-          stateId: selectedScope === 'state' ? Number(selectedStateId) : null,
-          subject: subjectEl.value,
-          body: bodyEl.value,
-        });
-        await loadAndRender('Email template saved.');
-      } catch (err) {
-        msgEl.innerHTML = `<div class="error">${esc(err.message || 'Save failed')}</div>`;
-      }
-    });
-
-    container.querySelector('#btn-reset-state-email')?.addEventListener('click', async () => {
-      if (!selectedStateId) return;
-      await apiDelete(`/admin/email-templates/judge-signup/state/${encodeURIComponent(String(selectedStateId))}`);
-      await loadAndRender('State override cleared — now inheriting Global Default.');
-    });
-
-    container.querySelector('#btn-preview-email').addEventListener('click', async () => {
-      msgEl.innerHTML = '';
-      try {
-        const res = await apiPost('/admin/email-templates/judge-signup/preview', {
-          subject: subjectEl.value,
-          body: bodyEl.value,
-          stateId: selectedScope === 'state' && selectedStateId ? Number(selectedStateId) : null,
-        });
-        previewHost.innerHTML = `
-          <div class="email-preview-box">
-            <h4>Preview</h4>
-            <div><strong>Subject:</strong> ${esc(res.subject)}</div>
-            <pre>${esc(res.body)}</pre>
-          </div>
-        `;
-      } catch (err) {
-        msgEl.innerHTML = `<div class="error">${esc(err.message || 'Preview failed')}</div>`;
-      }
-    });
-
-    container.querySelector('#btn-send-test-email').addEventListener('click', async () => {
-      msgEl.innerHTML = '';
-      const toEmail = container.querySelector('#email-test-to').value.trim();
-      try {
-        const res = await apiPost('/admin/email-templates/judge-signup/test', {
-          toEmail: toEmail || undefined,
-          subject: subjectEl.value,
-          body: bodyEl.value,
-          stateId: selectedScope === 'state' && selectedStateId ? Number(selectedStateId) : null,
-        });
-        const modeNote = res.smtpConfigured
-          ? (res.delivered ? 'Delivered via SMTP.' : 'SMTP send failed — check server logs.')
-          : 'SMTP_HOST not set (logged in dev mode).';
-        msgEl.innerHTML = `<div class="notice">Test email processed for ${esc(res.to)}. ${esc(modeNote)}</div>`;
-      } catch (err) {
-        msgEl.innerHTML = `<div class="error">${esc(err.message || 'Test send failed')}</div>`;
-      }
-    });
 
     await mountEmailRulesSection(container.querySelector('#email-rules-host'), { user, states });
   }
