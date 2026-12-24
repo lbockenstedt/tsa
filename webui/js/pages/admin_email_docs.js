@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPut, apiDelete, esc, fmtDate } from '../api.js';
+import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountEmailRulesSection } from './admin_email_rules.js';
 
 const MAX_DOC_BYTES = 10 * 1024 * 1024;
@@ -182,11 +183,12 @@ function renderEmailServicesCardHtml(emailCfg, userEmail) {
     ? 'Configured via Admin UI'
     : (emailCfg.effectiveSmtpSource === 'env' ? 'Using .env SMTP Settings' : 'Not Configured (Dev Log Mode)');
   return `
-    <h2>Email Services (SMTP &amp; IMAP)</h2>
+    <div class="section-header-row">
+      <h2>Email Services (SMTP &amp; IMAP)</h2>
+      <span class="badge ${emailCfg.smtpConfigured ? 'ok' : 'warn'}">${esc(sourceLabel)}</span>
+    </div>
     <div class="card" id="email-services-card">
-      <p>Configure outbound SMTP delivery and inbound IMAP mailbox processing. Passwords and vault references (<code>kv:&lt;secret&gt;</code>) are encrypted at rest.
-        <span class="badge ${emailCfg.smtpConfigured ? 'ok' : 'warn'}">${esc(sourceLabel)}</span>
-      </p>
+      <p class="subtle" style="margin-top:0;">Configure outbound SMTP delivery and inbound IMAP mailbox processing. Passwords and vault references (<code>kv:&lt;secret&gt;</code>) are encrypted at rest.</p>
       <form id="email-services-form">
         <div class="doc-form-grid">
           <div class="doc-section">
@@ -299,7 +301,13 @@ export async function renderAdminEmailTemplates(container, { user }) {
     ? await apiGet('/states')
     : [{ id: user.stateId, name: user.stateName, code: '' }];
 
+  let cleanupSvcAutosave = null;
+
   async function loadAndRender(notice = '') {
+    if (cleanupSvcAutosave) {
+      cleanupSvcAutosave();
+      cleanupSvcAutosave = null;
+    }
     const emailCfg = user.isSuperAdmin ? await apiGet('/admin/email-config') : null;
 
     container.innerHTML = `
@@ -311,16 +319,62 @@ export async function renderAdminEmailTemplates(container, { user }) {
     if (emailCfg) {
       const svcMsg = container.querySelector('#email-services-msg');
       const imapHost = container.querySelector('#imap-messages-host');
+      const initialSvcSnap = JSON.stringify(readEmailServicesForm(container));
+      const prevSvcPayload = {
+        smtp: {
+          enabled: Boolean(emailCfg.smtp?.enabled),
+          host: emailCfg.smtp?.host || '',
+          port: Number(emailCfg.smtp?.port ?? 587),
+          security: emailCfg.smtp?.security || 'starttls',
+          username: emailCfg.smtp?.username || '',
+          password: emailCfg.smtp?.hasPassword ? '***' : '',
+          clearPassword: false,
+          fromAddress: emailCfg.smtp?.fromAddress || 'TSA <no-reply@example.org>',
+          replyTo: emailCfg.smtp?.replyTo || '',
+          timeoutSeconds: Number(emailCfg.smtp?.timeoutSeconds ?? 15),
+        },
+        imap: {
+          enabled: Boolean(emailCfg.imap?.enabled),
+          host: emailCfg.imap?.host || '',
+          port: Number(emailCfg.imap?.port ?? 993),
+          security: emailCfg.imap?.security || 'ssl',
+          username: emailCfg.imap?.username || '',
+          password: emailCfg.imap?.hasPassword ? '***' : '',
+          clearPassword: false,
+          mailbox: emailCfg.imap?.mailbox || 'INBOX',
+          pollIntervalSeconds: Number(emailCfg.imap?.pollIntervalSeconds ?? 300),
+          timeoutSeconds: Number(emailCfg.imap?.timeoutSeconds ?? 15),
+        },
+      };
 
-      container.querySelector('#email-services-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
+      async function saveServices({ fromAutosave = false } = {}) {
         svcMsg.innerHTML = '';
         try {
+          if (cleanupSvcAutosave) { cleanupSvcAutosave(); cleanupSvcAutosave = null; }
           await apiPut('/admin/email-config', readEmailServicesForm(container));
-          await loadAndRender('Email service settings saved.');
+          await loadAndRender(fromAutosave ? 'Email service settings auto-saved.' : 'Email service settings saved.');
+          showUndoToast({
+            message: fromAutosave ? 'Auto-saved Email Services config.' : 'Saved Email Services config.',
+            onUndo: async () => {
+              await apiPut('/admin/email-config', prevSvcPayload);
+              await loadAndRender('Email service settings restored.');
+            },
+          });
         } catch (err) {
           svcMsg.innerHTML = `<div class="error">${esc(err.message || 'Failed to save email services')}</div>`;
         }
+      }
+
+      container.querySelector('#email-services-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await saveServices({ fromAutosave: false });
+      });
+
+      cleanupSvcAutosave = attachClickOutsideAutosave(container.querySelector('#email-services-card'), {
+        ignoreSelector: '#btn-test-smtp, #btn-test-imap, #btn-fetch-imap, #smtp-test-recipient',
+        isDirty: () => JSON.stringify(readEmailServicesForm(container)) !== initialSvcSnap,
+        isValid: () => true,
+        onSave: () => saveServices({ fromAutosave: true }),
       });
 
       container.querySelector('#btn-test-smtp').addEventListener('click', async () => {
@@ -419,13 +473,19 @@ export async function renderAdminDocuments(container, { user, initialEventId = '
     ]);
 
     container.innerHTML = `
-      <h2>Event Document Repository</h2>
-      <p class="muted">Documents added here are encrypted at rest and visible only to logged-in judges signed up for the corresponding conference or individual event.</p>
-      <div class="card">
-        <label for="doc-event-select">Conference / Event</label>
-        <select id="doc-event-select">
-          ${events.map(e => `<option value="${e.id}" ${String(e.id) === String(ev.id) ? 'selected' : ''}>${esc(e.name)} (${esc(e.level)} · ${esc(e.stateName || '')})</option>`).join('')}
-        </select>
+      <div class="section-header-row">
+        <div>
+          <h2>Event Document Repository</h2>
+          <p class="subtle" style="margin:0;">Documents added here are encrypted at rest and visible only to logged-in judges signed up for the corresponding event.</p>
+        </div>
+      </div>
+      <div class="card form-grid">
+        <div>
+          <label for="doc-event-select">Conference / Event</label>
+          <select id="doc-event-select">
+            ${events.map(e => `<option value="${e.id}" ${String(e.id) === String(ev.id) ? 'selected' : ''}>${esc(e.name)} (${esc(e.level)} · ${esc(e.stateName || '')})</option>`).join('')}
+          </select>
+        </div>
       </div>
 
       <div class="card doc-repo-card">

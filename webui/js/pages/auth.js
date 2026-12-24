@@ -2,7 +2,7 @@ import { apiPost, esc } from '../api.js';
 
 export function renderLogin(container, { onAuth, navigate }) {
   container.innerHTML = `
-    <div class="card">
+    <div class="card auth-card">
       <h2>Log in</h2>
       <form id="loginForm">
         <div class="form-group">
@@ -13,12 +13,11 @@ export function renderLogin(container, { onAuth, navigate }) {
           <label for="password">Password</label>
           <input type="password" id="password" name="password" required>
         </div>
-        <div class="form-group">
-          <div id="error" class="error"></div>
+        <div id="error" class="error" style="display:none;"></div>
+        <div class="actions-right">
+          <button type="submit">Log in</button>
         </div>
-        <button type="submit">Log in</button>
-        <p>Don't have an account? <a href="#/register">Create an account</a></p>
-        <p><a href="#/judge">Browse Judge Schedule without logging in</a></p>
+        <p class="subtle">Don't have an account? <a href="#/register">Create an account</a> · <a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
   `;
@@ -36,52 +35,53 @@ export function renderLogin(container, { onAuth, navigate }) {
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';
+      errorDiv.style.display = 'block';
     }
   });
 }
 
 export function renderRegister(container, { onAuth, navigate }) {
   container.innerHTML = `
-    <div class="card">
+    <div class="card auth-card">
       <h2>Register</h2>
       <form id="registerForm">
-        <div class="form-group">
-          <label for="name">Name</label>
-          <input type="text" id="name" name="name" required>
-        </div>
-        <div class="form-group">
-          <label for="email">Email</label>
-          <input type="email" id="email" name="email" required>
-        </div>
-        <div class="form-group">
-          <label for="password">Password</label>
-          <input type="password" id="password" name="password" minlength="8" required>
-        </div>
-        <div class="form-group">
-          <label for="chapter">School / Chapter</label>
-          <input type="text" id="chapter" name="chapter">
-        </div>
-        <div class="form-group">
-          <label for="phone">Telephone Number</label>
-          <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12">
-        </div>
-        <div class="form-group">
-          <label for="role">I want to…</label>
-          <select id="role" name="role" required>
-            <option value="COMPETITOR">Compete (individual or team captain)</option>
-            <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <div id="judgeNote" class="note" style="display: none;">
-            <p>Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
+        <div class="form-grid">
+          <div class="form-group span-full">
+            <label for="name">Name</label>
+            <input type="text" id="name" name="name" required>
+          </div>
+          <div class="form-group span-full">
+            <label for="email">Email</label>
+            <input type="email" id="email" name="email" required>
+          </div>
+          <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" minlength="8" required>
+          </div>
+          <div class="form-group">
+            <label for="phone">Telephone Number</label>
+            <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12">
+          </div>
+          <div class="form-group">
+            <label for="chapter">School / Chapter</label>
+            <input type="text" id="chapter" name="chapter">
+          </div>
+          <div class="form-group">
+            <label for="role">I want to…</label>
+            <select id="role" name="role" required>
+              <option value="COMPETITOR">Compete (individual or team captain)</option>
+              <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
+            </select>
           </div>
         </div>
-        <div class="form-group">
-          <div id="error" class="error"></div>
+        <div id="judgeNote" class="note" style="display: none;">
+          <p>Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
         </div>
-        <button type="submit">Register</button>
-        <p><a href="#/judge">Browse Judge Schedule without logging in</a></p>
+        <div id="error" class="error" style="display:none;"></div>
+        <div class="actions-right">
+          <button type="submit">Register</button>
+        </div>
+        <p class="subtle"><a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
   `;
@@ -122,6 +122,7 @@ export function renderRegister(container, { onAuth, navigate }) {
       if (!PHONE_REGEX.test(phoneVal)) {
         const errorDiv = document.getElementById('error');
         errorDiv.textContent = 'Please enter a valid telephone number formatted as 555-444-1234.';
+        errorDiv.style.display = 'block';
         return;
       }
     }
@@ -133,6 +134,7 @@ export function renderRegister(container, { onAuth, navigate }) {
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';
+      errorDiv.style.display = 'block';
     }
   });
 }

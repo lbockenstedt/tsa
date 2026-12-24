@@ -17,7 +17,7 @@ export async function renderMySignups(container, { user }) {
   } else {
     html += '<table class="data-table"><thead><tr>' +
       '<th>Session</th><th>Event / State</th><th>Role</th><th>Status</th>' +
-      '<th>Team / Chapter</th><th>Time Window</th><th></th></tr></thead><tbody>';
+      '<th>Team / Chapter</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
     for (const s of signups) {
       const timeStart = fmtDate(s.timeSlot?.startsAt);
       const timeEnd = fmtDate(s.timeSlot?.endsAt);
@@ -28,9 +28,9 @@ export async function renderMySignups(container, { user }) {
         `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
         `<td>${esc(s.teamName ?? s.chapterName ?? '')}</td>` +
         `<td>${timeStart} – ${timeEnd}</td>` +
-        '<td>';
+        '<td class="actions-col">';
       if (s.session?.status === 'OPEN') {
-        html += `<button class="btn-danger" data-cancel-signup="${esc(String(s.id))}" ` +
+        html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
           `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
       }
       html += '</td></tr>';
@@ -202,7 +202,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       html += '<p>No judge signups yet.</p>';
     } else {
       html += '<table class="data-table"><thead><tr>' +
-        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th></th></tr></thead><tbody>';
+        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
       for (const s of judgeSignups) {
         const timeStart = fmtDate(s.timeSlot?.startsAt);
         const timeEnd = fmtDate(s.timeSlot?.endsAt);
@@ -210,9 +210,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           `<td>${esc(s.session?.name ?? '')}</td>` +
           `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
           `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
-          `<td>${timeStart} – ${timeEnd}</td><td>`;
+          `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
         if (s.session?.status === 'OPEN') {
-          html += `<button class="btn-danger" data-cancel-signup="${esc(String(s.id))}" ` +
+          html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
             `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
         }
         html += '</td></tr>';
@@ -240,11 +240,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       }
     }
 
-    html += '<h2>My Judge Schedule</h2>';
     if (!judgeAssignments.length) {
-      html += '<p>No judge assignments yet.</p>';
+      html += '<h2>My Judge Schedule</h2><p>No judge assignments yet.</p>';
     } else {
-      html += '<button id="print-schedule-btn" class="btn-primary">Print Schedule</button>';
+      html += '<div class="section-header-row"><h2>My Judge Schedule</h2><div class="actions-right"><button type="button" id="print-schedule-btn" class="btn-primary btn-small">Print Schedule</button></div></div>';
       html += '<table class="data-table"><thead><tr>' +
         '<th>Session</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
         '<th>Chapter</th><th>Members</th></tr></thead><tbody>';
@@ -623,9 +622,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 sessionHtml += '<div class="judge-admin-signups">';
                 for (const js of slotJudges) {
                   sessionHtml += '<div class="judge-admin-signup-row">' +
-                    `<span>${esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''}</span> ` +
-                    `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span> ` +
-                    `<button class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
+                    `<span>${esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''} ` +
+                    `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span></span>` +
+                    `<button type="button" class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
                     `data-deny-signup="${esc(String(js.id))}">Deny Approval</button>` +
                     '</div>';
                 }

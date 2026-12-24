@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, toIsoLocal } from '../api.js';
+import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 
 function toLocalDatetimeInput(iso) {
   if (!iso) return '';
@@ -34,8 +35,13 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
   let editingRuleId = null;
   let formVisible = false;
   let activeTokenTarget = 'body';
+  let cleanupRuleAutosave = null;
 
   async function renderRules(notice = '') {
+    if (cleanupRuleAutosave) {
+      cleanupRuleAutosave();
+      cleanupRuleAutosave = null;
+    }
     const [rulesRes, events, deliveriesRes] = await Promise.all([
       apiGet('/admin/email-rules'),
       apiGet('/events'),
@@ -67,7 +73,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               <th>Audience</th>
               <th>Trigger</th>
               <th>Status</th>
-              <th>Actions</th>
+              <th class="actions-col">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -109,7 +115,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
                       : `<button type="button" class="btn-small secondary" data-toggle-rule="${esc(String(r.id))}">${r.enabled ? 'Enabled' : 'Paused'}</button>`
                     }
                   </td>
-                  <td class="doc-item-actions">${actionsHtml}</td>
+                  <td class="actions-col">${actionsHtml}</td>
                 </tr>
               `;
             }).join('')}
@@ -281,15 +287,19 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       : '<p class="muted">No automated emails have been sent yet.</p>';
 
     hostEl.innerHTML = `
-      <h2>Email Automations &amp; Templates</h2>
-      <div class="card">
-        <p>Manage all automated emails in one place — including the built-in Judge Signup Confirmation plus unlimited scheduled reminders (e.g. 3 days before an event), specific-date blasts, and signup triggers for Judges, Students, and Admins.
-          <span class="badge ${smtpConfigured ? 'ok' : 'warn'}">${smtpConfigured ? 'SMTP Configured' : 'SMTP Dev Log Mode'}</span>
-        </p>
-        <div class="muted-btn-row">
+      <div class="section-header-row">
+        <div>
+          <h2>Email Automations &amp; Templates</h2>
+          <p class="subtle" style="margin:0;">Manage all automated emails in one place — built-in Judge Signup Confirmation plus scheduled reminders, specific-date blasts, and signup triggers.
+            <span class="badge ${smtpConfigured ? 'ok' : 'warn'}">${smtpConfigured ? 'SMTP Configured' : 'SMTP Dev Log Mode'}</span>
+          </p>
+        </div>
+        <div class="actions-right">
           <button type="button" id="btn-new-email-rule" class="btn-primary">+ New Email Rule</button>
           <button type="button" id="btn-run-due-rules" class="secondary">Run Due Emails Now</button>
         </div>
+      </div>
+      <div class="card">
         <div id="email-rules-msg">${notice ? `<div class="notice">${esc(notice)}</div>` : ''}</div>
         ${formCardHtml}
         <div class="doc-section">
@@ -456,6 +466,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       });
 
       hostEl.querySelector('#btn-cancel-rule').addEventListener('click', () => {
+        if (cleanupRuleAutosave) { cleanupRuleAutosave(); cleanupRuleAutosave = null; }
         editingRuleId = null;
         formVisible = false;
         renderRules();
@@ -483,18 +494,13 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
         }
       });
 
-      formEl.addEventListener('submit', async (e) => {
-        e.preventDefault();
+      const readRulePayload = () => {
         const recipientRoles = isEditingBuiltinJudgeRule
           ? ['JUDGE']
           : Array.from(formEl.querySelectorAll('input[name="ruleRole"]:checked')).map(c => c.value);
-        if (!recipientRoles.length) {
-          showErr('Select at least one recipient user type (Judges, Students, or Admins).');
-          return;
-        }
         const scope = scopeEl.value;
         const triggerType = triggerEl.value;
-        const payload = isEditingBuiltinJudgeRule
+        return isEditingBuiltinJudgeRule
           ? {
               name: hostEl.querySelector('#rule-name').value.trim(),
               enabled: hostEl.querySelector('#rule-enabled').checked,
@@ -518,18 +524,95 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
             };
+      };
+
+      const isRulePayloadValid = (p) => {
+        if (!p.name || !p.subject || !String(p.body || '').trim()) return false;
+        if (!isEditingBuiltinJudgeRule) {
+          if (!p.recipientRoles || !p.recipientRoles.length) return false;
+          if (p.triggerType === 'SPECIFIC_DATE' && !p.scheduledAt) return false;
+        }
+        return true;
+      };
+
+      const initialRuleSnap = JSON.stringify(readRulePayload());
+      const prevRuleSnapshot = editingRule
+        ? (isEditingBuiltinJudgeRule
+            ? { name: editingRule.name, enabled: editingRule.enabled, subject: editingRule.subject, body: editingRule.body }
+            : {
+                name: editingRule.name,
+                enabled: editingRule.enabled,
+                scope: editingRule.scope,
+                stateId: editingRule.stateId ?? null,
+                eventId: editingRule.eventId ?? null,
+                recipientRoles: editingRule.recipientRoles || ['JUDGE'],
+                recipientScope: editingRule.recipientScope || 'EVENT_SIGNUPS',
+                triggerType: editingRule.triggerType,
+                offsetValue: editingRule.offsetValue ?? null,
+                offsetUnit: editingRule.offsetUnit ?? null,
+                offsetDirection: editingRule.offsetDirection ?? null,
+                referencePoint: editingRule.referencePoint ?? null,
+                scheduledAt: editingRule.scheduledAt ?? null,
+                subject: editingRule.subject,
+                body: editingRule.body,
+              })
+        : null;
+
+      async function saveRule({ fromAutosave = false } = {}) {
+        const payload = readRulePayload();
+        if (!isEditingBuiltinJudgeRule && (!payload.recipientRoles || !payload.recipientRoles.length)) {
+          showErr('Select at least one recipient user type (Judges, Students, or Admins).');
+          return;
+        }
         try {
+          if (cleanupRuleAutosave) { cleanupRuleAutosave(); cleanupRuleAutosave = null; }
           if (editingRule) {
-            await apiPatch(`/admin/email-rules/${editingRule.id}`, payload);
+            const targetId = editingRule.id;
+            await apiPatch(`/admin/email-rules/${targetId}`, payload);
+            editingRuleId = null;
+            formVisible = false;
+            await renderRules(fromAutosave ? 'Email rule auto-saved.' : 'Email rule updated.');
+            showUndoToast({
+              message: fromAutosave ? `Auto-saved "${payload.name}".` : `Updated "${payload.name}".`,
+              onUndo: async () => {
+                await apiPatch(`/admin/email-rules/${targetId}`, prevRuleSnapshot);
+                await renderRules('Email rule changes undone.');
+              },
+            });
           } else {
-            await apiPost('/admin/email-rules', payload);
+            const created = await apiPost('/admin/email-rules', payload);
+            editingRuleId = null;
+            formVisible = false;
+            await renderRules(fromAutosave ? 'New email rule auto-saved.' : 'Email rule created.');
+            showUndoToast({
+              message: fromAutosave ? `Auto-saved "${created.name}".` : `Created "${created.name}".`,
+              onUndo: async () => {
+                await apiDelete(`/admin/email-rules/${created.id}`);
+                await renderRules('New email rule removed.');
+              },
+            });
           }
-          editingRuleId = null;
-          formVisible = false;
-          await renderRules(editingRule ? 'Email rule updated.' : 'Email rule created.');
         } catch (err) {
           showErr(err);
         }
+      }
+
+      formEl.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await saveRule({ fromAutosave: false });
+      });
+
+      const formCardEl = hostEl.querySelector('#email-rule-form-card');
+      cleanupRuleAutosave = attachClickOutsideAutosave(formCardEl, {
+        ignoreSelector: '#btn-new-email-rule, [data-edit-rule]',
+        isDirty: () => JSON.stringify(readRulePayload()) !== initialRuleSnap,
+        isValid: () => isRulePayloadValid(readRulePayload()),
+        onSave: () => saveRule({ fromAutosave: true }),
+        onClose: () => {
+          editingRuleId = null;
+          formVisible = false;
+          renderRules();
+        },
       });
     }
   }

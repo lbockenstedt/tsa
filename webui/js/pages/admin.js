@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete, esc } from '../api.js';
+import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleDataCard } from '../sample_panel.js';
 
 export async function renderAdminStates(container, { user }) {
@@ -10,20 +11,30 @@ export async function renderAdminStates(container, { user }) {
   const states = await apiGet('/states');
   container.innerHTML = `
     <h2>Admin States</h2>
-    <form id="add-state-form">
-      <label for="state-name">Name:</label>
-      <input type="text" id="state-name" name="name" required>
-      <label for="state-code">Code:</label>
-      <input type="text" id="state-code" name="code" required>
-      <button type="submit">Add State</button>
-    </form>
+    <div class="card">
+      <form id="add-state-form">
+        <div class="form-grid">
+          <div>
+            <label for="state-name">Name:</label>
+            <input type="text" id="state-name" name="name" required>
+          </div>
+          <div>
+            <label for="state-code">Code:</label>
+            <input type="text" id="state-code" name="code" required>
+          </div>
+          <div class="actions-right">
+            <button type="submit">Add State</button>
+          </div>
+        </div>
+      </form>
+    </div>
     <table id="states-table">
       <thead>
         <tr>
           <th>Name</th>
           <th>Code</th>
           <th>Event Count</th>
-          <th>Actions</th>
+          <th class="actions-col">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -32,8 +43,8 @@ export async function renderAdminStates(container, { user }) {
             <td>${esc(s.name)}</td>
             <td>${esc(s.code)}</td>
             <td>${s.eventCount}</td>
-            <td>
-              <button data-delete-state="${s.id}">Delete</button>
+            <td class="actions-col">
+              <button type="button" class="btn-small danger" data-delete-state="${s.id}">Delete</button>
             </td>
           </tr>
         `).join('')}
@@ -64,46 +75,68 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
   container.innerHTML = `
     <h2>Admin Users</h2>
     ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
-    <form id="create-user-form">
-      <label for="user-name">Name:</label>
-      <input type="text" id="user-name" name="name" required>
-      <label for="user-email">Email:</label>
-      <input type="email" id="user-email" name="email" required>
-      <label for="user-password">Password:</label>
-      <input type="password" id="user-password" name="password" required minlength="8">
-      ${user.isSuperAdmin ? `
-        <label for="user-vault-secret">Vault Secret Ref:</label>
-        <input type="text" id="user-vault-secret" name="vaultSecretRef">
-      ` : ''}
-      <label for="user-role">Role:</label>
-      <select id="user-role" name="role" required>
-        ${user.isSuperAdmin ? `
-          <option value="ADMIN">ADMIN</option>
-        ` : ''}
-        <option value="JUDGE">JUDGE</option>
-        <option value="COMPETITOR">COMPETITOR</option>
-        <option value="CHECKIN">CHECKIN</option>
-      </select>
-      <label for="user-state">State:</label>
-      <select id="user-state" name="state" required>
-        ${user.isSuperAdmin ? `
-          <option value="">Global / Super Admin</option>
-        ` : ''}
-        ${states.map(s => `
-          <option value="${s.id}" ${user.stateName === s.name ? 'selected' : ''}>${esc(s.name)}</option>
-        `).join('')}
-      </select>
-      <label for="user-chapter">Chapter:</label>
-      <input type="text" id="user-chapter" name="chapter">
-      <button type="submit">Create User</button>
-    </form>
+    <div class="card">
+      <form id="create-user-form">
+        <div class="form-grid">
+          <div>
+            <label for="user-name">Name:</label>
+            <input type="text" id="user-name" name="name" required>
+          </div>
+          <div>
+            <label for="user-email">Email:</label>
+            <input type="email" id="user-email" name="email" required>
+          </div>
+          <div>
+            <label for="user-password">Password:</label>
+            <input type="password" id="user-password" name="password" required minlength="8">
+          </div>
+          ${user.isSuperAdmin ? `
+            <div>
+              <label for="user-vault-secret">Vault Secret Ref:</label>
+              <input type="text" id="user-vault-secret" name="vaultSecretRef">
+            </div>
+          ` : ''}
+          <div>
+            <label for="user-role">Role:</label>
+            <select id="user-role" name="role" required>
+              ${user.isSuperAdmin ? `
+                <option value="ADMIN">ADMIN</option>
+              ` : ''}
+              <option value="JUDGE">JUDGE</option>
+              <option value="COMPETITOR">COMPETITOR</option>
+              <option value="CHECKIN">CHECKIN</option>
+            </select>
+          </div>
+          <div>
+            <label for="user-state">State:</label>
+            <select id="user-state" name="state" required>
+              ${user.isSuperAdmin ? `
+                <option value="">Global / Super Admin</option>
+              ` : ''}
+              ${states.map(s => `
+                <option value="${s.id}" ${user.stateName === s.name ? 'selected' : ''}>${esc(s.name)}</option>
+              `).join('')}
+            </select>
+          </div>
+          <div>
+            <label for="user-chapter">Chapter:</label>
+            <input type="text" id="user-chapter" name="chapter">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="submit">Create User</button>
+        </div>
+      </form>
+    </div>
     <h3>Pending Judge Approvals</h3>
     <ul id="pending-judge-approvals">
       ${users.filter(u => u.judgeRequested).map(u => `
         <li>
-          ${esc(u.name)} (${esc(u.email)})
-          <button data-approve-user="${u.id}">Approve as Judge</button>
-          <button data-reject-user="${u.id}">Reject</button>
+          <span>${esc(u.name)} (${esc(u.email)})</span>
+          <div class="actions-right">
+            <button type="button" class="btn-small" data-approve-user="${u.id}">Approve as Judge</button>
+            <button type="button" class="btn-small danger" data-reject-user="${u.id}">Reject</button>
+          </div>
         </li>
       `).join('')}
     </ul>
@@ -116,7 +149,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
           <th>State</th>
           <th>Chapter</th>
           <th>Role</th>
-          <th>Actions</th>
+          <th class="actions-col">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -134,8 +167,8 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
                 <option value="CHECKIN" ${u.role === 'CHECKIN' ? 'selected' : ''}>CHECKIN</option>
               </select>
             </td>
-            <td>
-              <button data-delete-user="${u.id}">Delete</button>
+            <td class="actions-col">
+              <button type="button" class="btn-small danger" data-delete-user="${u.id}">Delete</button>
             </td>
           </tr>
         `).join('')}
@@ -186,10 +219,20 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     select.addEventListener('change', async (e) => {
       const userId = select.getAttribute('data-role-user');
       const nextRole = e.target.value;
+      const prevRole = rowUser?.role;
       select.disabled = true;
       try {
         const updated = await apiPatch('/admin/users/' + userId + '/role', { role: nextRole });
         await renderAdminUsers(container, { user, notice: `Updated ${updated.name} role to ${updated.role}.` });
+        if (prevRole && prevRole !== nextRole) {
+          showUndoToast({
+            message: `Changed ${updated.name} role to ${updated.role}.`,
+            onUndo: async () => {
+              await apiPatch('/admin/users/' + userId + '/role', { role: prevRole });
+              await renderAdminUsers(container, { user, notice: `Restored ${updated.name} role to ${prevRole}.` });
+            },
+          });
+        }
       } catch (error) {
         await renderAdminUsers(container, { user });
         const errorBanner = document.createElement('div');
@@ -219,62 +262,69 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
   const [updateStatus, vaultConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault')]);
   container.innerHTML = `
     <h2>Admin System</h2>
-    <h3>At-Rest Encryption & Cloud Vault</h3>
-    <p>Fernet At-Rest PII Encryption: Active</p>
-    <label for="vault-provider">Provider:</label>
-    <select id="vault-provider" name="provider">
-      <option value="none" ${vaultConfig.provider === 'none' ? 'selected' : ''}>none (Local Fernet Key)</option>
-      <option value="azure" ${vaultConfig.provider === 'azure' ? 'selected' : ''}>azure (Azure Key Vault)</option>
-      <option value="oci" ${vaultConfig.provider === 'oci' ? 'selected' : ''}>oci (OCI Vault)</option>
-    </select>
-    <div id="vault-config-fields">
-      ${vaultConfig.provider === 'azure' ? `
-        <label for="vault-url">Vault URL:</label>
-        <input type="text" id="vault-url" name="vaultUrl" value="${esc(vaultConfig.azure.vault_url || '')}">
-        <label for="use-managed-identity">Use Managed Identity:</label>
-        <input type="checkbox" id="use-managed-identity" name="useManagedIdentity" ${vaultConfig.azure.use_managed_identity ? 'checked' : ''}>
-        <label for="tenant-id">Tenant ID:</label>
-        <input type="text" id="tenant-id" name="tenantId" value="${esc(vaultConfig.azure.tenant_id || '')}">
-        <label for="client-id">Client ID:</label>
-        <input type="text" id="client-id" name="clientId" value="${esc(vaultConfig.azure.client_id || '')}">
-        <label for="client-secret">Client Secret:</label>
-        <input type="password" id="client-secret" name="clientSecret" value="${esc(vaultConfig.azure.client_secret || '')}">
-      ` : ''}
-      ${vaultConfig.provider === 'oci' ? `
-        <label for="region">Region:</label>
-        <input type="text" id="region" name="region" value="${esc(vaultConfig.oci.region || '')}">
-        <label for="tenancy-ocid">Tenancy OCID:</label>
-        <input type="text" id="tenancy-ocid" name="tenancyOcid" value="${esc(vaultConfig.oci.tenancy_ocid || '')}">
-        <label for="user-ocid">User OCID:</label>
-        <input type="text" id="user-ocid" name="userOcid" value="${esc(vaultConfig.oci.user_ocid || '')}">
-        <label for="fingerprint">Fingerprint:</label>
-        <input type="text" id="fingerprint" name="fingerprint" value="${esc(vaultConfig.oci.fingerprint || '')}">
-        <label for="key-path">Key Path:</label>
-        <input type="text" id="key-path" name="keyPath" value="${esc(vaultConfig.oci.key_path || '')}">
-        <label for="vault-ocid">Vault OCID:</label>
-        <input type="text" id="vault-ocid" name="vaultOcid" value="${esc(vaultConfig.oci.vault_ocid || '')}">
-        <label for="compartment-ocid">Compartment OCID:</label>
-        <input type="text" id="compartment-ocid" name="compartmentOcid" value="${esc(vaultConfig.oci.compartment_ocid || '')}">
-        <label for="key-ocid">Key OCID:</label>
-        <input type="text" id="key-ocid" name="keyOcid" value="${esc(vaultConfig.oci.key_ocid || '')}">
-      ` : ''}
+    <div class="card-grid">
+      <div class="card">
+        <div class="card-header-row">
+          <h3>At-Rest Encryption &amp; Cloud Vault</h3>
+          <span class="badge ok">Fernet Active</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:0.65rem;">
+          <div class="span-full">
+            <label for="vault-provider">Provider:</label>
+            <select id="vault-provider" name="provider">
+              <option value="none" ${vaultConfig.provider === 'none' ? 'selected' : ''}>none (Local Fernet Key)</option>
+              <option value="azure" ${vaultConfig.provider === 'azure' ? 'selected' : ''}>azure (Azure Key Vault)</option>
+              <option value="oci" ${vaultConfig.provider === 'oci' ? 'selected' : ''}>oci (OCI Vault)</option>
+            </select>
+          </div>
+        </div>
+        <div id="vault-config-fields" class="form-grid">
+          ${vaultConfig.provider === 'azure' ? `
+            <div><label for="vault-url">Vault URL:</label><input type="text" id="vault-url" name="vaultUrl" value="${esc(vaultConfig.azure.vault_url || '')}"></div>
+            <div><label for="tenant-id">Tenant ID:</label><input type="text" id="tenant-id" name="tenantId" value="${esc(vaultConfig.azure.tenant_id || '')}"></div>
+            <div><label for="client-id">Client ID:</label><input type="text" id="client-id" name="clientId" value="${esc(vaultConfig.azure.client_id || '')}"></div>
+            <div><label for="client-secret">Client Secret:</label><input type="password" id="client-secret" name="clientSecret" value="${esc(vaultConfig.azure.client_secret || '')}"></div>
+            <div class="span-full"><label><input type="checkbox" id="use-managed-identity" name="useManagedIdentity" ${vaultConfig.azure.use_managed_identity ? 'checked' : ''}> Use Managed Identity</label></div>
+          ` : ''}
+          ${vaultConfig.provider === 'oci' ? `
+            <div><label for="region">Region:</label><input type="text" id="region" name="region" value="${esc(vaultConfig.oci.region || '')}"></div>
+            <div><label for="tenancy-ocid">Tenancy OCID:</label><input type="text" id="tenancy-ocid" name="tenancyOcid" value="${esc(vaultConfig.oci.tenancy_ocid || '')}"></div>
+            <div><label for="user-ocid">User OCID:</label><input type="text" id="user-ocid" name="userOcid" value="${esc(vaultConfig.oci.user_ocid || '')}"></div>
+            <div><label for="fingerprint">Fingerprint:</label><input type="text" id="fingerprint" name="fingerprint" value="${esc(vaultConfig.oci.fingerprint || '')}"></div>
+            <div><label for="key-path">Key Path:</label><input type="text" id="key-path" name="keyPath" value="${esc(vaultConfig.oci.key_path || '')}"></div>
+            <div><label for="vault-ocid">Vault OCID:</label><input type="text" id="vault-ocid" name="vaultOcid" value="${esc(vaultConfig.oci.vault_ocid || '')}"></div>
+            <div><label for="compartment-ocid">Compartment OCID:</label><input type="text" id="compartment-ocid" name="compartmentOcid" value="${esc(vaultConfig.oci.compartment_ocid || '')}"></div>
+            <div><label for="key-ocid">Key OCID:</label><input type="text" id="key-ocid" name="keyOcid" value="${esc(vaultConfig.oci.key_ocid || '')}"></div>
+          ` : ''}
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-test-vault" class="secondary">Test Connection</button>
+          <button type="button" id="btn-save-vault">Save Vault Config</button>
+        </div>
+        <p id="vault-config-feedback"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>System &amp; Nightly Updates</h3>
+          <div class="actions-right">
+            <button type="button" id="btn-check-updates" class="secondary btn-small">Check for updates</button>
+            <button type="button" id="btn-apply-update" class="btn-small">Update now</button>
+          </div>
+        </div>
+        <div class="kv-grid">
+          <div class="kv-item"><strong>Branch:</strong> ${esc(updateStatus.branch)}</div>
+          <div class="kv-item"><strong>Installed:</strong> ${esc(updateStatus.localCommit)}</div>
+          <div class="kv-item"><strong>Remote:</strong> ${esc(updateStatus.remoteCommit)}</div>
+          <div class="kv-item"><strong>Last Good:</strong> ${esc(updateStatus.lastGoodCommit)}</div>
+          <div class="kv-item"><strong>Update Available:</strong> ${updateStatus.updateAvailable ? 'Yes' : 'No'}</div>
+          <div class="kv-item"><strong>Maintenance Window:</strong> ${updateStatus.maintenanceWindowActive ? 'Yes' : 'No'}</div>
+          <div class="kv-item"><strong>Watchdog Active:</strong> ${updateStatus.watchdogActive ? 'Yes' : 'No'}</div>
+        </div>
+        <p id="update-feedback"></p>
+        <p class="subtle" style="margin:0.5rem 0 0;">Configure SMTP, IMAP, and automated email rules on the <a href="#/admin/email">Email page</a>.</p>
+      </div>
     </div>
-    <button id="btn-save-vault">Save Vault Config</button>
-    <button id="btn-test-vault">Test Connection</button>
-    <p id="vault-config-feedback"></p>
-    <h3>System & Nightly Updates</h3>
-    <p>Git Branch: ${esc(updateStatus.branch)}</p>
-    <p>Installed Commit: ${esc(updateStatus.localCommit)}</p>
-    <p>Remote Commit: ${esc(updateStatus.remoteCommit)}</p>
-    <p>Last-Known-Good Commit: ${esc(updateStatus.lastGoodCommit)}</p>
-    <p>Update Available: ${updateStatus.updateAvailable ? 'Yes' : 'No'}</p>
-    <p>Maintenance Window Active: ${updateStatus.maintenanceWindowActive ? 'Yes' : 'No'}</p>
-    <p>Watchdog Active: ${updateStatus.watchdogActive ? 'Yes' : 'No'}</p>
-    <button id="btn-check-updates">Check for updates</button>
-    <button id="btn-apply-update">Update now</button>
-    <p id="update-feedback"></p>
-    <h3>Email Services (SMTP &amp; IMAP)</h3>
-    <p>Configure outbound SMTP, inbound IMAP processing, and judge confirmation templates on the <a href="#/admin/email">Email page</a>.</p>
     <div id="sample-data-host"></div>
   `;
 
@@ -332,35 +382,22 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     fieldsContainer.innerHTML = '';
     if (provider === 'azure') {
       fieldsContainer.innerHTML += `
-        <label for="vault-url">Vault URL:</label>
-        <input type="text" id="vault-url" name="vaultUrl">
-        <label for="use-managed-identity">Use Managed Identity:</label>
-        <input type="checkbox" id="use-managed-identity" name="useManagedIdentity">
-        <label for="tenant-id">Tenant ID:</label>
-        <input type="text" id="tenant-id" name="tenantId">
-        <label for="client-id">Client ID:</label>
-        <input type="text" id="client-id" name="clientId">
-        <label for="client-secret">Client Secret:</label>
-        <input type="password" id="client-secret" name="clientSecret">
+        <div><label for="vault-url">Vault URL:</label><input type="text" id="vault-url" name="vaultUrl"></div>
+        <div><label for="tenant-id">Tenant ID:</label><input type="text" id="tenant-id" name="tenantId"></div>
+        <div><label for="client-id">Client ID:</label><input type="text" id="client-id" name="clientId"></div>
+        <div><label for="client-secret">Client Secret:</label><input type="password" id="client-secret" name="clientSecret"></div>
+        <div class="span-full"><label><input type="checkbox" id="use-managed-identity" name="useManagedIdentity"> Use Managed Identity</label></div>
       `;
     } else if (provider === 'oci') {
       fieldsContainer.innerHTML += `
-        <label for="region">Region:</label>
-        <input type="text" id="region" name="region">
-        <label for="tenancy-ocid">Tenancy OCID:</label>
-        <input type="text" id="tenancy-ocid" name="tenancyOcid">
-        <label for="user-ocid">User OCID:</label>
-        <input type="text" id="user-ocid" name="userOcid">
-        <label for="fingerprint">Fingerprint:</label>
-        <input type="text" id="fingerprint" name="fingerprint">
-        <label for="key-path">Key Path:</label>
-        <input type="text" id="key-path" name="keyPath">
-        <label for="vault-ocid">Vault OCID:</label>
-        <input type="text" id="vault-ocid" name="vaultOcid">
-        <label for="compartment-ocid">Compartment OCID:</label>
-        <input type="text" id="compartment-ocid" name="compartmentOcid">
-        <label for="key-ocid">Key OCID:</label>
-        <input type="text" id="key-ocid" name="keyOcid">
+        <div><label for="region">Region:</label><input type="text" id="region" name="region"></div>
+        <div><label for="tenancy-ocid">Tenancy OCID:</label><input type="text" id="tenancy-ocid" name="tenancyOcid"></div>
+        <div><label for="user-ocid">User OCID:</label><input type="text" id="user-ocid" name="userOcid"></div>
+        <div><label for="fingerprint">Fingerprint:</label><input type="text" id="fingerprint" name="fingerprint"></div>
+        <div><label for="key-path">Key Path:</label><input type="text" id="key-path" name="keyPath"></div>
+        <div><label for="vault-ocid">Vault OCID:</label><input type="text" id="vault-ocid" name="vaultOcid"></div>
+        <div><label for="compartment-ocid">Compartment OCID:</label><input type="text" id="compartment-ocid" name="compartmentOcid"></div>
+        <div><label for="key-ocid">Key OCID:</label><input type="text" id="key-ocid" name="keyOcid"></div>
       `;
     }
   }
@@ -497,17 +534,33 @@ export async function renderAdminOrganizations(container, { user }) {
     <h2>Organizations &amp; Filtered Event Links</h2>
     <div class="card">
       <form id="create-org-form">
-        ${stateField}
-        <input type="text" id="org-name" placeholder="Organization name (e.g. Acme Engineering)" required>
+        <div class="form-grid">
+          ${user.isSuperAdmin ? `<div>${stateField}</div>` : stateField}
+          <div>
+            <label for="org-name">Organization Name:</label>
+            <input type="text" id="org-name" placeholder="Organization name (e.g. Acme Engineering)" required>
+          </div>
+        </div>
         <div id="org-event-checklist" class="org-event-checklist">${checklistHtml(initialStateId, [], [], 'create')}</div>
-        <button type="submit">Create Organization &amp; Generate URL</button>
+        <div class="actions-right">
+          <button type="submit">Create Organization &amp; Generate URL</button>
+        </div>
         <div id="org-form-msg"></div>
       </form>
     </div>
     <div id="org-list">
       ${orgs.map(org => `
-        <div class="org-card">
-          <h3>${esc(org.name)}</h3> <span>${esc(org.stateName || '')}</span>
+        <div class="org-card" data-org-card="${org.id}">
+          <div class="card-header-row">
+            <div>
+              <h3>${esc(org.name)}</h3>
+              <span class="badge">${esc(org.stateName || '')}</span>
+            </div>
+            <div class="actions-right">
+              <button type="button" class="btn-small" data-save-org="${org.id}">Save Allowed Events</button>
+              <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
+            </div>
+          </div>
           <div class="org-url-row">
             <input type="text" readonly value="${esc(window.location.origin + org.sharePath)}" data-org-url="${org.id}">
             <button type="button" class="secondary btn-small" data-copy-org="${org.id}">Copy Link</button>
@@ -516,8 +569,6 @@ export async function renderAdminOrganizations(container, { user }) {
           <div class="org-event-checklist">
             ${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}
           </div>
-          <button type="button" class="btn-small" data-save-org="${org.id}">Save Allowed Events</button>
-          <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
         </div>
       `).join('')}
     </div>
@@ -542,10 +593,60 @@ export async function renderAdminOrganizations(container, { user }) {
     });
   }
 
+  const orgsById = new Map(orgs.map(o => [String(o.id), o]));
+  const orgCleanups = [];
+  const readOrgSelections = (card) => ({
+    allowedEventIds: Array.from(card.querySelectorAll('[data-conf-cb]:checked')).map(cb => Number(cb.value)),
+    allowedSessionIds: Array.from(card.querySelectorAll('[data-sess-cb]:checked')).map(cb => Number(cb.value)),
+  });
+
+  async function saveOrgCard(orgId, card, saveBtn, { fromAutosave = false } = {}) {
+    const org = orgsById.get(String(orgId));
+    const prevAllowedEvents = [...(org?.allowedEventIds || [])];
+    const prevAllowedSessions = org?.allowedSessionIds != null ? [...org.allowedSessionIds] : null;
+    const nextSel = readOrgSelections(card);
+    try {
+      await apiPatch(`/organizations/${orgId}`, nextSel);
+      if (org) {
+        org.allowedEventIds = nextSel.allowedEventIds;
+        org.allowedSessionIds = nextSel.allowedSessionIds;
+      }
+      if (saveBtn) {
+        saveBtn.textContent = 'Saved!';
+        setTimeout(() => { saveBtn.textContent = 'Save Allowed Events'; }, 2000);
+      }
+      showUndoToast({
+        message: fromAutosave ? `Auto-saved "${org?.name || 'organization'}".` : `Saved "${org?.name || 'organization'}".`,
+        onUndo: async () => {
+          await apiPatch(`/organizations/${orgId}`, {
+            allowedEventIds: prevAllowedEvents,
+            allowedSessionIds: prevAllowedSessions,
+          });
+          await renderAdminOrganizations(container, { user });
+        },
+      });
+    } catch (error) {
+      if (saveBtn) saveBtn.textContent = `Failed: ${error.message}`;
+    }
+  }
+
   wireConfSessionPicker(document.getElementById('org-event-checklist'), 'create');
   container.querySelectorAll('.org-card').forEach(card => {
     const saveBtn = card.querySelector('[data-save-org]');
-    if (saveBtn) wireConfSessionPicker(card, saveBtn.getAttribute('data-save-org'));
+    if (!saveBtn) return;
+    const orgId = saveBtn.getAttribute('data-save-org');
+    wireConfSessionPicker(card, orgId);
+    const initialSnap = JSON.stringify(readOrgSelections(card));
+    let currentSnap = initialSnap;
+    const cleanup = attachClickOutsideAutosave(card, {
+      isDirty: () => JSON.stringify(readOrgSelections(card)) !== currentSnap,
+      isValid: () => true,
+      onSave: async () => {
+        await saveOrgCard(orgId, card, saveBtn, { fromAutosave: true });
+        currentSnap = JSON.stringify(readOrgSelections(card));
+      },
+    });
+    orgCleanups.push(cleanup);
   });
 
   document.getElementById('create-org-form').addEventListener('submit', async (e) => {
@@ -556,6 +657,7 @@ export async function renderAdminOrganizations(container, { user }) {
     const allowedEventIds = Array.from(document.querySelectorAll('#org-event-checklist [data-conf-cb]:checked')).map(cb => Number(cb.value));
     const allowedSessionIds = Array.from(document.querySelectorAll('#org-event-checklist [data-sess-cb]:checked')).map(cb => Number(cb.value));
     try {
+      orgCleanups.forEach(fn => fn());
       await apiPost('/organizations', { stateId, name, allowedEventIds, allowedSessionIds });
       renderAdminOrganizations(container, { user });
     } catch (error) {
@@ -583,15 +685,7 @@ export async function renderAdminOrganizations(container, { user }) {
     button.addEventListener('click', async () => {
       const orgId = button.getAttribute('data-save-org');
       const card = button.closest('.org-card');
-      const allowedEventIds = Array.from(card.querySelectorAll('[data-conf-cb]:checked')).map(cb => Number(cb.value));
-      const allowedSessionIds = Array.from(card.querySelectorAll('[data-sess-cb]:checked')).map(cb => Number(cb.value));
-      try {
-        await apiPatch(`/organizations/${orgId}`, { allowedEventIds, allowedSessionIds });
-        button.textContent = 'Saved!';
-        setTimeout(() => { button.textContent = 'Save Allowed Events'; }, 2000);
-      } catch (error) {
-        button.textContent = `Failed: ${error.message}`;
-      }
+      await saveOrgCard(orgId, card, button, { fromAutosave: false });
     });
   });
 
@@ -600,6 +694,7 @@ export async function renderAdminOrganizations(container, { user }) {
       const orgId = button.getAttribute('data-delete-org');
       if (!confirm('Delete this organization and its share URL?')) return;
       try {
+        orgCleanups.forEach(fn => fn());
         await apiDelete(`/organizations/${orgId}`);
         renderAdminOrganizations(container, { user });
       } catch (error) {

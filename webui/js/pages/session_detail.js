@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel } from '../api.js';
+import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { renderDocItemsHtml, renderAddDocFormHtml, wireAddDocForm } from './admin_email_docs.js';
 
 export async function renderSessionDetail(container, { id, user, navigate }) {
@@ -10,15 +11,22 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         const headerCard = document.createElement('div');
         headerCard.className = 'card';
         headerCard.innerHTML = `
-            <h2>${esc(session.name)}</h2>
-            <div class="badge">${esc(levelLabel(session.level))}</div>
-            ${session.event ? `<p><strong>Event:</strong> ${esc(session.event.name || session.event)}</p>` : ''}
-            ${session.state ? `<p><strong>State:</strong> ${esc(session.state)}</p>` : ''}
-            <p><strong>Type:</strong> ${esc(session.sessionType)}</p>
-            <p><strong>Participation Mode:</strong> ${esc(session.participationMode)}</p>
-            <p><strong>Status:</strong> ${esc(session.status)}</p>
-            <p><strong>Location:</strong> ${esc(session.location || '—')}</p>
-            <p><strong>Dates:</strong> ${fmtDate(session.startsAt)} – ${fmtDate(session.endsAt)}</p>
+            <div class="card-header-row">
+                <div>
+                    <h2>${esc(session.name)}</h2>
+                    <span class="badge">${esc(levelLabel(session.eventLevel || session.level || session.sessionType))}</span>
+                </div>
+                ${user.role === 'ADMIN' ? `<div class="actions-right"><button type="button" class="btn btn-small secondary" data-toggle-edit-session="true">Edit Description &amp; Details</button></div>` : ''}
+            </div>
+            <div class="kv-grid">
+                ${(session.eventName || session.event) ? `<div class="kv-item"><strong>Event:</strong> ${esc(session.eventName || session.event?.name || session.event)}</div>` : ''}
+                ${(session.stateName || session.state) ? `<div class="kv-item"><strong>State:</strong> ${esc(session.stateName || session.state)}</div>` : ''}
+                <div class="kv-item"><strong>Type:</strong> ${esc(session.sessionType)}</div>
+                <div class="kv-item"><strong>Mode:</strong> ${esc(session.participationMode)}</div>
+                <div class="kv-item"><strong>Status:</strong> ${esc(session.status)}</div>
+                <div class="kv-item"><strong>Location:</strong> ${esc(session.location || '—')}</div>
+                <div class="kv-item span-full"><strong>Dates:</strong> ${fmtDate(session.startsAt)} – ${fmtDate(session.endsAt)}</div>
+            </div>
             ${session.description ? `<p class="event-short-desc"><strong>Short Description:</strong> ${esc(session.description)}</p>` : ''}
             ${session.details ? `<div class="event-details"><strong>Details:</strong><div class="event-details-body">${esc(session.details)}</div></div>` : ''}
             ${user.role === 'ADMIN' ? `
@@ -26,13 +34,12 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 <label for="inline-session-desc">Short Description:</label>
                 <input type="text" id="inline-session-desc" maxlength="250" value="${esc(session.description || '')}">
                 <label for="inline-session-details">Details:</label>
-                <textarea id="inline-session-details" rows="5">${esc(session.details || '')}</textarea>
+                <textarea id="inline-session-details" class="email-body-textarea" rows="6">${esc(session.details || '')}</textarea>
                 <div class="inline-edit-actions">
                   <button type="button" data-save-session="true">Save</button>
                   <button type="button" class="secondary" data-cancel-edit-session="true">Cancel</button>
                 </div>
               </div>
-              <button type="button" class="btn btn-small secondary" data-toggle-edit-session="true">Edit Description &amp; Details</button>
             ` : ''}
             <div id="session-msg"></div>
         `;
@@ -41,35 +48,59 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         if (user.role === 'ADMIN') {
           const toggleBtn = headerCard.querySelector('[data-toggle-edit-session]');
           const editForm = headerCard.querySelector('[data-inline-edit-session]');
+          let cleanupSessionAutosave = null;
+          const prevSessionSnap = { description: session.description || '', details: session.details || '' };
+
+          async function saveSessionInline({ fromAutosave = false } = {}) {
+            const descInput = headerCard.querySelector('#inline-session-desc');
+            const detailsInput = headerCard.querySelector('#inline-session-details');
+            const msgDiv = headerCard.querySelector('#session-msg');
+            const nextPayload = { description: descInput.value.trim(), details: detailsInput.value.trim() };
+
+            try {
+              if (cleanupSessionAutosave) { cleanupSessionAutosave(); cleanupSessionAutosave = null; }
+              await apiPatch(`/sessions/${id}`, nextPayload);
+              await renderSessionDetail(container, { id, user, navigate });
+              showUndoToast({
+                message: fromAutosave ? `Auto-saved "${session.name}".` : `Updated "${session.name}".`,
+                onUndo: async () => {
+                  await apiPatch(`/sessions/${id}`, prevSessionSnap);
+                  await renderSessionDetail(container, { id, user, navigate });
+                },
+              });
+            } catch (error) {
+              msgDiv.textContent = error.message || 'Failed to save changes. Please try again.';
+            }
+          }
+
           toggleBtn?.addEventListener('click', () => {
-            if (editForm) {
-              editForm.style.display = editForm.style.display === 'none' ? 'block' : 'none';
+            if (!editForm) return;
+            const opening = editForm.style.display === 'none';
+            if (cleanupSessionAutosave) { cleanupSessionAutosave(); cleanupSessionAutosave = null; }
+            editForm.style.display = opening ? 'block' : 'none';
+            if (opening) {
+              cleanupSessionAutosave = attachClickOutsideAutosave(editForm, {
+                ignoreSelector: '[data-toggle-edit-session]',
+                isDirty: () => {
+                  const d = headerCard.querySelector('#inline-session-desc')?.value.trim() || '';
+                  const dt = headerCard.querySelector('#inline-session-details')?.value.trim() || '';
+                  return d !== prevSessionSnap.description.trim() || dt !== prevSessionSnap.details.trim();
+                },
+                isValid: () => true,
+                onSave: () => saveSessionInline({ fromAutosave: true }),
+                onClose: () => { editForm.style.display = 'none'; },
+              });
             }
           });
 
           const cancelBtn = headerCard.querySelector('[data-cancel-edit-session]');
           cancelBtn?.addEventListener('click', () => {
-            if (editForm) {
-              editForm.style.display = 'none';
-            }
+            if (cleanupSessionAutosave) { cleanupSessionAutosave(); cleanupSessionAutosave = null; }
+            if (editForm) editForm.style.display = 'none';
           });
 
           const saveBtn = headerCard.querySelector('[data-save-session]');
-          saveBtn?.addEventListener('click', async () => {
-            const descInput = headerCard.querySelector('#inline-session-desc');
-            const detailsInput = headerCard.querySelector('#inline-session-details');
-            const msgDiv = headerCard.querySelector('#session-msg');
-
-            try {
-              await apiPatch(`/sessions/${id}`, {
-                description: descInput.value.trim(),
-                details: detailsInput.value.trim()
-              });
-              renderSessionDetail(container, { id, user, navigate });
-            } catch (error) {
-              msgDiv.textContent = error.message || 'Failed to save changes. Please try again.';
-            }
-          });
+          saveBtn?.addEventListener('click', () => saveSessionInline({ fromAutosave: false }));
         }
 
         // ── 2. Competitor / Interview Signup Card ───────────────────────────────
@@ -88,26 +119,29 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 compCard.innerHTML = `
                     <h3>Competitor / Interview Signup</h3>
                     <form id="signup-form">
-                        <label for="timeSlotId">Time Slot:</label>
-                        <select name="timeSlotId" required>
-                            ${openCompSlots.map(sl => `
-                                <option value="${sl.id}">${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}, ${sl.competitorRemaining ?? sl.capacity ?? 1} spot(s) remaining</option>
-                            `).join('')}
-                        </select>
-                        ${bothMode ? `
-                            <fieldset>
-                                <legend>Entry Type:</legend>
-                                <label><input type="radio" name="entryType" value="COMPETITOR" checked> Competitor</label>
-                                <label><input type="radio" name="entryType" value="INTERVIEWER"> Interviewer</label>
-                            </fieldset>
-                        ` : ''}
-                        <label for="teamName">Team Name:</label>
-                        <input type="text" name="teamName">
-                        <label for="teamMembers">Team Members (comma-separated):</label>
-                        <input type="text" name="teamMembers">
-                        <label for="chapter">Chapter:</label>
-                        <input type="text" name="chapter">
-                        <button type="submit">Sign Up</button>
+                        <div class="form-grid">
+                            <div class="span-full">
+                                <label for="timeSlotId">Time Slot:</label>
+                                <select name="timeSlotId" required>
+                                    ${openCompSlots.map(sl => `
+                                        <option value="${sl.id}">${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}, ${sl.competitorRemaining ?? sl.capacity ?? 1} spot(s) remaining</option>
+                                    `).join('')}
+                                </select>
+                            </div>
+                            ${bothMode ? `
+                                <fieldset class="span-full">
+                                    <legend>Entry Type:</legend>
+                                    <label><input type="radio" name="entryType" value="COMPETITOR" checked> Competitor</label>
+                                    <label><input type="radio" name="entryType" value="INTERVIEWER"> Interviewer</label>
+                                </fieldset>
+                            ` : ''}
+                            <div><label for="teamName">Team Name:</label><input type="text" name="teamName"></div>
+                            <div><label for="teamMembers">Team Members (comma-separated):</label><input type="text" name="teamMembers"></div>
+                            <div><label for="chapter">Chapter:</label><input type="text" name="chapter"></div>
+                        </div>
+                        <div class="actions-right" style="margin-top:0.65rem;">
+                            <button type="submit">Sign Up</button>
+                        </div>
                     </form>
                 `;
 
@@ -142,9 +176,13 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     <h3>Judge Signup</h3>
                     ${openJudgeSlots.map(sl => `
                         <div class="judge-slot">
-                            <strong>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}</strong>
-                            <span>${sl.judgeRemaining} of ${sl.judgeCapacity ?? 0} judge slot(s) available</span>
-                            <button class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
+                            <div class="judge-slot-info">
+                                <strong>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}</strong>
+                                <span>${sl.judgeRemaining} of ${sl.judgeCapacity ?? 0} judge slot(s) available</span>
+                            </div>
+                            <div class="actions-right">
+                                <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
+                            </div>
                         </div>
                     `).join('')}
                 `;
@@ -207,11 +245,15 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             const suCard = document.createElement('div');
             suCard.className = 'card';
             suCard.innerHTML = `
-                <h3>Signups</h3>
-                <a href="/api/sessions/${id}/signups/export.csv" class="btn btn-small">Export Signups CSV</a>
+                <div class="card-header-row">
+                    <h3>Signups</h3>
+                    <div class="actions-right">
+                        <a href="/api/sessions/${id}/signups/export.csv" class="btn btn-small">Export Signups CSV</a>
+                    </div>
+                </div>
                 <table>
                     <thead><tr>
-                        <th>User</th><th>Phone</th><th>Role</th><th>Approved</th><th>Team / Chapter</th><th>Time Window</th><th>Actions</th>
+                        <th>User</th><th>Phone</th><th>Role</th><th>Approved</th><th>Team / Chapter</th><th>Time Window</th><th class="actions-col">Actions</th>
                     </tr></thead>
                     <tbody>
                         ${signups.map(s => `
@@ -222,12 +264,12 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                                 <td>${s.approved ? '<span class="badge badge-ok">Approved</span>' : '<span class="badge badge-pending">Pending</span>'}</td>
                                 <td>${esc([s.teamName, s.chapter].filter(Boolean).join(' / ') || '—')}</td>
                                 <td>${fmtDate(s.timeSlot?.startsAt)} – ${fmtDate(s.timeSlot?.endsAt)}</td>
-                                <td>
+                                <td class="actions-col">
                                     ${s.role === 'JUDGE' ? (
                                       !s.approved
-                                        ? `<button class="btn btn-small" data-approve="${s.id}">Approve</button>
-                                           <button class="btn btn-small danger" data-reject="${s.id}">Deny</button>`
-                                        : `<button class="btn btn-small danger" data-reject="${s.id}">Deny Approval</button>`
+                                        ? `<button type="button" class="btn btn-small" data-approve="${s.id}">Approve</button>
+                                           <button type="button" class="btn btn-small danger" data-reject="${s.id}">Deny</button>`
+                                        : `<button type="button" class="btn btn-small danger" data-reject="${s.id}">Deny Approval</button>`
                                     ) : ''}
                                 </td>
                             </tr>
@@ -259,9 +301,13 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             const isAdmin = user.role === 'ADMIN';
 
             asCard.innerHTML = `
-                <h3>Assignments Schedule</h3>
-                <button id="btn-print-schedule" class="btn btn-small">Print Schedule</button>
-                <a href="/api/sessions/${id}/assignments/export.csv" class="btn btn-small">Export Schedule CSV</a>
+                <div class="card-header-row">
+                    <h3>Assignments Schedule</h3>
+                    <div class="actions-right">
+                        <button type="button" id="btn-print-schedule" class="btn btn-small secondary">Print Schedule</button>
+                        <a href="/api/sessions/${id}/assignments/export.csv" class="btn btn-small">Export Schedule CSV</a>
+                    </div>
+                </div>
                 <table>
                     <thead><tr>
                         <th>Room</th><th>Time Window</th><th>Competitor / Team</th><th>Chapter</th><th>Assigned Judge</th>
@@ -310,10 +356,14 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             const adminCard = document.createElement('div');
             adminCard.className = 'card';
             adminCard.innerHTML = `
-                <h3>Admin Controls</h3>
-                <button id="btn-close-signups" class="btn btn-small">Close Signups</button>
-                <button id="btn-run-assign" class="btn btn-small">Run Auto-Assignment</button>
-                <button id="btn-delete-session" class="btn btn-small btn-danger">Delete Session</button>
+                <div class="card-header-row">
+                    <h3>Admin Controls</h3>
+                    <div class="actions-right">
+                        <button type="button" id="btn-close-signups" class="btn btn-small secondary">Close Signups</button>
+                        <button type="button" id="btn-run-assign" class="btn btn-small">Run Auto-Assignment</button>
+                        <button type="button" id="btn-delete-session" class="btn btn-small danger">Delete Session</button>
+                    </div>
+                </div>
             `;
             container.appendChild(adminCard);
 

@@ -6,34 +6,32 @@ export async function mountSampleDataCard(hostEl, { onChange } = {}) {
     const card = document.createElement('div');
     card.className = 'card';
 
+    const headerRow = document.createElement('div');
+    headerRow.className = 'card-header-row';
+
     const title = document.createElement('h3');
     title.textContent = 'Sample / Demo Data';
-    card.appendChild(title);
+    headerRow.appendChild(title);
 
-    const statusText = document.createElement('p');
-    if (status.loaded) {
-        statusText.textContent = `Sample data loaded: ${status.counts.states} states, ${status.counts.events} events, ${status.counts.sessions} sessions, ${status.counts.users} users`;
-    } else {
-        statusText.textContent = 'No sample data currently loaded';
-    }
-    card.appendChild(statusText);
+    const actions = document.createElement('div');
+    actions.className = 'actions-right';
 
     const btnLoadSample = document.createElement('button');
     btnLoadSample.type = 'button';
     btnLoadSample.id = 'btn-load-sample';
-    btnLoadSample.className = 'btn btn-primary';
+    btnLoadSample.className = 'btn btn-primary btn-small';
     btnLoadSample.textContent = 'Load Sample Data';
     btnLoadSample.addEventListener('click', async () => {
         await apiPost('/admin/sample-data/load');
         mountSampleDataCard(hostEl, { onChange });
         if (onChange) onChange();
     });
-    card.appendChild(btnLoadSample);
+    actions.appendChild(btnLoadSample);
 
     const btnPurgeSample = document.createElement('button');
     btnPurgeSample.type = 'button';
     btnPurgeSample.id = 'btn-purge-sample';
-    btnPurgeSample.className = 'btn btn-danger';
+    btnPurgeSample.className = 'btn btn-danger btn-small';
     btnPurgeSample.textContent = 'Purge Sample Data';
     btnPurgeSample.disabled = !status.loaded;
     btnPurgeSample.addEventListener('click', async () => {
@@ -43,7 +41,17 @@ export async function mountSampleDataCard(hostEl, { onChange } = {}) {
             if (onChange) onChange();
         }
     });
-    card.appendChild(btnPurgeSample);
+    actions.appendChild(btnPurgeSample);
+    headerRow.appendChild(actions);
+    card.appendChild(headerRow);
+
+    const statusText = document.createElement('p');
+    if (status.loaded) {
+        statusText.textContent = `Sample data loaded: ${status.counts.states} states, ${status.counts.events} events, ${status.counts.sessions} sessions, ${status.counts.users} users`;
+    } else {
+        statusText.textContent = 'No sample data currently loaded';
+    }
+    card.appendChild(statusText);
 
     const msg = document.createElement('p');
     msg.id = 'sample-data-msg';
@@ -95,6 +103,8 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
         msg.textContent = 'Want to preview TSA with Kansas & Missouri events, competitions, interviews, and judge slots?';
         banner.appendChild(msg);
 
+        const actions = document.createElement('div');
+        actions.className = 'actions-right';
         const btnQuickLoadSample = document.createElement('button');
         btnQuickLoadSample.type = 'button';
         btnQuickLoadSample.id = 'btn-quick-load-sample';
@@ -104,12 +114,15 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
             await apiPost('/admin/sample-data/load');
             if (onChange) onChange();
         });
-        banner.appendChild(btnQuickLoadSample);
+        actions.appendChild(btnQuickLoadSample);
+        banner.appendChild(actions);
     } else {
         const msg = document.createElement('p');
         msg.textContent = `Sample data is currently loaded (${status.counts.states} states, ${status.counts.events} events, ${status.counts.sessions} sessions).`;
         banner.appendChild(msg);
 
+        const actions = document.createElement('div');
+        actions.className = 'actions-right';
         const btnQuickPurgeSample = document.createElement('button');
         btnQuickPurgeSample.type = 'button';
         btnQuickPurgeSample.id = 'btn-quick-purge-sample';
@@ -121,7 +134,8 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
                 if (onChange) onChange();
             }
         });
-        banner.appendChild(btnQuickPurgeSample);
+        actions.appendChild(btnQuickPurgeSample);
+        banner.appendChild(actions);
     }
 
     if (!hostEl || !hostEl.isConnected) return;

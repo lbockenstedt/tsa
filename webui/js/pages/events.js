@@ -1,4 +1,5 @@
 import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleBanner } from '../sample_panel.js';
 
 export async function renderEvents(container, { user, navigate }) {
@@ -22,18 +23,31 @@ export async function renderEvents(container, { user, navigate }) {
     </div>
   `;
 
-  const adminButtons = user.role === 'ADMIN' ? `
-    <div class="admin-buttons">
-      <button id="new-event-btn">+ New Event (State/Regional)</button>
-      <button id="new-session-btn">+ New Competition / Interview Session</button>
+  const pageHeader = `
+    <div class="page-header-row">
+      <h2>Events &amp; Sessions</h2>
+      ${user.role === 'ADMIN' ? `
+        <div class="actions-right">
+          <button type="button" id="new-event-btn">+ New Event (State/Regional)</button>
+          <button type="button" id="new-session-btn">+ New Competition / Interview Session</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  const onboardingCard = user.isSuperAdmin && states.length === 0 ? `
+    <div class="card">
+      <p style="margin:0;">No states configured yet. Start by creating a State (e.g. Kansas, Missouri) on the <a href="#/admin/states">States page</a>.</p>
     </div>
   ` : '';
 
-  const onboardingCard = user.isSuperAdmin && states.length === 0 ? `
-    <div class="onboarding-card">
-      <p>No states configured yet. Start by creating a State (e.g. Kansas, Missouri) on the <a href="#/admin/states">States page</a>.</p>
-    </div>
-  ` : '';
+  const eventsById = new Map(events.map(ev => [String(ev.id), ev]));
+  const activeInlineCleanups = new Map();
+
+  function clearAllInlineCleanups() {
+    for (const fn of activeInlineCleanups.values()) fn();
+    activeInlineCleanups.clear();
+  }
 
   function renderEventCards(eventsToRender, { searchQuery = '', onlyOpenJudge = false } = {}) {
     return eventsToRender.map(event => {
@@ -80,15 +94,20 @@ export async function renderEvents(container, { user, navigate }) {
         ? '<span class="badge restricted">Restricted (Admin Only)</span>'
         : '<span class="badge">Public</span>';
 
-      const adminControls = user.role === 'ADMIN' ? `
-        <a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a>
-        <button type="button" data-edit-event="${event.id}">Edit</button>
-        <button type="button" data-delete-event="${event.id}">Delete</button>
+      const adminButtonsHtml = user.role === 'ADMIN' ? `
+        <div class="actions-right">
+          <a class="btn btn-small secondary" href="#/admin/documents/${event.id}">Documents</a>
+          <button type="button" class="btn-small secondary" data-edit-event="${event.id}">Edit</button>
+          <button type="button" class="btn-small danger" data-delete-event="${event.id}">Delete</button>
+        </div>
+      ` : '';
+
+      const adminFormHtml = user.role === 'ADMIN' ? `
         <div class="inline-edit-form" data-inline-edit-event="${event.id}" style="display:none;">
           <label for="inline-event-desc-${event.id}">Short Description:</label>
           <input type="text" id="inline-event-desc-${event.id}" maxlength="250" value="${esc(event.description || '')}">
           <label for="inline-event-details-${event.id}">Details:</label>
-          <textarea id="inline-event-details-${event.id}" rows="5">${esc(event.details || '')}</textarea>
+          <textarea id="inline-event-details-${event.id}" class="email-body-textarea" rows="6">${esc(event.details || '')}</textarea>
           <div class="inline-edit-actions">
             <button type="button" data-save-event="${event.id}">Save</button>
             <button type="button" class="secondary" data-cancel-edit-event="${event.id}">Cancel</button>
@@ -99,12 +118,16 @@ export async function renderEvents(container, { user, navigate }) {
 
       return `
         <div class="event-card">
-          <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
-          <p>Location: ${esc(event.location)}</p>
-          <p>Dates: ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</p>
+          <div class="card-header-row">
+            <div>
+              <h3>${esc(event.name)} (${levelLabel(event.level)}) ${catBadge}</h3>
+              <div class="meta">${esc(event.location || '—')} · ${fmtDate(event.startsAt)} to ${fmtDate(event.endsAt)}</div>
+            </div>
+            ${adminButtonsHtml}
+          </div>
           ${event.description ? `<p class="event-short-desc">${esc(event.description)}</p>` : ''}
           ${event.details ? `<div class="event-details">${esc(event.details)}</div>` : ''}
-          ${adminControls}
+          ${adminFormHtml}
           <ul>${sessionsList}</ul>
         </div>
       `;
@@ -112,22 +135,70 @@ export async function renderEvents(container, { user, navigate }) {
   }
 
   function wireEventCardActions() {
+    clearAllInlineCleanups();
+
     container.querySelectorAll('[data-delete-event]').forEach(button => {
       button.addEventListener('click', async () => {
         const eventId = button.getAttribute('data-delete-event');
         if (confirm('Are you sure you want to delete this event?')) {
+          clearAllInlineCleanups();
           await apiDelete(`/events/${eventId}`);
           renderEvents(container, { user, navigate });
         }
       });
     });
 
+    async function saveEventInline(eventId, { fromAutosave = false } = {}) {
+      const descInput = container.querySelector(`#inline-event-desc-${eventId}`);
+      const detailsInput = container.querySelector(`#inline-event-details-${eventId}`);
+      const errorDiv = container.querySelector(`[data-inline-edit-error="${eventId}"]`);
+      const prevEv = eventsById.get(String(eventId));
+      const prevSnap = { description: prevEv?.description || '', details: prevEv?.details || '' };
+      const nextPayload = { description: descInput.value.trim(), details: detailsInput.value.trim() };
+
+      try {
+        clearAllInlineCleanups();
+        await apiPatch(`/events/${eventId}`, nextPayload);
+        await renderEvents(container, { user, navigate });
+        showUndoToast({
+          message: fromAutosave ? `Auto-saved "${prevEv?.name || 'event'}".` : `Updated "${prevEv?.name || 'event'}".`,
+          onUndo: async () => {
+            await apiPatch(`/events/${eventId}`, prevSnap);
+            await renderEvents(container, { user, navigate });
+          },
+        });
+      } catch (error) {
+        if (errorDiv) errorDiv.textContent = error.message || 'Failed to save changes. Please try again.';
+      }
+    }
+
     container.querySelectorAll('[data-edit-event]').forEach(button => {
       button.addEventListener('click', () => {
         const eventId = button.getAttribute('data-edit-event');
         const form = container.querySelector(`[data-inline-edit-event="${eventId}"]`);
-        if (form) {
-          form.style.display = form.style.display === 'none' ? 'block' : 'none';
+        if (!form) return;
+        const opening = form.style.display === 'none';
+        if (activeInlineCleanups.has(eventId)) {
+          activeInlineCleanups.get(eventId)();
+          activeInlineCleanups.delete(eventId);
+        }
+        form.style.display = opening ? 'block' : 'none';
+        if (opening) {
+          const prevEv = eventsById.get(String(eventId));
+          const initialDesc = prevEv?.description || '';
+          const initialDetails = prevEv?.details || '';
+          const cleanup = attachClickOutsideAutosave(form, {
+            ignoreSelector: `[data-edit-event="${eventId}"]`,
+            isDirty: () => {
+              const d = container.querySelector(`#inline-event-desc-${eventId}`)?.value.trim() || '';
+              const dt = container.querySelector(`#inline-event-details-${eventId}`)?.value.trim() || '';
+              return d !== initialDesc.trim() || dt !== initialDetails.trim();
+            },
+            isValid: () => true,
+            onSave: () => saveEventInline(eventId, { fromAutosave: true }),
+            onClose: () => { form.style.display = 'none'; },
+          });
+          activeInlineCleanups.set(eventId, cleanup);
         }
       });
     });
@@ -135,37 +206,27 @@ export async function renderEvents(container, { user, navigate }) {
     container.querySelectorAll('[data-cancel-edit-event]').forEach(button => {
       button.addEventListener('click', () => {
         const eventId = button.getAttribute('data-cancel-edit-event');
-        const form = container.querySelector(`[data-inline-edit-event="${eventId}"]`);
-        if (form) {
-          form.style.display = 'none';
+        if (activeInlineCleanups.has(eventId)) {
+          activeInlineCleanups.get(eventId)();
+          activeInlineCleanups.delete(eventId);
         }
+        const form = container.querySelector(`[data-inline-edit-event="${eventId}"]`);
+        if (form) form.style.display = 'none';
       });
     });
 
     container.querySelectorAll('[data-save-event]').forEach(button => {
       button.addEventListener('click', async () => {
         const eventId = button.getAttribute('data-save-event');
-        const descInput = container.querySelector(`#inline-event-desc-${eventId}`);
-        const detailsInput = container.querySelector(`#inline-event-details-${eventId}`);
-        const errorDiv = container.querySelector(`[data-inline-edit-error="${eventId}"]`);
-
-        try {
-          await apiPatch(`/events/${eventId}`, {
-            description: descInput.value.trim(),
-            details: detailsInput.value.trim()
-          });
-          renderEvents(container, { user, navigate });
-        } catch (error) {
-          errorDiv.textContent = error.message || 'Failed to save changes. Please try again.';
-        }
+        await saveEventInline(eventId, { fromAutosave: false });
       });
     });
   }
 
   container.innerHTML = `
     <div id="sample-banner-host"></div>
+    ${pageHeader}
     ${filterBar}
-    ${adminButtons}
     ${onboardingCard}
     <div class="event-list">
       ${renderEventCards(events)}
@@ -214,36 +275,61 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
   const stateOptions = states.map(state => `<option value="${state.id}">${esc(state.name)} (${esc(state.code)})</option>`).join('');
 
   const form = `
-    <form id="event-create-form">
-      <label for="state-id">State:</label>
-      <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'}>${stateOptions}</select>
-      <label for="event-name">Event Name:</label>
-      <input type="text" id="event-name" required>
-      <label for="event-level">Level:</label>
-      <select id="event-level" required>
-        <option value="STATE">State Event</option>
-        <option value="REGIONAL">Regional Event</option>
-        <option value="CHAPTER">Chapter Event</option>
-        <option value="NATIONAL">National Event</option>
-      </select>
-      <label for="event-category">Event Category:</label>
-      <select id="event-category" required>
-        <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
-        <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
-      </select>
-      <label for="event-location">Location:</label>
-      <input type="text" id="event-location" required>
-      <label for="event-description">Short Description:</label>
-      <input type="text" id="event-description" maxlength="250" placeholder="Brief summary shown on event cards">
-      <label for="event-details">Details:</label>
-      <textarea id="event-details" rows="5" placeholder="Full event details, schedule notes, parking, instructions..."></textarea>
-      <label for="event-starts">Starts:</label>
-      <input type="datetime-local" id="event-starts" required>
-      <label for="event-ends">Ends:</label>
-      <input type="datetime-local" id="event-ends" required>
-      <button type="submit">Create Event</button>
-      <div id="event-err" class="alert alert-error"></div>
-    </form>
+    <h2>Create Event / Conference</h2>
+    <div class="card">
+      <form id="event-create-form">
+        <div class="form-grid">
+          <div>
+            <label for="state-id">State:</label>
+            <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'}>${stateOptions}</select>
+          </div>
+          <div>
+            <label for="event-name">Event Name:</label>
+            <input type="text" id="event-name" required>
+          </div>
+          <div>
+            <label for="event-level">Level:</label>
+            <select id="event-level" required>
+              <option value="STATE">State Event</option>
+              <option value="REGIONAL">Regional Event</option>
+              <option value="CHAPTER">Chapter Event</option>
+              <option value="NATIONAL">National Event</option>
+            </select>
+          </div>
+          <div>
+            <label for="event-category">Event Category:</label>
+            <select id="event-category" required>
+              <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
+              <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
+            </select>
+          </div>
+          <div>
+            <label for="event-location">Location:</label>
+            <input type="text" id="event-location" required>
+          </div>
+          <div>
+            <label for="event-starts">Starts:</label>
+            <input type="datetime-local" id="event-starts" required>
+          </div>
+          <div>
+            <label for="event-ends">Ends:</label>
+            <input type="datetime-local" id="event-ends" required>
+          </div>
+          <div class="span-full">
+            <label for="event-description">Short Description:</label>
+            <input type="text" id="event-description" maxlength="250" placeholder="Brief summary shown on event cards">
+          </div>
+          <div class="span-full">
+            <label for="event-details">Details:</label>
+            <textarea id="event-details" class="email-body-textarea" rows="8" placeholder="Full event details, schedule notes, parking, instructions..."></textarea>
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="submit">Create Event</button>
+        </div>
+        <div id="event-err" class="alert alert-error"></div>
+      </form>
+    </div>
   `;
 
   container.innerHTML = form;
@@ -286,61 +372,96 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
   const eventOptions = events.map(event => `<option value="${event.id}">${esc(event.stateName)} — ${esc(event.name)} (${levelLabel(event.level)})</option>`).join('');
 
   const form = `
-    <form id="session-create-form">
-      <label for="parent-event">Parent Event:</label>
-      <select id="parent-event" required>${eventOptions}</select>
-      <label for="session-name">Session Name:</label>
-      <input type="text" id="session-name" required>
-      <label for="session-description">Short Description:</label>
-      <input type="text" id="session-description" maxlength="250" placeholder="Brief summary of this competition/interview">
-      <label for="session-details">Details:</label>
-      <textarea id="session-details" rows="5" placeholder="Full judging criteria, rules overview, room notes..."></textarea>
-      <label for="session-location">Location:</label>
-      <input type="text" id="session-location" required>
-      <label for="session-starts">Starts:</label>
-      <input type="datetime-local" id="session-starts" required>
-      <label for="session-ends">Ends:</label>
-      <input type="datetime-local" id="session-ends" required>
-      <label for="session-signups-close">Signups Close:</label>
-      <input type="datetime-local" id="session-signups-close" required>
-      <label for="session-type">Session Type:</label>
-      <select id="session-type" required>
-        <option value="COMPETITION">Competition</option>
-        <option value="INTERVIEW">Interview</option>
-      </select>
-      <label for="session-category">Event Category:</label>
-      <select id="session-category" required>
-        <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
-        <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
-      </select>
-      <label for="participation-mode">Participation Mode:</label>
-      <select id="participation-mode" required>
-        <option value="BOTH">Individual/Team</option>
-        <option value="INDIVIDUAL">Individual</option>
-        <option value="TEAM">Team</option>
-      </select>
-      <label for="max-team-size">Max Team Size:</label>
-      <input type="number" id="max-team-size" min="1" value="4" required>
-      <div id="time-slots">
-        <h4>Time Slots / Interview Windows</h4>
-        <button type="button" id="add-time-slot">Add Time Slot</button>
-        <ul id="time-slots-list"></ul>
-        <div id="interview-window-generator">
-          <h5>Quick Interview Window Generator</h5>
-          <label for="start-time">Start:</label>
-          <input type="datetime-local" id="start-time">
-          <label for="end-time">End:</label>
-          <input type="datetime-local" id="end-time">
-          <label for="interval-minutes">Interval Minutes:</label>
-          <input type="number" id="interval-minutes" min="1" value="15">
-          <label for="judge-slots-per-window">Judge Slots per Window:</label>
-          <input type="number" id="judge-slots-per-window" min="0" value="2">
-          <button type="button" id="generate-interview-windows">Generate Windows</button>
+    <h2>Create Competition / Interview Session</h2>
+    <div class="card">
+      <form id="session-create-form">
+        <div class="form-grid">
+          <div>
+            <label for="parent-event">Parent Event:</label>
+            <select id="parent-event" required>${eventOptions}</select>
+          </div>
+          <div>
+            <label for="session-name">Session Name:</label>
+            <input type="text" id="session-name" required>
+          </div>
+          <div>
+            <label for="session-location">Location:</label>
+            <input type="text" id="session-location" required>
+          </div>
+          <div>
+            <label for="session-starts">Starts:</label>
+            <input type="datetime-local" id="session-starts" required>
+          </div>
+          <div>
+            <label for="session-ends">Ends:</label>
+            <input type="datetime-local" id="session-ends" required>
+          </div>
+          <div>
+            <label for="session-signups-close">Signups Close:</label>
+            <input type="datetime-local" id="session-signups-close" required>
+          </div>
+          <div>
+            <label for="session-type">Session Type:</label>
+            <select id="session-type" required>
+              <option value="COMPETITION">Competition</option>
+              <option value="INTERVIEW">Interview</option>
+            </select>
+          </div>
+          <div>
+            <label for="session-category">Event Category:</label>
+            <select id="session-category" required>
+              <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
+              <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
+            </select>
+          </div>
+          <div>
+            <label for="participation-mode">Participation Mode:</label>
+            <select id="participation-mode" required>
+              <option value="BOTH">Individual/Team</option>
+              <option value="INDIVIDUAL">Individual</option>
+              <option value="TEAM">Team</option>
+            </select>
+          </div>
+          <div>
+            <label for="max-team-size">Max Team Size:</label>
+            <input type="number" id="max-team-size" min="1" value="4" required>
+          </div>
+          <div class="span-full">
+            <label for="session-description">Short Description:</label>
+            <input type="text" id="session-description" maxlength="250" placeholder="Brief summary of this competition/interview">
+          </div>
+          <div class="span-full">
+            <label for="session-details">Details:</label>
+            <textarea id="session-details" class="email-body-textarea" rows="8" placeholder="Full judging criteria, rules overview, room notes..."></textarea>
+          </div>
         </div>
-      </div>
-      <button type="submit">Create Session</button>
-      <div id="session-err" class="alert alert-error"></div>
-    </form>
+        <div id="time-slots" class="doc-section">
+          <div class="card-header-row">
+            <h4>Time Slots / Interview Windows</h4>
+            <div class="actions-right">
+              <button type="button" class="btn-small secondary" id="add-time-slot">+ Add Time Slot</button>
+            </div>
+          </div>
+          <ul id="time-slots-list"></ul>
+          <div id="interview-window-generator" class="doc-add-form">
+            <h5>Quick Interview Window Generator</h5>
+            <div class="form-grid">
+              <div><label for="start-time">Start:</label><input type="datetime-local" id="start-time"></div>
+              <div><label for="end-time">End:</label><input type="datetime-local" id="end-time"></div>
+              <div><label for="interval-minutes">Interval Minutes:</label><input type="number" id="interval-minutes" min="1" value="15"></div>
+              <div><label for="judge-slots-per-window">Judge Slots per Window:</label><input type="number" id="judge-slots-per-window" min="0" value="2"></div>
+            </div>
+            <div class="actions-right" style="margin-top:0.65rem;">
+              <button type="button" class="btn-small secondary" id="generate-interview-windows">Generate Windows</button>
+            </div>
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.85rem;">
+          <button type="submit">Create Session</button>
+        </div>
+        <div id="session-err" class="alert alert-error"></div>
+      </form>
+    </div>
   `;
 
   container.innerHTML = form;
@@ -355,14 +476,14 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const isInterview = sessionType === 'INTERVIEW';
     const list = document.getElementById('time-slots-list');
     const li = document.createElement('li');
-    li.className = 'slot-row';
+    li.className = 'slot-row slot-row-item';
     li.innerHTML = `
-      <input type="text" class="slot-room" placeholder="Room" value="${esc(room)}" required>
-      <input type="datetime-local" class="slot-start" value="${esc(startsAt)}" required>
-      <input type="datetime-local" class="slot-end" value="${esc(endsAt)}" required>
-      <label>Competitor Cap <input type="number" class="slot-capacity" min="1" value="${isInterview ? 1 : capacity}" ${isInterview ? 'readonly' : ''} required></label>
-      <label>Judge Slots <input type="number" class="slot-judge-cap" min="0" value="${judgeCapacity}" required></label>
-      <button type="button" class="btn btn-small slot-remove">Remove</button>
+      <div><label>Room <input type="text" class="slot-room" placeholder="Room" value="${esc(room)}" required></label></div>
+      <div><label>Start <input type="datetime-local" class="slot-start" value="${esc(startsAt)}" required></label></div>
+      <div><label>End <input type="datetime-local" class="slot-end" value="${esc(endsAt)}" required></label></div>
+      <div><label>Competitor Cap <input type="number" class="slot-capacity" min="1" value="${isInterview ? 1 : capacity}" ${isInterview ? 'readonly' : ''} required></label></div>
+      <div><label>Judge Slots <input type="number" class="slot-judge-cap" min="0" value="${judgeCapacity}" required></label></div>
+      <div class="actions-right"><button type="button" class="btn btn-small danger slot-remove">Remove</button></div>
     `;
     li.querySelector('.slot-remove').addEventListener('click', () => li.remove());
     list.appendChild(li);
