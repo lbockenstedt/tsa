@@ -176,18 +176,19 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
 }
 
 // Render the Email Services (SMTP & IMAP) configuration card for super admins.
-function renderEmailServicesCardHtml(emailCfg, userEmail) {
+// Collapsed by default; the caller persists the open state across re-renders.
+function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {}) {
   const smtp = emailCfg.smtp || {};
   const imap = emailCfg.imap || {};
   const sourceLabel = emailCfg.effectiveSmtpSource === 'stored'
     ? 'Configured via Admin UI'
     : (emailCfg.effectiveSmtpSource === 'env' ? 'Using .env SMTP Settings' : 'Not Configured (Dev Log Mode)');
   return `
-    <div class="section-header-row">
-      <h2>Email Services (SMTP &amp; IMAP)</h2>
-      <span class="badge ${emailCfg.smtpConfigured ? 'ok' : 'warn'}">${esc(sourceLabel)}</span>
-    </div>
-    <div class="card" id="email-services-card">
+    <details class="card" id="email-services-card"${open ? ' open' : ''}>
+      <summary>
+        <strong>Email Services (SMTP &amp; IMAP)</strong>
+        <span class="badge ${emailCfg.smtpConfigured ? 'ok' : 'warn'}">${esc(sourceLabel)}</span>
+      </summary>
       <p class="subtle" style="margin-top:0;">Configure outbound SMTP delivery and inbound IMAP mailbox processing. Passwords and vault references (<code>kv:&lt;secret&gt;</code>) are encrypted at rest.</p>
       <form id="email-services-form">
         <div class="doc-form-grid">
@@ -256,7 +257,7 @@ function renderEmailServicesCardHtml(emailCfg, userEmail) {
       </div>
       <div id="email-services-msg"></div>
       <div id="imap-messages-host"></div>
-    </div>
+    </details>
   `;
 }
 
@@ -302,6 +303,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
     : [{ id: user.stateId, name: user.stateName, code: '' }];
 
   let cleanupSvcAutosave = null;
+  let servicesCardOpen = false;
 
   async function loadAndRender(notice = '') {
     if (cleanupSvcAutosave) {
@@ -311,14 +313,16 @@ export async function renderAdminEmailTemplates(container, { user }) {
     const emailCfg = user.isSuperAdmin ? await apiGet('/admin/email-config') : null;
 
     container.innerHTML = `
-      ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email) : ''}
       ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
       <div id="email-rules-host"></div>
+      ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email, { open: servicesCardOpen }) : ''}
     `;
 
     if (emailCfg) {
       const svcMsg = container.querySelector('#email-services-msg');
       const imapHost = container.querySelector('#imap-messages-host');
+      const svcCard = container.querySelector('#email-services-card');
+      svcCard.addEventListener('toggle', () => { servicesCardOpen = svcCard.open; });
       const initialSvcSnap = JSON.stringify(readEmailServicesForm(container));
       const prevSvcPayload = {
         smtp: {
@@ -370,7 +374,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
         await saveServices({ fromAutosave: false });
       });
 
-      cleanupSvcAutosave = attachClickOutsideAutosave(container.querySelector('#email-services-card'), {
+      cleanupSvcAutosave = attachClickOutsideAutosave(svcCard, {
         ignoreSelector: '#btn-test-smtp, #btn-test-imap, #btn-fetch-imap, #smtp-test-recipient',
         isDirty: () => JSON.stringify(readEmailServicesForm(container)) !== initialSvcSnap,
         isValid: () => true,
