@@ -30,6 +30,9 @@ export async function renderEvents(container, { user, navigate }) {
         <div class="actions-right">
           <button type="button" id="new-event-btn">+ New Event (State/Regional)</button>
           <button type="button" id="new-session-btn">+ New Competition / Interview Session</button>
+          <a class="btn btn-small secondary" href="/api/events/export.csv">Export CSV</a>
+          <button type="button" class="btn btn-small secondary" id="import-csv-btn">Import CSV</button>
+          <input type="file" id="import-csv-file" accept=".csv" style="display:none;">
         </div>
       ` : ''}
     </div>
@@ -227,6 +230,7 @@ export async function renderEvents(container, { user, navigate }) {
     <div id="sample-banner-host"></div>
     ${pageHeader}
     ${filterBar}
+    ${user.role === 'ADMIN' ? '<div id="import-result" class="alert" style="display:none;"></div>' : ''}
     ${onboardingCard}
     <div class="event-list">
       ${renderEventCards(events)}
@@ -248,6 +252,46 @@ export async function renderEvents(container, { user, navigate }) {
 
   document.getElementById('new-event-btn')?.addEventListener('click', () => navigate('#/admin/event-new'));
   document.getElementById('new-session-btn')?.addEventListener('click', () => navigate('#/admin/session-new'));
+
+  document.getElementById('import-csv-btn')?.addEventListener('click', () => {
+    document.getElementById('import-csv-file')?.click();
+  });
+
+  document.getElementById('import-csv-file')?.addEventListener('change', async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const response = await fetch('/api/events/import', {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.detail || 'Import failed');
+      }
+      await renderEvents(container, { user, navigate });
+      const box = document.getElementById('import-result');
+      if (box) {
+        const lines = [`Imported ${result.created} event(s).`];
+        for (const item of result.errors || []) {
+          lines.push(`Row ${item.row}: ${item.error}`);
+        }
+        box.innerHTML = lines.map(esc).join('<br>');
+        box.style.display = 'block';
+      }
+    } catch (error) {
+      const box = document.getElementById('import-result');
+      if (box) {
+        box.textContent = error.message || 'Import failed. Please try again.';
+        box.style.display = 'block';
+      }
+    } finally {
+      event.target.value = '';
+    }
+  });
 
   function filterEvents() {
     const searchQuery = document.getElementById('session-search').value.trim().toLowerCase();
