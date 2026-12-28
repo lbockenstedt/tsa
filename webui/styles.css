@@ -228,6 +228,9 @@ td.actions-col {
 }
 .kv-item {
   font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .auth-card {
   max-width: 520px;
