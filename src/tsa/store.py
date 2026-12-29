@@ -363,6 +363,10 @@ class JsonStore:
                 "security": "starttls",
                 "username": "",
                 "password": "",
+                "authType": "basic",
+                "tenantId": "",
+                "clientId": "",
+                "clientSecret": "",
                 "fromAddress": "TSA <no-reply@example.org>",
                 "replyTo": "",
                 "timeoutSeconds": 15,
@@ -374,6 +378,10 @@ class JsonStore:
                 "security": "ssl",
                 "username": "",
                 "password": "",
+                "authType": "basic",
+                "tenantId": "",
+                "clientId": "",
+                "clientSecret": "",
                 "mailbox": "INBOX",
                 "pollIntervalSeconds": 300,
                 "timeoutSeconds": 15,
@@ -440,6 +448,35 @@ class JsonStore:
             payload["updatedAt"] = utc_now_iso()
             payload["updatedBy"] = updated_by
             self._write_json(self.data_dir / "tls_config.json", payload)
+            return payload
+
+    # ── Microsoft Entra ID (Azure AD) SSO Config ──────────────────────────
+
+    def _default_entra_config(self) -> Dict[str, Any]:
+        return {
+            "enabled": False,
+            "tenantId": "",
+            "clientId": "",
+            "clientSecret": "",
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+
+    def get_entra_config(self) -> Dict[str, Any]:
+        """Return the persisted Entra ID SSO configuration (secret unmasked; callers must mask)."""
+        defaults = self._default_entra_config()
+        saved = self._read_json(self.data_dir / "entra_config.json", {})
+        if not isinstance(saved, dict):
+            return defaults
+        return {**defaults, **saved}
+
+    def save_entra_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist the Entra ID SSO configuration."""
+        with self.transaction():
+            payload = {**self.get_entra_config(), **(cfg or {})}
+            payload["updatedAt"] = utc_now_iso()
+            payload["updatedBy"] = updated_by
+            self._write_json(self.data_dir / "entra_config.json", payload)
             return payload
 
     # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────

@@ -63,29 +63,11 @@ function render() {
 
   if (currentUser) {
     navbar.innerHTML = `
-      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> TSA Signups</span>
+      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /></span>
       <a href="#/events">Events</a>
       <a href="#/mine">My signups</a>
       <a href="#/judge">Judge Schedule</a>
     `;
-
-    if (currentUser.role === 'ADMIN') {
-      navbar.innerHTML += `
-        <a href="#/admin/event-new">New Event</a>
-        <a href="#/admin/session-new">New Session</a>
-        <a href="#/admin/users">Users</a>
-        <a href="#/admin/orgs">Organizations</a>
-        <a href="#/admin/email">Email</a>
-        <a href="#/admin/documents">Documents</a>
-      `;
-    }
-
-    if (currentUser.isSuperAdmin) {
-      navbar.innerHTML += `
-        <a href="#/admin/states">States</a>
-        <a href="#/admin/system">System</a>
-      `;
-    }
 
     navbar.innerHTML += `
       <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
@@ -104,7 +86,7 @@ function render() {
     });
   } else {
     navbar.innerHTML = `
-      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> TSA Signups</span>
+      <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /></span>
       <a href="#/judge">Judge Schedule</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
@@ -118,6 +100,23 @@ function render() {
   mainView.className = 'container';
   mainView.id = 'main-view';
   app.appendChild(mainView);
+
+  if (currentUser && currentUser.role === 'ADMIN') {
+    const footer = document.createElement('footer');
+    footer.className = 'admin-footer container';
+    footer.style.cssText = 'margin-top:2rem;padding:1rem 0;border-top:1px solid #e5e7eb;display:flex;flex-wrap:wrap;gap:1rem;font-size:0.9rem;';
+    footer.innerHTML = `
+      <strong>Admin:</strong>
+      <a href="#/admin/event-new">New Event</a>
+      <a href="#/admin/session-new">New Session</a>
+      <a href="#/admin/users">Users</a>
+      <a href="#/admin/orgs">Organizations</a>
+      <a href="#/admin/email">Email</a>
+      <a href="#/admin/documents">Documents</a>
+      ${currentUser.isSuperAdmin ? '<a href="#/admin/states">States</a><a href="#/admin/system">System</a>' : ''}
+    `;
+    app.appendChild(footer);
+  }
 
   const footer = document.createElement('footer');
   footer.className = 'footer';

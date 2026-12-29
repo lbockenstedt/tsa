@@ -8,6 +8,9 @@ import logging
 import re
 import smtplib
 from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import quote
+
+import httpx
 
 from tsa.config import get_settings
 
@@ -55,6 +58,114 @@ def _resolve_kv(value: str, store: JsonStore | None) -> str:
     return raw
 
 
+# ── Office 365 OAuth2 (Microsoft Graph) helpers ─────────────────────────────
+
+GRAPH_TOKEN_URL_TEMPLATE = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+GRAPH_API_BASE = "https://graph.microsoft.com/v1.0"
+
+
+def _is_oauth2(cfg: dict[str, Any]) -> bool:
+    """Return True when the resolved email config selects Office 365 OAuth2 auth."""
+    return str(cfg.get("authType") or "basic").lower() == "oauth2"
+
+
+def _graph_access_token(cfg: dict[str, Any]) -> str:
+    """Obtain a Microsoft Graph access token via client_credentials for an OAuth2 config."""
+    tenant_id = str(cfg.get("tenantId") or "").strip()
+    client_id = str(cfg.get("clientId") or "").strip()
+    client_secret = str(cfg.get("clientSecret") or "").strip()
+    if not tenant_id or not client_id or not client_secret:
+        raise ValueError("Office 365 OAuth2 requires tenantId, clientId, and clientSecret")
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    resp = httpx.post(
+        GRAPH_TOKEN_URL_TEMPLATE.format(tenant_id=quote(tenant_id, safe="")),
+        data={
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scope": GRAPH_SCOPE,
+        },
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = str(resp.json().get("error_description") or resp.json().get("error") or "")
+        except Exception:
+            detail = (resp.text or "")[:200]
+        raise ValueError(f"OAuth2 token request failed (HTTP {resp.status_code}): {detail}".strip())
+    token = str(resp.json().get("access_token") or "").strip()
+    if not token:
+        raise ValueError("OAuth2 token response did not include an access_token")
+    return token
+
+
+def _graph_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _send_mail_graph(cfg: dict[str, Any], to: str, subject: str, text: str, token: str | None = None) -> bool:
+    """Deliver a message through Microsoft Graph sendMail using an OAuth2 token."""
+    username = str(cfg.get("username") or "").strip()
+    if not username:
+        raise ValueError("A username (mailbox) is required for Office 365 OAuth2 sending")
+    token = token or _graph_access_token(cfg)
+    message: dict[str, Any] = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "Text", "content": text},
+            "toRecipients": [{"emailAddress": {"address": to}}],
+        }
+    }
+    if cfg.get("replyTo"):
+        message["message"]["replyTo"] = [{"emailAddress": {"address": str(cfg["replyTo"]).strip()}}]
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    resp = httpx.post(
+        f"{GRAPH_API_BASE}/users/{quote(username, safe='@.')}/sendMail",
+        json=message,
+        headers=_graph_headers(token),
+        timeout=timeout,
+    )
+    if resp.status_code not in (200, 202):
+        raise ValueError(f"Graph sendMail failed (HTTP {resp.status_code}): {(resp.text or '')[:200]}")
+    return True
+
+
+def _graph_list_messages(cfg: dict[str, Any], top: int = 10) -> list[dict[str, Any]]:
+    """Fetch recent message summaries from the mailbox via Microsoft Graph."""
+    username = str(cfg.get("username") or "").strip()
+    if not username:
+        raise ValueError("A username (mailbox) is required for Office 365 OAuth2 reading")
+    token = _graph_access_token(cfg)
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    resp = httpx.get(
+        f"{GRAPH_API_BASE}/users/{quote(username, safe='@.')}/messages?$top={int(top)}",
+        headers=_graph_headers(token),
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise ValueError(f"Graph message list failed (HTTP {resp.status_code}): {(resp.text or '')[:200]}")
+    value = resp.json().get("value")
+    return value if isinstance(value, list) else []
+
+
+def _graph_message_to_header_dict(msg: dict[str, Any]) -> dict[str, str]:
+    """Map a Graph message object onto the IMAP-style header dict used by the UI."""
+    sender = msg.get("from") or {}
+    sender_addr = sender.get("emailAddress") or {}
+    to_recipients = msg.get("toRecipients") or []
+    first_to = (to_recipients[0] or {}).get("emailAddress") or {} if to_recipients else {}
+    return {
+        "id": str(msg.get("id") or ""),
+        "from": str(sender_addr.get("address") or sender_addr.get("name") or ""),
+        "to": str(first_to.get("address") or ""),
+        "subject": str(msg.get("subject") or "(No Subject)"),
+        "date": str(msg.get("receivedDateTime") or ""),
+        "messageId": str(msg.get("internetMessageId") or ""),
+    }
+
+
 def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any] | None = None) -> dict[str, Any]:
     """Resolve effective outbound SMTP settings (override -> stored config -> env settings)."""
     if override is not None:
@@ -68,6 +179,10 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
             "security": security if security in ("starttls", "ssl", "none") else "starttls",
             "username": str(override.get("username") or "").strip(),
             "password": _resolve_kv(str(override.get("password") or ""), store),
+            "authType": str(override.get("authType") or "basic").lower(),
+            "tenantId": str(override.get("tenantId") or "").strip(),
+            "clientId": str(override.get("clientId") or "").strip(),
+            "clientSecret": _resolve_kv(str(override.get("clientSecret") or ""), store),
             "fromAddress": str(override.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
             "replyTo": str(override.get("replyTo") or "").strip(),
             "timeoutSeconds": int(override.get("timeoutSeconds") or 15),
@@ -87,6 +202,10 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
                 "security": security if security in ("starttls", "ssl", "none") else "starttls",
                 "username": str(stored.get("username") or "").strip(),
                 "password": _resolve_kv(str(stored.get("password") or ""), store),
+                "authType": str(stored.get("authType") or "basic").lower(),
+                "tenantId": str(stored.get("tenantId") or "").strip(),
+                "clientId": str(stored.get("clientId") or "").strip(),
+                "clientSecret": _resolve_kv(str(stored.get("clientSecret") or ""), store),
                 "fromAddress": str(stored.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
                 "replyTo": str(stored.get("replyTo") or "").strip(),
                 "timeoutSeconds": int(stored.get("timeoutSeconds") or 15),
@@ -103,6 +222,10 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
         "security": "ssl" if env_port == 465 else "starttls",
         "username": str(env_cfg.smtp_user or "").strip(),
         "password": str(env_cfg.smtp_pass or ""),
+        "authType": "basic",
+        "tenantId": "",
+        "clientId": "",
+        "clientSecret": "",
         "fromAddress": str(env_cfg.smtp_from or "TSA <no-reply@example.org>").strip(),
         "replyTo": "",
         "timeoutSeconds": 15,
@@ -129,6 +252,10 @@ def resolve_imap_config(store: JsonStore, override: dict[str, Any] | None = None
         "security": security if security in ("ssl", "starttls", "none") else "ssl",
         "username": str(raw.get("username") or "").strip(),
         "password": _resolve_kv(str(raw.get("password") or ""), store),
+        "authType": str(raw.get("authType") or "basic").lower(),
+        "tenantId": str(raw.get("tenantId") or "").strip(),
+        "clientId": str(raw.get("clientId") or "").strip(),
+        "clientSecret": _resolve_kv(str(raw.get("clientSecret") or ""), store),
         "mailbox": str(raw.get("mailbox") or "INBOX").strip() or "INBOX",
         "pollIntervalSeconds": int(raw.get("pollIntervalSeconds") or 300),
         "timeoutSeconds": int(raw.get("timeoutSeconds") or 15),
@@ -183,6 +310,8 @@ def send_mail(
         return False
 
     try:
+        if _is_oauth2(cfg):
+            return _send_mail_graph(cfg, to, subject, text)
         server = _open_smtp_client(cfg)
         msg = EmailMessage()
         msg.set_content(text)
@@ -209,6 +338,26 @@ def test_smtp_connection(
     resolved = resolve_smtp_config(store, override={**smtp_cfg, "enabled": True})
     if not resolved["host"]:
         return {"ok": False, "message": "SMTP host is required.", "testEmailSent": False}
+
+    if _is_oauth2(resolved):
+        try:
+            token = _graph_access_token(resolved)
+            if send_test_to and send_test_to.strip():
+                _send_mail_graph(resolved, send_test_to.strip(), "TSA SMTP Configuration Test",
+                                 "This is a test message confirming your TSA Office 365 OAuth2 configuration works.",
+                                 token=token)
+                return {
+                    "ok": True,
+                    "message": f"Authenticated with Microsoft Graph (token acquired) and sent test email to {send_test_to.strip()}.",
+                    "testEmailSent": True,
+                }
+            return {
+                "ok": True,
+                "message": f"Successfully acquired a Microsoft Graph OAuth2 access token for tenant {resolved['tenantId']}.",
+                "testEmailSent": False,
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Office 365 OAuth2 test failed: {exc}", "testEmailSent": False}
 
     try:
         server = _open_smtp_client(resolved)
@@ -243,6 +392,23 @@ def test_imap_connection(imap_cfg: dict[str, Any], store: JsonStore) -> dict[str
     resolved = resolve_imap_config(store, override={**imap_cfg, "enabled": True})
     if not resolved["host"]:
         return {"ok": False, "message": "IMAP host is required.", "mailbox": resolved["mailbox"], "totalMessages": 0, "unreadMessages": 0}
+
+    if _is_oauth2(resolved):
+        try:
+            messages = _graph_list_messages(resolved, top=10)
+            unread = sum(1 for m in messages if not m.get("isRead", True))
+            return {
+                "ok": True,
+                "message": (
+                    f"Authenticated with Microsoft Graph and read {len(messages)} recent message(s) "
+                    f"({unread} unread) from the mailbox."
+                ),
+                "mailbox": "Graph mailbox",
+                "totalMessages": len(messages),
+                "unreadMessages": unread,
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Office 365 OAuth2 inbound test failed: {exc}", "mailbox": "Graph mailbox", "totalMessages": 0, "unreadMessages": 0}
 
     client: imaplib.IMAP4 | None = None
     try:
@@ -287,6 +453,22 @@ def fetch_imap_messages(store: JsonStore, limit: int = 15, unseen_only: bool = F
     cfg = resolve_imap_config(store)
     if not cfg.get("enabled") or not cfg.get("host"):
         return {"ok": False, "message": "IMAP service is not enabled or configured.", "mailbox": cfg["mailbox"], "totalMessages": 0, "messages": []}
+
+    if _is_oauth2(cfg):
+        try:
+            raw_messages = _graph_list_messages(cfg, top=max(int(limit), 10))
+            if unseen_only:
+                raw_messages = [m for m in raw_messages if not m.get("isRead", True)]
+            messages = [_graph_message_to_header_dict(m) for m in raw_messages[-int(limit):]]
+            return {
+                "ok": True,
+                "message": f"Loaded {len(messages)} message(s) from the Office 365 mailbox via Microsoft Graph.",
+                "mailbox": "Graph mailbox",
+                "totalMessages": len(raw_messages),
+                "messages": list(reversed(messages)),
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Failed to read Office 365 mailbox: {exc}", "mailbox": "Graph mailbox", "totalMessages": 0, "messages": []}
 
     client: imaplib.IMAP4 | None = None
     try:

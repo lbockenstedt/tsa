@@ -14,15 +14,24 @@ from tsa.auth import (
     assert_state_access,
     SESSION_COOKIE
 )
+import httpx
 from tsa.store import JsonStore, utc_now_iso
 from tsa.services.notifications import send_judge_approval_request
 from tsa.config import get_settings
+from fastapi.responses import RedirectResponse
+from urllib.parse import quote, urlencode
 import hmac
 import re
+import secrets
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
+
+ENTRA_AUTHORIZE_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize"
+ENTRA_TOKEN_URL = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+ENTRA_SCOPE = "openid profile email User.Read"
+ENTRA_STATE_COOKIE = "tsa_entra_state"
 
 
 def _public_user(u: dict, state_name: str | None = None) -> dict:
@@ -188,3 +197,128 @@ async def get_me(request: Request, response: Response, user: dict = Depends(requ
         set_session_cookie(response, db_user)
     state_name = store.get_state(db_user["stateId"])["name"] if db_user.get("stateId") else None
     return _public_user(db_user, state_name)
+
+
+# ── Microsoft Entra ID (Azure AD) OIDC SSO ─────────────────────────────────
+
+
+def _require_entra_enabled(store: JsonStore) -> dict:
+    cfg = store.get_entra_config()
+    if not cfg.get("enabled"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entra SSO is not enabled")
+    tenant_id = str(cfg.get("tenantId") or "").strip()
+    client_id = str(cfg.get("clientId") or "").strip()
+    if not tenant_id or not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Entra SSO is enabled but tenantId/clientId are not configured",
+        )
+    return cfg
+
+
+@router.get("/entra/status")
+async def entra_status(request: Request):
+    """Public endpoint reporting whether Microsoft SSO login is enabled."""
+    store: JsonStore = request.app.state.store
+    return {"enabled": bool(store.get_entra_config().get("enabled"))}
+
+
+@router.get("/entra/login")
+async def entra_login(request: Request, response: Response):
+    """Redirect the browser to the Microsoft Entra ID authorize endpoint."""
+    store: JsonStore = request.app.state.store
+    cfg = _require_entra_enabled(store)
+    tenant_id = str(cfg["tenantId"]).strip()
+    state = secrets.token_urlsafe(24)
+    params = urlencode({
+        "client_id": str(cfg["clientId"]).strip(),
+        "response_type": "code",
+        "scope": ENTRA_SCOPE,
+        "redirect_uri": str(request.url_for("entra_callback")),
+        "state": state,
+    })
+    authorize_url = f"{ENTRA_AUTHORIZE_URL.format(tenant_id=quote(tenant_id, safe=''))}?{params}"
+    redirect = RedirectResponse(authorize_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    redirect.set_cookie(ENTRA_STATE_COOKIE, state, httponly=True, samesite="lax",
+                        secure=get_settings().cookie_secure, max_age=600, path="/")
+    return redirect
+
+
+@router.get("/entra/callback", name="entra_callback")
+async def entra_callback(request: Request, code: str = "", state: str = ""):
+    """Exchange the authorization code for a Graph profile and start a TSA session."""
+    store: JsonStore = request.app.state.store
+    cfg = _require_entra_enabled(store)
+    if not code:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing authorization code")
+    expected_state = request.cookies.get(ENTRA_STATE_COOKIE)
+    if not state or not expected_state or not hmac.compare_digest(state, expected_state):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OAuth state")
+
+    tenant_id = str(cfg["tenantId"]).strip()
+    client_id = str(cfg["clientId"]).strip()
+    client_secret = str(cfg.get("clientSecret") or "").strip()
+    redirect_uri = str(request.url_for("entra_callback"))
+    token_url = ENTRA_TOKEN_URL.format(tenant_id=quote(tenant_id, safe=""))
+    try:
+        token_resp = httpx.post(
+            token_url,
+            data={
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "scope": ENTRA_SCOPE,
+                "code": code,
+                "redirect_uri": redirect_uri,
+            },
+            timeout=15,
+        )
+        if token_resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Entra token exchange failed (HTTP {token_resp.status_code})",
+            )
+        access_token = str(token_resp.json().get("access_token") or "").strip()
+        if not access_token:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Entra token response had no access_token")
+
+        profile_resp = httpx.get(
+            "https://graph.microsoft.com/v1.0/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=15,
+        )
+        if profile_resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Microsoft Graph profile fetch failed (HTTP {profile_resp.status_code})",
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Entra SSO request failed: {exc}")
+
+    profile = profile_resp.json()
+    email = str(profile.get("mail") or profile.get("userPrincipalName") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Entra profile had no email address")
+    name = str(profile.get("displayName") or email).strip()
+
+    with store.transaction():
+        user = store.find_user_by_email(email)
+        if not user:
+            user = {
+                "id": store.next_id("user"),
+                "email": email,
+                # Unusable random hash — SSO accounts cannot password-log-in.
+                "passwordHash": hash_password(secrets.token_urlsafe(32)),
+                "name": name,
+                "role": "COMPETITOR",
+                "stateId": None,
+                "judgeRequested": False,
+                "chapter": None,
+                "createdAt": utc_now_iso(),
+            }
+            store.save_user(user)
+
+    redirect = RedirectResponse("/", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    set_session_cookie(redirect, user)
+    redirect.delete_cookie(ENTRA_STATE_COOKIE, path="/")
+    return redirect

@@ -153,6 +153,10 @@ class SmtpConfigIn(BaseModel):
     username: str = Field(default="", max_length=255)
     password: Optional[str] = Field(default=None, max_length=1000)
     clearPassword: bool = False
+    authType: Literal["basic", "oauth2"] = "basic"
+    tenantId: str = Field(default="", max_length=255)
+    clientId: str = Field(default="", max_length=255)
+    clientSecret: Optional[str] = Field(default=None, max_length=2000)
     fromAddress: str = Field(default="TSA <no-reply@example.org>", max_length=255)
     replyTo: str = Field(default="", max_length=255)
     timeoutSeconds: int = Field(default=15, ge=3, le=120)
@@ -166,6 +170,10 @@ class ImapConfigIn(BaseModel):
     username: str = Field(default="", max_length=255)
     password: Optional[str] = Field(default=None, max_length=1000)
     clearPassword: bool = False
+    authType: Literal["basic", "oauth2"] = "basic"
+    tenantId: str = Field(default="", max_length=255)
+    clientId: str = Field(default="", max_length=255)
+    clientSecret: Optional[str] = Field(default=None, max_length=2000)
     mailbox: str = Field(default="INBOX", max_length=128)
     pollIntervalSeconds: int = Field(default=300, ge=30, le=86400)
     timeoutSeconds: int = Field(default=15, ge=3, le=120)
@@ -194,6 +202,13 @@ class TlsSetupIn(BaseModel):
 
 class TlsRenewIn(BaseModel):
     dryRun: bool = False
+
+
+class EntraConfigIn(BaseModel):
+    enabled: bool = False
+    tenantId: str = Field(default="", max_length=255)
+    clientId: str = Field(default="", max_length=255)
+    clientSecret: str = Field(default="", max_length=2000)
 
 
 # ── TLS / Let's Encrypt (DNS-01) helpers ────────────────────────────────────
@@ -429,6 +444,59 @@ async def renew_tls(
         "output": out,
         "message": message,
     }
+
+
+# ── Microsoft Entra ID (Azure AD) SSO ──────────────────────────────────────
+
+
+@router.get("/entra", response_model=Dict[str, Any])
+async def get_entra_config(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return the Entra ID SSO configuration with the client secret masked."""
+    store: JsonStore = request.app.state.store
+    cfg = store.get_entra_config()
+    secret = str(cfg.get("clientSecret") or "")
+    return {
+        "enabled": bool(cfg.get("enabled")),
+        "tenantId": cfg.get("tenantId") or "",
+        "clientId": cfg.get("clientId") or "",
+        "clientSecret": "***" if secret else "",
+        "hasClientSecret": bool(secret),
+    }
+
+
+@router.put("/entra", response_model=Dict[str, Any])
+async def put_entra_config(
+    request: Request,
+    body: EntraConfigIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Save the Entra ID SSO configuration; a masked ('***') secret keeps the stored value."""
+    store: JsonStore = request.app.state.store
+    # Blank or the masked placeholder ('***') keeps the stored secret (same as the TLS token field).
+    if body.clientSecret in ("", "***"):
+        secret = str(store.get_entra_config().get("clientSecret") or "")
+    else:
+        secret = body.clientSecret
+    saved = store.save_entra_config(
+        {
+            "enabled": body.enabled,
+            "tenantId": body.tenantId.strip(),
+            "clientId": body.clientId.strip(),
+            "clientSecret": secret,
+        },
+        updated_by=admin.get("email", "admin"),
+    )
+    return {
+        "enabled": bool(saved.get("enabled")),
+        "tenantId": saved.get("tenantId") or "",
+        "clientId": saved.get("clientId") or "",
+        "clientSecret": "***" if saved.get("clientSecret") else "",
+        "hasClientSecret": bool(saved.get("clientSecret")),
+    }
+
 
 @router.get("/users", response_model=List[Dict[str, Any]])
 async def list_users(
@@ -1016,8 +1084,15 @@ def _merge_service_password(incoming_pw: Optional[str], clear_pw: bool, stored_p
     return incoming_pw
 
 
+def _merge_service_secret(incoming_secret: Optional[str], stored_secret: str) -> str:
+    """Preserve the stored Office 365 client secret when the masked placeholder is resubmitted."""
+    if incoming_secret is None or incoming_secret == "***":
+        return stored_secret or ""
+    return incoming_secret
+
+
 def _mask_email_config(store: JsonStore) -> Dict[str, Any]:
-    """Return stored SMTP/IMAP configuration with passwords masked."""
+    """Return stored SMTP/IMAP configuration with passwords and OAuth secrets masked."""
     cfg = copy.deepcopy(store.get_email_config())
     smtp_has_pw = bool(cfg["smtp"].get("password"))
     imap_has_pw = bool(cfg["imap"].get("password"))
@@ -1025,6 +1100,12 @@ def _mask_email_config(store: JsonStore) -> Dict[str, Any]:
     cfg["smtp"]["hasPassword"] = smtp_has_pw
     cfg["imap"]["password"] = "***" if imap_has_pw else ""
     cfg["imap"]["hasPassword"] = imap_has_pw
+    smtp_has_secret = bool(cfg["smtp"].get("clientSecret"))
+    imap_has_secret = bool(cfg["imap"].get("clientSecret"))
+    cfg["smtp"]["clientSecret"] = "***" if smtp_has_secret else ""
+    cfg["smtp"]["hasClientSecret"] = smtp_has_secret
+    cfg["imap"]["clientSecret"] = "***" if imap_has_secret else ""
+    cfg["imap"]["hasClientSecret"] = imap_has_secret
     effective_smtp = resolve_smtp_config(store)
     cfg["effectiveSmtpSource"] = effective_smtp.get("source", "unconfigured")
     cfg["smtpConfigured"] = bool(effective_smtp.get("enabled") and effective_smtp.get("host"))
@@ -1052,6 +1133,8 @@ async def update_email_service_config(
     current = store.get_email_config()
     smtp_pw = _merge_service_password(body.smtp.password, body.smtp.clearPassword, current["smtp"].get("password", ""))
     imap_pw = _merge_service_password(body.imap.password, body.imap.clearPassword, current["imap"].get("password", ""))
+    smtp_secret = _merge_service_secret(body.smtp.clientSecret, current["smtp"].get("clientSecret", ""))
+    imap_secret = _merge_service_secret(body.imap.clientSecret, current["imap"].get("clientSecret", ""))
 
     new_cfg = {
         "smtp": {
@@ -1061,6 +1144,10 @@ async def update_email_service_config(
             "security": body.smtp.security,
             "username": body.smtp.username.strip(),
             "password": smtp_pw,
+            "authType": body.smtp.authType,
+            "tenantId": body.smtp.tenantId.strip(),
+            "clientId": body.smtp.clientId.strip(),
+            "clientSecret": smtp_secret,
             "fromAddress": body.smtp.fromAddress.strip() or "TSA <no-reply@example.org>",
             "replyTo": body.smtp.replyTo.strip(),
             "timeoutSeconds": body.smtp.timeoutSeconds,
@@ -1072,6 +1159,10 @@ async def update_email_service_config(
             "security": body.imap.security,
             "username": body.imap.username.strip(),
             "password": imap_pw,
+            "authType": body.imap.authType,
+            "tenantId": body.imap.tenantId.strip(),
+            "clientId": body.imap.clientId.strip(),
+            "clientSecret": imap_secret,
             "mailbox": body.imap.mailbox.strip() or "INBOX",
             "pollIntervalSeconds": body.imap.pollIntervalSeconds,
             "timeoutSeconds": body.imap.timeoutSeconds,
@@ -1093,6 +1184,7 @@ async def test_smtp_service(
     if body.smtp is not None:
         draft = body.smtp.model_dump()
         draft["password"] = _merge_service_password(body.smtp.password, body.smtp.clearPassword, current["smtp"].get("password", ""))
+        draft["clientSecret"] = _merge_service_secret(body.smtp.clientSecret, current["smtp"].get("clientSecret", ""))
     else:
         draft = current["smtp"]
 
@@ -1114,6 +1206,7 @@ async def test_imap_service(
     if body.imap is not None:
         draft = body.imap.model_dump()
         draft["password"] = _merge_service_password(body.imap.password, body.imap.clearPassword, current["imap"].get("password", ""))
+        draft["clientSecret"] = _merge_service_secret(body.imap.clientSecret, current["imap"].get("clientSecret", ""))
     else:
         draft = current["imap"]
 

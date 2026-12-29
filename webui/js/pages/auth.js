@@ -1,9 +1,10 @@
-import { apiPost, esc } from '../api.js';
+import { apiGet, apiPost, esc } from '../api.js';
 
 export function renderLogin(container, { onAuth, navigate }) {
   container.innerHTML = `
     <div class="card auth-card">
       <h2>Log in</h2>
+      <div id="entra-sso-slot"></div>
       <form id="loginForm">
         <div class="form-group">
           <label for="email">Email</label>
@@ -21,6 +22,20 @@ export function renderLogin(container, { onAuth, navigate }) {
       </form>
     </div>
   `;
+
+  // Show the Microsoft SSO button when Entra ID login is enabled.
+  apiGet('/auth/entra/status')
+    .then(status => {
+      if (!status || !status.enabled) return;
+      const slot = document.getElementById('entra-sso-slot');
+      if (!slot) return;
+      slot.innerHTML = `
+        <a class="btn" href="/api/auth/entra/login" style="display:block;text-align:center;margin-bottom:0.75rem;">
+          Sign in with Microsoft
+        </a>
+      `;
+    })
+    .catch(() => { /* SSO unavailable — silently keep the password form */ });
 
   const form = document.getElementById('loginForm');
   form.addEventListener('submit', async (e) => {

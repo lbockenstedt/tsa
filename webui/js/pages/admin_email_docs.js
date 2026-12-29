@@ -213,6 +213,23 @@ function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {})
           <button type="button" class="secondary" data-email-preset="yahoo">Yahoo</button>
           <button type="button" class="secondary" data-email-preset="office365">Office 365</button>
         </div>
+        <div class="doc-section" id="email-auth-section" style="margin-bottom:8px;">
+          <h3>Authentication</h3>
+          <label for="email-auth-type">Auth Type</label>
+          <select id="email-auth-type">
+            <option value="basic" ${smtp.authType !== 'oauth2' ? 'selected' : ''}>Basic (Username / Password)</option>
+            <option value="oauth2" ${smtp.authType === 'oauth2' ? 'selected' : ''}>Office 365 OAuth2 (Microsoft Graph)</option>
+          </select>
+          <div id="email-oauth2-fields" style="display:${smtp.authType === 'oauth2' ? 'block' : 'none'};">
+            <label for="email-tenant-id">Tenant ID</label>
+            <input type="text" id="email-tenant-id" value="${esc(smtp.tenantId || '')}" placeholder="e.g. contoso.onmicrosoft.com or GUID">
+            <label for="email-client-id">Client ID</label>
+            <input type="text" id="email-client-id" value="${esc(smtp.clientId || '')}" placeholder="App registration client (application) ID">
+            <label for="email-client-secret">Client Secret (or <code>kv:&lt;secret&gt;</code>)</label>
+            <input type="password" id="email-client-secret" data-account-password value="${esc(smtp.hasClientSecret ? '***' : '')}" placeholder="Leave blank to keep unchanged" autocomplete="new-password">
+            <p class="muted" style="margin:4px 0 0;">Used for both outbound (Graph sendMail) and inbound (Graph messages) when Basic Authentication is disabled on the tenant.</p>
+          </div>
+        </div>
         <div class="doc-form-grid">
           <div class="doc-section">
             <h3>Outbound SMTP</h3>
@@ -284,7 +301,15 @@ function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {})
 }
 
 // Read current SMTP and IMAP form inputs into the API payload shape.
+// The single Auth Type selector + OAuth2 fields apply to both SMTP and IMAP.
 function readEmailServicesForm(rootEl) {
+  const authType = rootEl.querySelector('#email-auth-type').value;
+  const oauthFields = {
+    authType,
+    tenantId: rootEl.querySelector('#email-tenant-id').value.trim(),
+    clientId: rootEl.querySelector('#email-client-id').value.trim(),
+    clientSecret: rootEl.querySelector('#email-client-secret').value,
+  };
   return {
     smtp: {
       enabled: rootEl.querySelector('#smtp-enabled').checked,
@@ -294,6 +319,7 @@ function readEmailServicesForm(rootEl) {
       username: rootEl.querySelector('#smtp-username').value.trim(),
       password: rootEl.querySelector('#smtp-password').value,
       clearPassword: rootEl.querySelector('#smtp-clear-pw').checked,
+      ...oauthFields,
       fromAddress: rootEl.querySelector('#smtp-from').value.trim(),
       replyTo: rootEl.querySelector('#smtp-reply-to').value.trim(),
       timeoutSeconds: Number(rootEl.querySelector('#smtp-timeout').value || 15),
@@ -306,6 +332,7 @@ function readEmailServicesForm(rootEl) {
       username: rootEl.querySelector('#imap-username').value.trim(),
       password: rootEl.querySelector('#imap-password').value,
       clearPassword: rootEl.querySelector('#imap-clear-pw').checked,
+      ...oauthFields,
       mailbox: rootEl.querySelector('#imap-mailbox').value.trim() || 'INBOX',
       pollIntervalSeconds: Number(rootEl.querySelector('#imap-poll').value || 300),
       timeoutSeconds: Number(rootEl.querySelector('#imap-timeout').value || 15),
@@ -355,6 +382,10 @@ export async function renderAdminEmailTemplates(container, { user }) {
           username: emailCfg.smtp?.username || '',
           password: emailCfg.smtp?.hasPassword ? '***' : '',
           clearPassword: false,
+          authType: emailCfg.smtp?.authType || 'basic',
+          tenantId: emailCfg.smtp?.tenantId || '',
+          clientId: emailCfg.smtp?.clientId || '',
+          clientSecret: emailCfg.smtp?.hasClientSecret ? '***' : '',
           fromAddress: emailCfg.smtp?.fromAddress || 'TSA <no-reply@example.org>',
           replyTo: emailCfg.smtp?.replyTo || '',
           timeoutSeconds: Number(emailCfg.smtp?.timeoutSeconds ?? 15),
@@ -367,6 +398,10 @@ export async function renderAdminEmailTemplates(container, { user }) {
           username: emailCfg.imap?.username || '',
           password: emailCfg.imap?.hasPassword ? '***' : '',
           clearPassword: false,
+          authType: emailCfg.imap?.authType || 'basic',
+          tenantId: emailCfg.imap?.tenantId || '',
+          clientId: emailCfg.imap?.clientId || '',
+          clientSecret: emailCfg.imap?.hasClientSecret ? '***' : '',
           mailbox: emailCfg.imap?.mailbox || 'INBOX',
           pollIntervalSeconds: Number(emailCfg.imap?.pollIntervalSeconds ?? 300),
           timeoutSeconds: Number(emailCfg.imap?.timeoutSeconds ?? 15),
@@ -397,7 +432,15 @@ export async function renderAdminEmailTemplates(container, { user }) {
       });
 
       // Quick-preset buttons: fill host/port/security so the admin only needs
-      // username + password.
+      // username + password. The Office 365 preset also selects OAuth2 auth,
+      // since Microsoft has disabled SMTP/IMAP basic auth on most tenants.
+      const authTypeSel = container.querySelector('#email-auth-type');
+      const oauth2Fields = container.querySelector('#email-oauth2-fields');
+      const syncAuthTypeVisibility = () => {
+        oauth2Fields.style.display = authTypeSel.value === 'oauth2' ? 'block' : 'none';
+      };
+      authTypeSel.addEventListener('change', syncAuthTypeVisibility);
+
       container.querySelectorAll('[data-email-preset]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const preset = EMAIL_PRESETS[btn.dataset.emailPreset];
@@ -408,6 +451,10 @@ export async function renderAdminEmailTemplates(container, { user }) {
           container.querySelector('#imap-host').value = preset.imapHost;
           container.querySelector('#imap-port').value = String(preset.imapPort);
           container.querySelector('#imap-security').value = preset.imapSecurity;
+          if (btn.dataset.emailPreset === 'office365') {
+            authTypeSel.value = 'oauth2';
+            syncAuthTypeVisibility();
+          }
           svcMsg.innerHTML = `<p class="muted">Applied the ${esc(btn.textContent.trim())} preset. Enter your username and password, then click Save.</p>`;
         });
       });

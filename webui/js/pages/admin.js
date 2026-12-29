@@ -68,8 +68,12 @@ export async function renderAdminStates(container, { user }) {
     button.addEventListener('click', async () => {
       const stateId = button.getAttribute('data-delete-state');
       if (!confirm('Are you sure you want to delete this state?')) return;
-      await apiDelete(`/states/${stateId}`);
-      renderAdminStates(container, { user });
+      try {
+        await apiDelete(`/states/${stateId}`);
+        renderAdminStates(container, { user });
+      } catch (err) {
+        alert(err?.message || 'Action failed.');
+      }
     });
   });
 }
@@ -253,16 +257,24 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
   document.querySelectorAll('#pending-judge-approvals button[data-approve-user]').forEach(button => {
     button.addEventListener('click', async () => {
       const userId = button.getAttribute('data-approve-user');
-      await apiPost(`/admin/users/${userId}/approve-judge`);
-      renderAdminUsers(container, { user });
+      try {
+        await apiPost(`/admin/users/${userId}/approve-judge`);
+        renderAdminUsers(container, { user });
+      } catch (err) {
+        alert(err?.message || 'Action failed.');
+      }
     });
   });
 
   document.querySelectorAll('#pending-judge-approvals button[data-reject-user]').forEach(button => {
     button.addEventListener('click', async () => {
       const userId = button.getAttribute('data-reject-user');
-      await apiPost(`/admin/users/${userId}/reject-judge`);
-      renderAdminUsers(container, { user });
+      try {
+        await apiPost(`/admin/users/${userId}/reject-judge`);
+        renderAdminUsers(container, { user });
+      } catch (err) {
+        alert(err?.message || 'Action failed.');
+      }
     });
   });
 
@@ -301,8 +313,12 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     button.addEventListener('click', async () => {
       const userId = button.getAttribute('data-delete-user');
       if (!confirm('Are you sure you want to delete this user?')) return;
-      await apiDelete(`/admin/users/${userId}`);
-      renderAdminUsers(container, { user });
+      try {
+        await apiDelete(`/admin/users/${userId}`);
+        renderAdminUsers(container, { user });
+      } catch (err) {
+        alert(err?.message || 'Action failed.');
+      }
     });
   });
 
@@ -337,7 +353,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     return;
   }
 
-  const [updateStatus, vaultConfig, tlsStatus] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls')]);
+  const [updateStatus, vaultConfig, tlsStatus, entraConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra')]);
   container.innerHTML = `
     <h2>Admin System</h2>
     <div class="card-grid">
@@ -445,6 +461,35 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <p id="tls-feedback"></p>
       </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Entra ID SSO</h3>
+          <span class="badge ${entraConfig.enabled ? 'ok' : ''}">${entraConfig.enabled ? 'Enabled' : 'Disabled'}</span>
+        </div>
+        <p class="subtle" style="margin-top:0;">Let users sign in with their Microsoft (Entra ID / Azure AD) account.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div class="span-full">
+            <label><input type="checkbox" id="entra-enabled" ${entraConfig.enabled ? 'checked' : ''}> Enabled</label>
+          </div>
+          <div>
+            <label for="entra-tenant">Tenant ID:</label>
+            <input type="text" id="entra-tenant" name="tenantId" value="${esc(entraConfig.tenantId || '')}" placeholder="contoso.onmicrosoft.com or directory GUID">
+          </div>
+          <div>
+            <label for="entra-client">Client ID:</label>
+            <input type="text" id="entra-client" name="clientId" value="${esc(entraConfig.clientId || '')}">
+          </div>
+          <div>
+            <label for="entra-secret">Client Secret:</label>
+            <input type="password" id="entra-secret" name="clientSecret" placeholder="${entraConfig.hasClientSecret ? '•••••••• (saved — leave blank to keep)' : 'Application client secret'}">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-entra">Save</button>
+        </div>
+        <p id="entra-feedback"></p>
+      </div>
     </div>
     <div id="sample-data-host"></div>
   `;
@@ -484,8 +529,12 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         key_ocid: document.getElementById('key-ocid').value,
       };
     }
-    await apiPut('/admin/vault', config);
-    document.getElementById('vault-config-feedback').innerText = 'Vault config saved successfully!';
+    try {
+      await apiPut('/admin/vault', config);
+      document.getElementById('vault-config-feedback').innerText = 'Vault config saved successfully!';
+    } catch (err) {
+      alert(err?.message || 'Action failed.');
+    }
   });
 
   document.getElementById('btn-test-vault').addEventListener('click', async () => {
@@ -600,6 +649,32 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         : `Auto-renew test failed: ${res.output || res.message || 'unknown error'}`;
     } catch (error) {
       fb.innerText = `Auto-renew test failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-save-entra').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-entra');
+    const fb = document.getElementById('entra-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Saving Entra ID SSO config...';
+    try {
+      const res = await apiPut('/admin/entra', {
+        enabled: document.getElementById('entra-enabled').checked,
+        tenantId: document.getElementById('entra-tenant').value,
+        clientId: document.getElementById('entra-client').value,
+        clientSecret: document.getElementById('entra-secret').value,
+      });
+      fb.innerText = res.enabled
+        ? 'Entra ID SSO saved and enabled.'
+        : 'Entra ID SSO saved (disabled).';
+      const badge = btn.closest('.card')?.querySelector('.badge');
+      if (badge) {
+        badge.className = `badge ${res.enabled ? 'ok' : ''}`;
+        badge.textContent = res.enabled ? 'Enabled' : 'Disabled';
+      }
+    } catch (error) {
+      fb.innerText = `Save failed: ${error.message}`;
     }
     btn.disabled = false;
   });
