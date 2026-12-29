@@ -56,8 +56,12 @@ export async function renderAdminStates(container, { user }) {
     e.preventDefault();
     const name = document.getElementById('state-name').value;
     const code = document.getElementById('state-code').value;
-    await apiPost('/states', { name, code });
-    renderAdminStates(container, { user });
+    try {
+      await apiPost('/states', { name, code });
+      renderAdminStates(container, { user });
+    } catch (err) {
+      alert(err?.message || 'Failed to add state.');
+    }
   });
 
   document.querySelectorAll('#states-table button[data-delete-state]').forEach(button => {
@@ -194,6 +198,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
             </td>
             <td class="actions-col">
               <a class="btn btn-small secondary" href="#/admin/users/${u.id}">Details</a>
+              <button type="button" class="btn-small" data-reset-password-user="${u.id}">Reset Password</button>
               <button type="button" class="btn-small danger" data-delete-user="${u.id}">Delete</button>
             </td>
           </tr>
@@ -300,6 +305,30 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
       renderAdminUsers(container, { user });
     });
   });
+
+  document.querySelectorAll('#users-table button[data-reset-password-user]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const userId = button.getAttribute('data-reset-password-user');
+      const rowUser = usersById.get(userId);
+      const label = rowUser ? rowUser.name : 'this user';
+      const newPassword = prompt(`Enter a new password for ${label} (at least 6 characters):`);
+      if (newPassword === null) return;
+      if (newPassword.length < 6) {
+        await renderAdminUsers(container, { user, notice: 'Password must be at least 6 characters.' });
+        return;
+      }
+      try {
+        const res = await apiPost(`/admin/users/${userId}/password`, { newPassword });
+        await renderAdminUsers(container, { user, notice: res.message || 'User password updated.' });
+      } catch (error) {
+        await renderAdminUsers(container, { user });
+        const errorBanner = document.createElement('div');
+        errorBanner.className = 'error';
+        errorBanner.textContent = `Password reset failed: ${error.message || String(error)}`;
+        container.insertBefore(errorBanner, container.firstChild);
+      }
+    });
+  });
 }
 
 export async function renderAdminSystem(container, { user }, preloadedStatus = null) {
@@ -401,6 +430,8 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
               <option value="cloudflare" ${tlsStatus.dnsProvider === 'cloudflare' ? 'selected' : ''}>cloudflare</option>
               <option value="azure" ${tlsStatus.dnsProvider === 'azure' ? 'selected' : ''}>azure</option>
               <option value="route53" ${tlsStatus.dnsProvider === 'route53' ? 'selected' : ''}>route53</option>
+              <option value="he" ${tlsStatus.dnsProvider === 'he' ? 'selected' : ''}>Hurricane Electric (he.net)</option>
+              <option value="godaddy" ${tlsStatus.dnsProvider === 'godaddy' ? 'selected' : ''}>GoDaddy (godaddy.com)</option>
             </select>
           </div>
           <div>

@@ -97,6 +97,10 @@ class RoleIn(BaseModel):
     role: Literal["ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"]
 
 
+class AdminResetPasswordIn(BaseModel):
+    newPassword: str = Field(..., min_length=6)
+
+
 class AdminUpdateUserIn(BaseModel):
     firstName: Optional[str] = Field(default=None, max_length=120)
     lastName: Optional[str] = Field(default=None, max_length=120)
@@ -184,7 +188,7 @@ class ImapTestIn(BaseModel):
 class TlsSetupIn(BaseModel):
     domain: str = Field(..., min_length=4, max_length=255)
     email: str = Field(default="", max_length=255)
-    dnsProvider: Literal["cloudflare", "azure", "route53"] = "cloudflare"
+    dnsProvider: Literal["cloudflare", "azure", "route53", "he", "godaddy"] = "cloudflare"
     apiToken: str = Field(default="", max_length=2000)
 
 
@@ -256,6 +260,18 @@ def _dns_credentials_content(provider: str, token: str) -> str:
             "# TSA DNS-01 credentials (certbot-dns-azure)\n"
             "[dns_azure]\n"
             f"azure_dns_api_token = {token}\n"
+        )
+    if provider == "he":
+        return (
+            "# TSA DNS-01 credentials (certbot-dns-he)\n"
+            "[dns_he]\n"
+            f"dns_he_token = {token}\n"
+        )
+    if provider == "godaddy":
+        return (
+            "# TSA DNS-01 credentials (certbot-dns-godaddy)\n"
+            "[dns_godaddy]\n"
+            f"dns_godaddy_key = {token}\n"
         )
     return (
         "# TSA DNS-01 credentials (certbot-dns-route53)\n"
@@ -682,6 +698,23 @@ async def delete_user(
     if target["role"] == "ADMIN" and not is_super_admin(admin):
         raise HTTPException(403, "State admins cannot delete other admins")
     store.delete_user(user_id)
+
+@router.post("/users/{user_id}/password", response_model=Dict[str, Any])
+async def reset_user_password(
+    request: Request,
+    user_id: int,
+    body: AdminResetPasswordIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    target = store.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if not is_super_admin(admin) and target.get("stateId") != admin.get("stateId"):
+        raise HTTPException(403, "Access denied: user belongs to another state")
+    target["passwordHash"] = hash_password(body.newPassword)
+    store.save_user(target)
+    return {"ok": True, "message": "User password updated."}
 
 @router.get("/vault", response_model=Dict[str, Any])
 async def get_vault_config(

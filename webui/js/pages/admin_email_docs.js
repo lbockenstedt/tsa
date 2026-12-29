@@ -175,6 +175,22 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
   });
 }
 
+// Known mail provider presets: SMTP host/port/security + IMAP host/port/security.
+const EMAIL_PRESETS = {
+  gmail: {
+    smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecurity: 'starttls',
+    imapHost: 'imap.gmail.com', imapPort: 993, imapSecurity: 'ssl',
+  },
+  yahoo: {
+    smtpHost: 'smtp.mail.yahoo.com', smtpPort: 587, smtpSecurity: 'starttls',
+    imapHost: 'imap.mail.yahoo.com', imapPort: 993, imapSecurity: 'ssl',
+  },
+  office365: {
+    smtpHost: 'smtp.office365.com', smtpPort: 587, smtpSecurity: 'starttls',
+    imapHost: 'outlook.office365.com', imapPort: 993, imapSecurity: 'ssl',
+  },
+};
+
 // Render the Email Services (SMTP & IMAP) configuration card for super admins.
 // Collapsed by default; the caller persists the open state across re-renders.
 function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {}) {
@@ -191,6 +207,12 @@ function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {})
       </summary>
       <p class="subtle" style="margin-top:0;">Configure outbound SMTP delivery and inbound IMAP mailbox processing. Passwords and vault references (<code>kv:&lt;secret&gt;</code>) are encrypted at rest.</p>
       <form id="email-services-form">
+        <div class="preset-btn-row" id="email-preset-row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+          <span class="muted" style="margin-right:4px;">Quick presets:</span>
+          <button type="button" class="secondary" data-email-preset="gmail">Gmail</button>
+          <button type="button" class="secondary" data-email-preset="yahoo">Yahoo</button>
+          <button type="button" class="secondary" data-email-preset="office365">Office 365</button>
+        </div>
         <div class="doc-form-grid">
           <div class="doc-section">
             <h3>Outbound SMTP</h3>
@@ -372,6 +394,22 @@ export async function renderAdminEmailTemplates(container, { user }) {
       container.querySelector('#email-services-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         await saveServices({ fromAutosave: false });
+      });
+
+      // Quick-preset buttons: fill host/port/security so the admin only needs
+      // username + password.
+      container.querySelectorAll('[data-email-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const preset = EMAIL_PRESETS[btn.dataset.emailPreset];
+          if (!preset) { return; }
+          container.querySelector('#smtp-host').value = preset.smtpHost;
+          container.querySelector('#smtp-port').value = String(preset.smtpPort);
+          container.querySelector('#smtp-security').value = preset.smtpSecurity;
+          container.querySelector('#imap-host').value = preset.imapHost;
+          container.querySelector('#imap-port').value = String(preset.imapPort);
+          container.querySelector('#imap-security').value = preset.imapSecurity;
+          svcMsg.innerHTML = `<p class="muted">Applied the ${esc(btn.textContent.trim())} preset. Enter your username and password, then click Save.</p>`;
+        });
       });
 
       cleanupSvcAutosave = attachClickOutsideAutosave(svcCard, {

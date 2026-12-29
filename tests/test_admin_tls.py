@@ -132,6 +132,67 @@ def test_setup_preserves_masked_token(super_admin: TestClient, fake_run: _FakeRu
     assert "cf-token-123" in cred_path.read_text()
 
 
+def test_setup_he_provider(super_admin: TestClient, fake_run: _FakeRun) -> None:
+    response = super_admin.post(
+        "/api/admin/tls/setup",
+        json={
+            "domain": "tsa.example.org",
+            "dnsProvider": "he",
+            "apiToken": "he-token-123",
+        },
+    )
+    assert response.status_code == 200
+    certonly_calls = [c for c in fake_run.calls if "certonly" in c]
+    assert len(certonly_calls) == 1
+    cmd = certonly_calls[0]
+    assert "--dns-he" in cmd
+    assert "--dns-he-credentials" in cmd
+    cred_arg = cmd[cmd.index("--dns-he-credentials") + 1]
+
+    cred_path = Path(cred_arg)
+    assert cred_path.exists()
+    assert stat.S_IMODE(cred_path.stat().st_mode) == 0o600
+    assert "he-token-123" in cred_path.read_text()
+
+    store = super_admin.app.state.store
+    assert store.get_tls_config()["dnsProvider"] == "he"
+
+
+def test_setup_godaddy_provider(super_admin: TestClient, fake_run: _FakeRun) -> None:
+    response = super_admin.post(
+        "/api/admin/tls/setup",
+        json={
+            "domain": "tsa.example.org",
+            "dnsProvider": "godaddy",
+            "apiToken": "gd-key-123",
+        },
+    )
+    assert response.status_code == 200
+    certonly_calls = [c for c in fake_run.calls if "certonly" in c]
+    assert len(certonly_calls) == 1
+    cmd = certonly_calls[0]
+    assert "--dns-godaddy" in cmd
+    assert "--dns-godaddy-credentials" in cmd
+    cred_arg = cmd[cmd.index("--dns-godaddy-credentials") + 1]
+
+    cred_path = Path(cred_arg)
+    assert cred_path.exists()
+    assert stat.S_IMODE(cred_path.stat().st_mode) == 0o600
+    assert "gd-key-123" in cred_path.read_text()
+
+    store = super_admin.app.state.store
+    assert store.get_tls_config()["dnsProvider"] == "godaddy"
+
+
+def test_setup_rejects_unknown_dns_provider(super_admin: TestClient, fake_run: _FakeRun) -> None:
+    response = super_admin.post(
+        "/api/admin/tls/setup",
+        json={"domain": "tsa.example.org", "dnsProvider": "duckdns", "apiToken": "tok"},
+    )
+    # The app maps request-validation errors to 400 (see app.py validation_exception_handler).
+    assert response.status_code == 400
+
+
 def test_renew_runs_certbot_and_dry_run(super_admin: TestClient, fake_run: _FakeRun) -> None:
     response = super_admin.post("/api/admin/tls/renew", json={})
     assert response.status_code == 200
