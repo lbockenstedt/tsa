@@ -99,6 +99,16 @@ a:hover { color: var(--tsa-red); text-decoration: underline; }
 }
 .navbar a:hover { color: var(--tsa-blue-dark); border-bottom-color: var(--tsa-red); text-decoration: none; }
 .navbar a.active { color: var(--tsa-blue-dark); border-bottom-color: var(--tsa-red); }
+.admin-sidebar a {
+  color: var(--tsa-blue-dark);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+  font-family: var(--font-head);
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+}
+.admin-sidebar a:hover { color: var(--tsa-blue-dark); border-bottom-color: var(--tsa-red); text-decoration: none; }
 .navbar .user-info { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
 .navbar .logout-btn {
   background: var(--tsa-red);
