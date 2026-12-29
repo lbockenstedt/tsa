@@ -122,7 +122,7 @@ function render() {
 
   const footer = document.createElement('footer');
   footer.className = 'footer';
-  footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;width:100%;box-sizing:border-box;background:#fff;z-index:100;margin:0;';
+  footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;width:100%;box-sizing:border-box;z-index:100;margin:0;';
   footer.innerHTML = `
     <div class="container">
       <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> Technology Student Association</span>
