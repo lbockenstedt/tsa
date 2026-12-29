@@ -451,7 +451,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
               <option value="manual" ${tlsStatus.dnsProvider === 'manual' ? 'selected' : ''}>Manual DNS TXT Record</option>
             </select>
           </div>
-          <div>
+          <div id="tls-token-group" style="${tlsStatus.dnsProvider === 'manual' ? 'display:none;' : ''}">
             <label for="tls-token">API Token:</label>
             <input type="password" id="tls-token" name="apiToken" placeholder="${tlsStatus.hasCredentials ? '•••••••• (saved — leave blank to keep)' : 'DNS provider API token'}">
           </div>
