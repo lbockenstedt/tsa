@@ -121,12 +121,6 @@ function render() {
   }
 
   const footer = document.createElement('footer');
-  footer.className = 'site-footer';
-  footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fff;z-index:100;padding:0.65rem 1.5rem;border-top:1px solid #e5e7eb;text-align:center;font-size:0.85rem;color:#6b7280;';
-  footer.textContent = 'Technology Student Association · Conference Platform';
-  app.appendChild(footer);
-
-  const footer = document.createElement('footer');
   footer.className = 'footer';
   footer.innerHTML = `
     <div class="container">
