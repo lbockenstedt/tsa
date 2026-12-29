@@ -196,7 +196,7 @@ class ImapTestIn(BaseModel):
 class TlsSetupIn(BaseModel):
     domain: str = Field(..., min_length=4, max_length=255)
     email: str = Field(default="", max_length=255)
-    dnsProvider: Literal["cloudflare", "azure", "route53", "he", "godaddy"] = "cloudflare"
+    dnsProvider: Literal["cloudflare", "azure", "route53", "he", "godaddy", "manual"] = "cloudflare"
     apiToken: str = Field(default="", max_length=2000)
 
 

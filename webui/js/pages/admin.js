@@ -448,6 +448,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
               <option value="route53" ${tlsStatus.dnsProvider === 'route53' ? 'selected' : ''}>route53</option>
               <option value="he" ${tlsStatus.dnsProvider === 'he' ? 'selected' : ''}>Hurricane Electric (he.net)</option>
               <option value="godaddy" ${tlsStatus.dnsProvider === 'godaddy' ? 'selected' : ''}>GoDaddy (godaddy.com)</option>
+              <option value="manual" ${tlsStatus.dnsProvider === 'manual' ? 'selected' : ''}>Manual DNS TXT Record</option>
             </select>
           </div>
           <div>
