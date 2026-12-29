@@ -30,7 +30,8 @@ export function renderLogin(container, { onAuth, navigate }) {
       const slot = document.getElementById('entra-sso-slot');
       if (!slot) return;
       slot.innerHTML = `
-        <a class="btn" href="/api/auth/entra/login" style="display:block;text-align:center;margin-bottom:0.75rem;">
+        <a class="btn" href="/api/auth/entra/login" style="display:flex;align-items:center;justify-content:center;gap:0.6rem;background:#fff;color:#5e5e5e;border:1px solid #8c8c8c;font-weight:600;margin-bottom:0.75rem;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
           Sign in with Microsoft
         </a>
       `;
