@@ -57,6 +57,7 @@ function render() {
 
   const utilityBar = document.createElement('div');
   utilityBar.className = 'utility-bar';
+  utilityBar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100;background:#fff;border-bottom:1px solid #e5e7eb;';
 
   const navbar = document.createElement('nav');
   navbar.className = 'navbar';
@@ -98,6 +99,7 @@ function render() {
   const mainView = document.createElement('main');
   mainView.className = 'container';
   mainView.id = 'main-view';
+  mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
   if (currentUser && currentUser.role === 'ADMIN') {
     mainView.style.marginLeft = '200px';
