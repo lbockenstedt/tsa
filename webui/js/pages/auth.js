@@ -3,7 +3,7 @@ import { apiGet, apiPost, esc } from '../api.js';
 export function renderLogin(container, { onAuth, navigate }) {
   container.innerHTML = `
     <div class="auth-card" style="margin-bottom:0.75rem;">
-      <a class="btn" href="#/judge" style="display:block;text-align:center;padding:0.85rem 1rem;font-size:1.05rem;font-weight:600;">Browse Judge Schedule (No Login Required)</a>
+      <button type="button" onclick="location.hash='#/judge'" style="width:100%;padding:0.85rem 1rem;font-size:1.05rem;font-weight:600;">Browse Judge Schedule (No Login Required)</button>
     </div>
     <div class="card auth-card">
       <h2>Log in</h2>
