@@ -98,6 +98,7 @@ function render() {
   const mainView = document.createElement('main');
   mainView.className = 'container';
   mainView.id = 'main-view';
+  mainView.style.paddingBottom = '5.5rem';
   if (currentUser && currentUser.role === 'ADMIN') {
     mainView.style.marginLeft = '200px';
   }
