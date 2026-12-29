@@ -32,6 +32,7 @@ export async function mountSampleDataCard(hostEl, { onChange } = {}) {
     btnPurgeSample.type = 'button';
     btnPurgeSample.id = 'btn-purge-sample';
     btnPurgeSample.className = 'btn btn-danger btn-small';
+    btnPurgeSample.className = 'secondary';
     btnPurgeSample.textContent = 'Purge Sample Data';
     btnPurgeSample.disabled = !status.loaded;
     btnPurgeSample.addEventListener('click', async () => {
@@ -127,6 +128,7 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
         btnQuickPurgeSample.type = 'button';
         btnQuickPurgeSample.id = 'btn-quick-purge-sample';
         btnQuickPurgeSample.className = 'btn btn-small btn-danger';
+        btnQuickPurgeSample.className = 'secondary';
         btnQuickPurgeSample.textContent = 'Purge Sample Data';
         btnQuickPurgeSample.addEventListener('click', async () => {
             if (confirm('Purge all sample data? Any real states, events, sessions, or users you created will be kept.')) {
