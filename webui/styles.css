@@ -109,6 +109,44 @@ a:hover { color: var(--tsa-red); text-decoration: underline; }
   border-bottom: 2px solid transparent;
 }
 .admin-sidebar a:hover { color: var(--tsa-blue-dark); border-bottom-color: var(--tsa-red); text-decoration: none; }
+
+@media (min-width: 769px) {
+  main.has-admin-sidebar {
+    margin-left: 200px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .navbar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .admin-sidebar {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    border-right: none !important;
+    border-bottom: 1px solid #e5e7eb;
+    padding: 0.5rem 0.75rem !important;
+    margin-top: 3.5rem;
+  }
+  main.container {
+    margin-left: 0 !important;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  input, select, textarea {
+    font-size: 16px;
+  }
+}
 .navbar .user-info { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
 .navbar .logout-btn {
   background: var(--tsa-red);
