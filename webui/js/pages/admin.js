@@ -448,9 +448,9 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <div class="kv-grid">
           <div class="kv-item"><strong>Branch:</strong> ${esc(updateStatus.branch)}</div>
-          <div class="kv-item"><strong>Installed:</strong> ${esc(updateStatus.localCommit)}</div>
-          <div class="kv-item"><strong>Remote:</strong> ${esc(updateStatus.remoteCommit)}</div>
-          <div class="kv-item"><strong>Last Good:</strong> ${esc(updateStatus.lastGoodCommit)}</div>
+          <div class="kv-item span-full"><strong>Installed:</strong> ${esc(updateStatus.localCommit)}</div>
+          <div class="kv-item span-full"><strong>Remote:</strong> ${esc(updateStatus.remoteCommit)}</div>
+          <div class="kv-item span-full"><strong>Last Good:</strong> ${esc(updateStatus.lastGoodCommit)}</div>
           <div class="kv-item"><strong>Update Available:</strong> ${updateStatus.updateAvailable ? 'Yes' : 'No'}</div>
           <div class="kv-item"><strong>Maintenance Window:</strong> ${updateStatus.maintenanceWindowActive ? 'Yes' : 'No'}</div>
           <div class="kv-item"><strong>Watchdog Active:</strong> ${updateStatus.watchdogActive ? 'Yes' : 'No'}</div>
