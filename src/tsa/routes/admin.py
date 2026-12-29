@@ -18,6 +18,7 @@ from tsa.services.notifications import (
     JUDGE_EMAIL_PLACEHOLDERS,
     fetch_imap_messages,
     is_smtp_configured,
+    list_office365_users,
     render_judge_signup_email,
     resolve_judge_email_template,
     resolve_smtp_config,
@@ -33,6 +34,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -41,6 +43,30 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
 TLS_DOMAIN_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$")
 NGINX_SITE_PATH = Path("/etc/nginx/sites-available/tsa")
+
+# ── Manual DNS-01 challenge state (one pending challenge at a time) ─────────
+MANUAL_ACME_HOOK_PATH = Path("/tmp/tsa_certbot_auth_hook.sh")
+MANUAL_ACME_TOKEN_PATH = Path("/tmp/tsa_acme_token")
+MANUAL_ACME_PROCEED_PATH = Path("/tmp/tsa_acme_proceed")
+MANUAL_CERTBOT_LOG_PATH = Path("/tmp/tsa_certbot_manual.log")
+
+_MANUAL_AUTH_HOOK_SCRIPT = """#!/bin/sh
+# TSA manual DNS-01 auth hook: publish the challenge token for the admin UI,
+# then block until the admin signals the TXT record has been added.
+echo "$CERTBOT_VALIDATION" > /tmp/tsa_acme_token
+waited=0
+while [ ! -f /tmp/tsa_acme_proceed ]; do
+    if [ "$waited" -ge 600 ]; then
+        exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+exit 0
+"""
+
+_manual_certbot_proc: Optional[subprocess.Popen] = None
+_manual_challenge_domain: str = ""
 
 
 def _split_name(full_name: str) -> tuple[str, str]:
@@ -157,6 +183,7 @@ class SmtpConfigIn(BaseModel):
     tenantId: str = Field(default="", max_length=255)
     clientId: str = Field(default="", max_length=255)
     clientSecret: Optional[str] = Field(default=None, max_length=2000)
+    defaultFromUser: str = Field(default="", max_length=255)
     fromAddress: str = Field(default="TSA <no-reply@example.org>", max_length=255)
     replyTo: str = Field(default="", max_length=255)
     timeoutSeconds: int = Field(default=15, ge=3, le=120)
@@ -202,6 +229,15 @@ class TlsSetupIn(BaseModel):
 
 class TlsRenewIn(BaseModel):
     dryRun: bool = False
+
+
+class TlsManualStartIn(BaseModel):
+    domain: str = Field(..., min_length=4, max_length=255)
+    email: str = Field(default="", max_length=255)
+
+
+class TlsManualCompleteIn(BaseModel):
+    domain: str = Field(default="", max_length=255)
 
 
 class EntraConfigIn(BaseModel):
@@ -442,6 +478,146 @@ async def renew_tls(
         "dryRun": body.dryRun,
         "returnCode": rc,
         "output": out,
+        "message": message,
+    }
+
+
+@router.post("/tls/manual-start", response_model=Dict[str, Any])
+async def manual_start_tls(
+    request: Request,
+    body: TlsManualStartIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Step 1 of the manual DNS-01 flow: start certbot with an auth hook and
+    return the `_acme-challenge` TXT record the admin must add by hand."""
+    global _manual_certbot_proc, _manual_challenge_domain
+    store: JsonStore = request.app.state.store
+    domain = body.domain.strip().lower()
+    if not TLS_DOMAIN_RE.match(domain):
+        raise HTTPException(400, "Invalid domain name")
+    if not _certbot_installed():
+        raise HTTPException(
+            500,
+            "certbot is not installed on this server. Install certbot and retry.",
+        )
+    if _manual_certbot_proc is not None and _manual_certbot_proc.poll() is None:
+        raise HTTPException(409, "A manual DNS-01 challenge is already pending — complete or cancel it first.")
+
+    # Clean up stale challenge artifacts so the hook writes a fresh token.
+    for stale in (MANUAL_ACME_TOKEN_PATH, MANUAL_ACME_PROCEED_PATH):
+        try:
+            stale.unlink()
+        except FileNotFoundError:
+            pass
+
+    MANUAL_ACME_HOOK_PATH.write_text(_MANUAL_AUTH_HOOK_SCRIPT)
+    os.chmod(MANUAL_ACME_HOOK_PATH, 0o700)
+
+    cmd = [
+        "certbot", "certonly", "--manual", "--preferred-challenges", "dns",
+        "--manual-auth-hook", str(MANUAL_ACME_HOOK_PATH),
+        "--non-interactive", "--agree-tos",
+        "-d", domain,
+    ]
+    if body.email.strip():
+        cmd += ["--email", body.email.strip()]
+    else:
+        cmd.append("--register-unsafely-without-email")
+
+    with open(MANUAL_CERTBOT_LOG_PATH, "w") as log_fh:
+        _manual_certbot_proc = subprocess.Popen(
+            cmd, stdout=log_fh, stderr=subprocess.STDOUT,
+        )
+    _manual_challenge_domain = domain
+
+    # The auth hook writes the validation token within a second or two; give it 15s.
+    token = ""
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if MANUAL_ACME_TOKEN_PATH.exists():
+            token = MANUAL_ACME_TOKEN_PATH.read_text().strip()
+            if token:
+                break
+        time.sleep(0.5)
+
+    if not token:
+        rc = _manual_certbot_proc.poll()
+        output = ""
+        if MANUAL_CERTBOT_LOG_PATH.exists():
+            output = MANUAL_CERTBOT_LOG_PATH.read_text()
+        if rc is None:
+            _manual_certbot_proc.kill()
+        _manual_certbot_proc = None
+        _manual_challenge_domain = ""
+        raise HTTPException(
+            502,
+            f"certbot did not produce a challenge token within 15s (exit {rc}).\n{output}".strip(),
+        )
+
+    store.save_tls_config(
+        {"dnsProvider": "manual", "lastMessage": f"Manual DNS-01 challenge started for {domain}."},
+        updated_by=admin.get("email", "admin"),
+    )
+    return {
+        "ok": True,
+        "recordName": f"_acme-challenge.{domain}",
+        "recordValue": token,
+    }
+
+
+@router.post("/tls/manual-complete", response_model=Dict[str, Any])
+async def manual_complete_tls(
+    request: Request,
+    body: TlsManualCompleteIn = TlsManualCompleteIn(),
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Step 2 of the manual DNS-01 flow: signal the hook to proceed, wait for
+    certbot to finish, and wire nginx to the new certificate."""
+    global _manual_certbot_proc, _manual_challenge_domain
+    store: JsonStore = request.app.state.store
+    proc = _manual_certbot_proc
+    if proc is None:
+        raise HTTPException(409, "No pending manual DNS-01 challenge — start one first.")
+
+    domain = body.domain.strip().lower() or _manual_challenge_domain
+    MANUAL_ACME_PROCEED_PATH.touch()
+
+    try:
+        rc = proc.wait(timeout=660)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        rc = proc.wait()
+        output = MANUAL_CERTBOT_LOG_PATH.read_text() if MANUAL_CERTBOT_LOG_PATH.exists() else ""
+        _manual_certbot_proc = None
+        _manual_challenge_domain = ""
+        return {
+            "ok": False,
+            "domain": domain,
+            "returnCode": rc,
+            "output": f"certbot did not finish after the TXT record was signalled.\n{output}",
+        }
+
+    output = MANUAL_CERTBOT_LOG_PATH.read_text() if MANUAL_CERTBOT_LOG_PATH.exists() else ""
+    message = ""
+    if rc == 0 and domain:
+        nginx_ok, nginx_out = _update_nginx_tls(domain)
+        _, timer_out = _run_cmd(["systemctl", "enable", "--now", "certbot.timer"], timeout=30)
+        message = (
+            f"Manual DNS-01 certificate issued for {domain}."
+            + ("" if nginx_ok else f" nginx: {nginx_out}")
+            + (f" certbot.timer: {timer_out.strip()}" if timer_out.strip() else "")
+        )
+    elif rc != 0:
+        message = f"certbot failed for {domain or 'unknown domain'} (exit {rc})."
+
+    store.save_tls_config({"lastMessage": message}, updated_by=admin.get("email", "admin"))
+    _manual_certbot_proc = None
+    _manual_challenge_domain = ""
+    return {
+        "ok": rc == 0,
+        "domain": domain,
+        "returnCode": rc,
+        "output": output,
         "message": message,
     }
 
@@ -1148,6 +1324,7 @@ async def update_email_service_config(
             "tenantId": body.smtp.tenantId.strip(),
             "clientId": body.smtp.clientId.strip(),
             "clientSecret": smtp_secret,
+            "defaultFromUser": body.smtp.defaultFromUser.strip(),
             "fromAddress": body.smtp.fromAddress.strip() or "TSA <no-reply@example.org>",
             "replyTo": body.smtp.replyTo.strip(),
             "timeoutSeconds": body.smtp.timeoutSeconds,
@@ -1223,3 +1400,19 @@ async def list_imap_inbox_messages(
     """Fetch recent headers from the configured IMAP mailbox for processing verification."""
     store: JsonStore = request.app.state.store
     return fetch_imap_messages(store, limit=limit, unseen_only=unseenOnly)
+
+
+@router.get("/email/o365-users", response_model=List[Dict[str, str]])
+async def list_o365_users(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """List Office 365 tenant users (displayName + email) for multi-sender default selection."""
+    store: JsonStore = request.app.state.store
+    cfg = resolve_smtp_config(store)
+    if str(cfg.get("authType") or "").lower() != "oauth2":
+        raise HTTPException(400, "Office 365 OAuth2 must be configured for SMTP before loading users")
+    try:
+        return list_office365_users(cfg)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc

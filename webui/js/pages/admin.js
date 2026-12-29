@@ -323,26 +323,66 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
   });
 
   document.querySelectorAll('#users-table button[data-reset-password-user]').forEach(button => {
-    button.addEventListener('click', async () => {
+    button.addEventListener('click', () => {
       const userId = button.getAttribute('data-reset-password-user');
       const rowUser = usersById.get(userId);
-      const label = rowUser ? rowUser.name : 'this user';
-      const newPassword = prompt(`Enter a new password for ${label} (at least 6 characters):`);
-      if (newPassword === null) return;
-      if (newPassword.length < 6) {
-        await renderAdminUsers(container, { user, notice: 'Password must be at least 6 characters.' });
-        return;
-      }
-      try {
-        const res = await apiPost(`/admin/users/${userId}/password`, { newPassword });
-        await renderAdminUsers(container, { user, notice: res.message || 'User password updated.' });
-      } catch (error) {
-        await renderAdminUsers(container, { user });
-        const errorBanner = document.createElement('div');
-        errorBanner.className = 'error';
-        errorBanner.textContent = `Password reset failed: ${error.message || String(error)}`;
-        container.insertBefore(errorBanner, container.firstChild);
-      }
+      const label = rowUser ? (rowUser.name || rowUser.email) : 'this user';
+
+      const overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:200;';
+      overlay.innerHTML = `
+        <div class="card" role="dialog" aria-modal="true" aria-label="Reset password for ${esc(label)}" style="margin:0;width:min(26rem,92vw);">
+          <h3>Reset Password for ${esc(label)}</h3>
+          <form id="reset-password-form" style="display:flex;flex-direction:column;gap:0.6rem;">
+            <label>New Password
+              <input type="password" name="newPassword" required minlength="6" autocomplete="new-password">
+            </label>
+            <label>Confirm Password
+              <input type="password" name="confirmPassword" required minlength="6" autocomplete="new-password">
+            </label>
+            <p id="reset-password-error" class="error" role="alert" style="display:none;margin:0;"></p>
+            <div style="display:flex;gap:0.6rem;justify-content:flex-end;">
+              <button type="button" class="btn-small secondary" data-reset-cancel>Cancel</button>
+              <button type="submit" class="btn-small">Save Password</button>
+            </div>
+          </form>
+        </div>`;
+      document.body.appendChild(overlay);
+
+      const close = () => overlay.remove();
+      overlay.querySelector('[data-reset-cancel]').addEventListener('click', close);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+      overlay.querySelector('#reset-password-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errEl = overlay.querySelector('#reset-password-error');
+        const newPassword = overlay.querySelector('[name="newPassword"]').value;
+        const confirmPassword = overlay.querySelector('[name="confirmPassword"]').value;
+        if (newPassword.length < 6) {
+          errEl.textContent = 'Password must be at least 6 characters.';
+          errEl.style.display = 'block';
+          return;
+        }
+        if (newPassword !== confirmPassword) {
+          errEl.textContent = 'Passwords do not match.';
+          errEl.style.display = 'block';
+          return;
+        }
+        errEl.style.display = 'none';
+        try {
+          const res = await apiPost(`/admin/users/${userId}/password`, { newPassword });
+          close();
+          await renderAdminUsers(container, { user, notice: res.message || 'User password updated.' });
+        } catch (error) {
+          await renderAdminUsers(container, { user });
+          const errorBanner = document.createElement('div');
+          errorBanner.className = 'error';
+          errorBanner.textContent = `Password reset failed: ${error.message || String(error)}`;
+          container.insertBefore(errorBanner, container.firstChild);
+        }
+      });
+
+      overlay.querySelector('[name="newPassword"]').focus();
     });
   });
 }
@@ -460,6 +500,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
           </div>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-complete-manual-tls" class="secondary" style="display:none;">Verify DNS &amp; Issue Certificate</button>
           <button type="button" id="btn-issue-tls">Issue &amp; Enable HTTPS</button>
           <button type="button" id="btn-test-renew" class="secondary">Test Auto-Renew</button>
         </div>
@@ -624,11 +665,63 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     const isManual = e.target.value === 'manual';
     document.getElementById('tls-token-group').style.display = isManual ? 'none' : '';
     document.getElementById('tls-manual-dns-info').style.display = isManual ? '' : 'none';
+    if (!isManual) {
+      document.getElementById('btn-complete-manual-tls').style.display = 'none';
+    }
+  });
+
+  document.getElementById('btn-complete-manual-tls').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-complete-manual-tls');
+    const fb = document.getElementById('tls-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Verifying your TXT record and issuing the certificate — this can take a minute...';
+    try {
+      const res = await apiPost('/admin/tls/manual-complete', {
+        domain: document.getElementById('tls-domain').value,
+      });
+      if (res.ok) {
+        document.getElementById('btn-complete-manual-tls').style.display = 'none';
+        document.getElementById('tls-manual-dns-info').innerHTML =
+          `<strong>Certificate issued:</strong> ${esc(res.domain || '')} is now served over HTTPS with auto-renew enabled.`;
+        fb.innerText = `Certificate issued for ${res.domain} and HTTPS enabled.`;
+      } else {
+        fb.innerText = `certbot failed: ${res.output || res.message || 'unknown error'}`;
+      }
+    } catch (error) {
+      fb.innerText = `Manual DNS completion failed: ${error.message}`;
+    }
+    btn.disabled = false;
   });
 
   document.getElementById('btn-issue-tls').addEventListener('click', async () => {
     const btn = document.getElementById('btn-issue-tls');
     const fb = document.getElementById('tls-feedback');
+    const provider = document.getElementById('tls-provider').value;
+
+    if (provider === 'manual') {
+      btn.disabled = true;
+      fb.innerText = 'Starting manual DNS-01 challenge — waiting for Certbot to generate the token...';
+      try {
+        const res = await apiPost('/admin/tls/manual-start', {
+          domain: document.getElementById('tls-domain').value,
+          email: document.getElementById('tls-email').value,
+        });
+        const info = document.getElementById('tls-manual-dns-info');
+        info.style.display = '';
+        info.innerHTML =
+          `<strong>Manual DNS TXT Record:</strong> Add this record in your DNS provider (e.g. GoDaddy), ` +
+          `then click <em>Verify DNS &amp; Issue Certificate</em>.<br>` +
+          `<strong>Record name:</strong> <code>${esc(res.recordName)}</code><br>` +
+          `<strong>Record value:</strong> <code>${esc(res.recordValue)}</code>`;
+        document.getElementById('btn-complete-manual-tls').style.display = '';
+        fb.innerText = `Challenge token generated for ${res.recordName}. Add the TXT record, then verify.`;
+      } catch (error) {
+        fb.innerText = `Manual DNS start failed: ${error.message}`;
+      }
+      btn.disabled = false;
+      return;
+    }
+
     btn.disabled = true;
     fb.innerText = 'Requesting certificate via DNS-01 — this can take a minute...';
     try {
