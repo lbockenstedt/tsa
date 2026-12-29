@@ -48,7 +48,7 @@ read_env_key() {
 
 log "Installing system packages (git, Python 3.9+, pip)…"
 apt-get update -y
-apt-get install -y ca-certificates curl git python3 python3-venv python3-pip
+apt-get install -y ca-certificates curl git python3 python3-venv python3-pip certbot python3-certbot-nginx
 
 log "Ensuring non-root service user svc_tsa exists…"
 id -u svc_tsa >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin --user-group svc_tsa
