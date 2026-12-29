@@ -64,12 +64,11 @@ function render() {
   if (currentUser) {
     navbar.innerHTML = `
       <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /></span>
-      <a href="#/events">Events</a>
-      <a href="#/mine">My signups</a>
-      <a href="#/judge">Judge Schedule</a>
-    `;
-
-    navbar.innerHTML += `
+      <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
+        <a href="#/events">Events</a>
+        <a href="#/mine">My signups</a>
+        <a href="#/judge">Judge Schedule</a>
+      </span>
       <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
       <button class="logout-btn">Log out</button>
     `;
@@ -107,7 +106,7 @@ function render() {
   if (currentUser && currentUser.role === 'ADMIN') {
     const sidebar = document.createElement('aside');
     sidebar.className = 'admin-sidebar';
-    sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:0;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
+    sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:2.75rem;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
     sidebar.innerHTML = `
       <strong>Admin</strong>
       <a href="#/admin/event-new">New Event</a>
@@ -120,6 +119,12 @@ function render() {
     `;
     app.appendChild(sidebar);
   }
+
+  const footer = document.createElement('footer');
+  footer.className = 'site-footer';
+  footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fff;z-index:100;padding:0.65rem 1.5rem;border-top:1px solid #e5e7eb;text-align:center;font-size:0.85rem;color:#6b7280;';
+  footer.textContent = 'Technology Student Association · Conference Platform';
+  app.appendChild(footer);
 
   const footer = document.createElement('footer');
   footer.className = 'footer';
