@@ -100,16 +100,16 @@ function render() {
   mainView.className = 'container';
   mainView.id = 'main-view';
   if (currentUser && currentUser.role === 'ADMIN') {
-    mainView.style.paddingBottom = '4.5rem';
+    mainView.style.marginLeft = '200px';
   }
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {
-    const footer = document.createElement('footer');
-    footer.className = 'admin-footer';
-    footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fff;z-index:100;padding:0.75rem 1.5rem;border-top:1px solid #e5e7eb;display:flex;flex-wrap:wrap;gap:1rem;font-size:0.9rem;box-shadow:0 -2px 6px rgba(0,0,0,0.05);';
-    footer.innerHTML = `
-      <strong>Admin:</strong>
+    const sidebar = document.createElement('aside');
+    sidebar.className = 'admin-sidebar';
+    sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:0;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
+    sidebar.innerHTML = `
+      <strong>Admin</strong>
       <a href="#/admin/event-new">New Event</a>
       <a href="#/admin/session-new">New Session</a>
       <a href="#/admin/users">Users</a>
@@ -118,7 +118,7 @@ function render() {
       <a href="#/admin/documents">Documents</a>
       ${currentUser.isSuperAdmin ? '<a href="#/admin/states">States</a><a href="#/admin/system">System</a>' : ''}
     `;
-    app.appendChild(footer);
+    app.appendChild(sidebar);
   }
 
   const footer = document.createElement('footer');
