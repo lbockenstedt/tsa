@@ -6,6 +6,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
     try {
         const session = await apiGet('/sessions/' + id);
         container.innerHTML = '';
+        const isAdmin = user.role === 'ADMIN';
 
         // ── 1. Session Header Card ──────────────────────────────────────────────
         const headerCard = document.createElement('div');
@@ -163,28 +164,48 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 });
             }
             container.appendChild(compCard);
+        }
 
-            // ── 3. Judge Slot Signup Card ───────────────────────────────────────
-            const openJudgeSlots = (session.timeSlots || []).filter(sl => (sl.judgeRemaining ?? 0) > 0);
+        // ── 3. Judge Slot Signup Card (ADMIN can edit judge capacity) ──────────
+        const allJudgeSlots = session.timeSlots || [];
+        const openJudgeSlots = allJudgeSlots.filter(sl => (sl.judgeRemaining ?? 0) > 0);
+        // Admins see every time slot so judge capacity can be edited even when
+        // slots are full or signups are closed; everyone else only sees open
+        // slots while the session accepts signups.
+        const judgeSlots = isAdmin ? allJudgeSlots : (session.status === 'OPEN' ? openJudgeSlots : []);
+
+        if (judgeSlots.length > 0 || session.status === 'OPEN') {
             const judgeCard = document.createElement('div');
             judgeCard.className = 'card';
 
-            if (openJudgeSlots.length === 0) {
+            if (judgeSlots.length === 0) {
                 judgeCard.innerHTML = '<h3>Judge Signup</h3><p>All judge slots for this session are filled.</p>';
             } else {
                 judgeCard.innerHTML = `
                     <h3>Judge Signup</h3>
-                    ${openJudgeSlots.map(sl => `
+                    ${judgeSlots.map(sl => {
+                        const canSignup = session.status === 'OPEN' && (sl.judgeRemaining ?? 0) > 0;
+                        return `
                         <div class="judge-slot">
                             <div class="judge-slot-info">
                                 <strong>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}</strong>
-                                <span>${sl.judgeRemaining} of ${sl.judgeCapacity ?? 0} judge slot(s) available</span>
+                                <span>${sl.judgeRemaining ?? 0} of ${sl.judgeCapacity ?? 0} judge slot(s) available</span>
+                                ${isAdmin ? `
+                                    <span class="judge-capacity-edit">
+                                        <label for="judge-cap-${sl.id}">Capacity:</label>
+                                        <input type="number" id="judge-cap-${sl.id}" min="0" step="1" value="${sl.judgeCapacity ?? 0}" data-cap-input="${sl.id}">
+                                        <button type="button" class="btn btn-small secondary" data-cap-save="${sl.id}">Save</button>
+                                    </span>
+                                ` : ''}
                             </div>
-                            <div class="actions-right">
-                                <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
-                            </div>
-                        </div>
-                    `).join('')}
+                            ${canSignup ? `
+                                <div class="actions-right">
+                                    <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
+                                </div>
+                            ` : ''}
+                        </div>`;
+                    }).join('')}
+                    ${isAdmin ? '<div id="judge-cap-msg" class="muted" role="status"></div>' : ''}
                 `;
 
                 judgeCard.querySelectorAll('[data-judge-slot]').forEach(btn => {
@@ -194,6 +215,29 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                         renderSessionDetail(container, { id, user, navigate });
                     });
                 });
+
+                if (isAdmin) {
+                    const capMsg = judgeCard.querySelector('#judge-cap-msg');
+                    judgeCard.querySelectorAll('[data-cap-save]').forEach(btn => {
+                        btn.addEventListener('click', async () => {
+                            const slotId = btn.getAttribute('data-cap-save');
+                            const input = judgeCard.querySelector(`[data-cap-input="${slotId}"]`);
+                            const value = Number(input.value);
+                            if (!Number.isInteger(value) || value < 0) {
+                                capMsg.textContent = 'Judge capacity must be a whole number of 0 or more.';
+                                return;
+                            }
+                            btn.disabled = true;
+                            try {
+                                await apiPatch(`/sessions/${id}/slots/${slotId}`, { judgeCapacity: value });
+                                renderSessionDetail(container, { id, user, navigate });
+                            } catch (error) {
+                                capMsg.textContent = error.message || 'Failed to update judge capacity.';
+                                btn.disabled = false;
+                            }
+                        });
+                    });
+                }
             }
             container.appendChild(judgeCard);
         }
@@ -298,7 +342,6 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         if (assignments.length > 0) {
             const asCard = document.createElement('div');
             asCard.className = 'card';
-            const isAdmin = user.role === 'ADMIN';
 
             asCard.innerHTML = `
                 <div class="card-header-row">
