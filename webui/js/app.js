@@ -99,12 +99,15 @@ function render() {
   const mainView = document.createElement('main');
   mainView.className = 'container';
   mainView.id = 'main-view';
+  if (currentUser && currentUser.role === 'ADMIN') {
+    mainView.style.paddingBottom = '4.5rem';
+  }
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {
     const footer = document.createElement('footer');
-    footer.className = 'admin-footer container';
-    footer.style.cssText = 'margin-top:2rem;padding:1rem 0;border-top:1px solid #e5e7eb;display:flex;flex-wrap:wrap;gap:1rem;font-size:0.9rem;';
+    footer.className = 'admin-footer';
+    footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fff;z-index:100;padding:0.75rem 1.5rem;border-top:1px solid #e5e7eb;display:flex;flex-wrap:wrap;gap:1rem;font-size:0.9rem;box-shadow:0 -2px 6px rgba(0,0,0,0.05);';
     footer.innerHTML = `
       <strong>Admin:</strong>
       <a href="#/admin/event-new">New Event</a>
