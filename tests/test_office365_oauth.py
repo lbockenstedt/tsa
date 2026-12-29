@@ -28,6 +28,7 @@ class _FakeHttpx:
         self.token_response = _FakeResponse(200, {"access_token": "tok-123", "expires_in": 3599, "token_type": "Bearer"})
         self.sendmail_response = _FakeResponse(202, {})
         self.messages_response = _FakeResponse(200, {"value": []})
+        self.users_response = _FakeResponse(200, {"value": []})
 
     def post(self, url: str, data: Optional[dict] = None, json: Optional[dict] = None,
              headers: Optional[dict] = None, timeout: Any = None) -> _FakeResponse:
@@ -38,7 +39,9 @@ class _FakeHttpx:
 
     def get(self, url: str, headers: Optional[dict] = None, timeout: Any = None) -> _FakeResponse:
         self.calls.append({"method": "GET", "url": url, "headers": headers})
-        return self.messages_response
+        if "/messages" in url:
+            return self.messages_response
+        return self.users_response
 
 
 @pytest.fixture
@@ -201,3 +204,59 @@ def test_oauth2_missing_credentials_reports_error(super_admin: TestClient, fake_
     assert body["ok"] is False
     assert "tenantId, clientId, and clientSecret" in body["message"]
     assert fake_httpx.calls == []
+
+
+def test_o365_users_endpoint_lists_graph_users(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    # Persist an OAuth2 SMTP config so the route can resolve Graph credentials.
+    super_admin.put("/api/admin/email-config", json={"smtp": OAUTH_SMTP, "imap": OAUTH_IMAP})
+    fake_httpx.users_response = _FakeResponse(200, {"value": [
+        {"displayName": "TSA Admin", "mail": "tsa@contoso.org", "userPrincipalName": "tsa@contoso.org"},
+        {"displayName": "Judge One", "mail": "", "userPrincipalName": "judge1@contoso.org"},
+    ]})
+    response = super_admin.get("/api/admin/email/o365-users")
+    assert response.status_code == 200
+    users = response.json()
+    assert isinstance(users, list)
+    assert {"displayName": "TSA Admin", "email": "tsa@contoso.org"} in users
+    # Falls back to userPrincipalName when mail is empty.
+    assert {"displayName": "Judge One", "email": "judge1@contoso.org"} in users
+
+    user_calls = [c for c in fake_httpx.calls if c["method"] == "GET" and "/users?" in c["url"]]
+    assert len(user_calls) == 1
+    assert "$select=displayName,mail,userPrincipalName" in user_calls[0]["url"]
+    assert "$top=100" in user_calls[0]["url"]
+    assert user_calls[0]["headers"]["Authorization"] == "Bearer tok-123"
+
+
+def test_o365_users_endpoint_requires_oauth2(super_admin: TestClient) -> None:
+    # No OAuth2 config saved → the route rejects before touching Graph.
+    response = super_admin.get("/api/admin/email/o365-users")
+    assert response.status_code == 400
+    assert "OAuth2" in response.json()["error"]
+
+
+def test_sendmail_prefers_default_from_user(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    smtp_cfg = {**OAUTH_SMTP, "defaultFromUser": "sender@contoso.org"}
+    response = super_admin.post(
+        "/api/admin/email-config/test-smtp",
+        json={"smtp": smtp_cfg, "sendTestTo": "judge@example.org"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    send_calls = [c for c in fake_httpx.calls if c["url"].endswith("/sendMail")]
+    assert len(send_calls) == 1
+    # defaultFromUser overrides the SMTP username for the sendMail mailbox.
+    assert "/users/sender@contoso.org/sendMail" in send_calls[0]["url"]
+
+
+def test_sendmail_falls_back_to_username_without_default(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    # OAUTH_SMTP has no defaultFromUser → sendMail uses the SMTP username.
+    response = super_admin.post(
+        "/api/admin/email-config/test-smtp",
+        json={"smtp": OAUTH_SMTP, "sendTestTo": "judge@example.org"},
+    )
+    assert response.status_code == 200
+    send_calls = [c for c in fake_httpx.calls if c["url"].endswith("/sendMail")]
+    assert len(send_calls) == 1
+    assert "/users/tsa@contoso.org/sendMail" in send_calls[0]["url"]

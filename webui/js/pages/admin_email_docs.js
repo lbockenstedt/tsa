@@ -228,6 +228,17 @@ function renderEmailServicesCardHtml(emailCfg, userEmail, { open = false } = {})
             <label for="email-client-secret">Client Secret (or <code>kv:&lt;secret&gt;</code>)</label>
             <input type="password" id="email-client-secret" data-account-password value="${esc(smtp.hasClientSecret ? '***' : '')}" placeholder="Leave blank to keep unchanged" autocomplete="new-password">
             <p class="muted" style="margin:4px 0 0;">Used for both outbound (Graph sendMail) and inbound (Graph messages) when Basic Authentication is disabled on the tenant.</p>
+            <div id="email-o365-sender-wrap" style="margin-top:8px;">
+              <label for="email-default-from-user">Default Sender (Office 365 User)</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <select id="email-default-from-user" style="flex:1;">
+                  <option value="">— Use SMTP Username —</option>
+                  ${smtp.defaultFromUser ? `<option value="${esc(smtp.defaultFromUser)}" selected>${esc(smtp.defaultFromUser)}</option>` : ''}
+                </select>
+                <button type="button" class="secondary" id="btn-load-o365-users">Load Office 365 Users</button>
+              </div>
+              <p class="muted" style="margin:4px 0 0;">Optional. Selects which Office 365 mailbox sends mail when using Microsoft Graph. Leave blank to send as the SMTP Username.</p>
+            </div>
           </div>
         </div>
         <div class="doc-form-grid">
@@ -320,6 +331,7 @@ function readEmailServicesForm(rootEl) {
       password: rootEl.querySelector('#smtp-password').value,
       clearPassword: rootEl.querySelector('#smtp-clear-pw').checked,
       ...oauthFields,
+      defaultFromUser: rootEl.querySelector('#email-default-from-user')?.value || '',
       fromAddress: rootEl.querySelector('#smtp-from').value.trim(),
       replyTo: rootEl.querySelector('#smtp-reply-to').value.trim(),
       timeoutSeconds: Number(rootEl.querySelector('#smtp-timeout').value || 15),
@@ -386,6 +398,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
           tenantId: emailCfg.smtp?.tenantId || '',
           clientId: emailCfg.smtp?.clientId || '',
           clientSecret: emailCfg.smtp?.hasClientSecret ? '***' : '',
+          defaultFromUser: emailCfg.smtp?.defaultFromUser || '',
           fromAddress: emailCfg.smtp?.fromAddress || 'TSA <no-reply@example.org>',
           replyTo: emailCfg.smtp?.replyTo || '',
           timeoutSeconds: Number(emailCfg.smtp?.timeoutSeconds ?? 15),
@@ -460,7 +473,7 @@ export async function renderAdminEmailTemplates(container, { user }) {
       });
 
       cleanupSvcAutosave = attachClickOutsideAutosave(svcCard, {
-        ignoreSelector: '#btn-test-smtp, #btn-test-imap, #btn-fetch-imap, #smtp-test-recipient',
+        ignoreSelector: '#btn-test-smtp, #btn-test-imap, #btn-fetch-imap, #smtp-test-recipient, #btn-load-o365-users, #email-default-from-user',
         isDirty: () => JSON.stringify(readEmailServicesForm(container)) !== initialSvcSnap,
         isValid: () => true,
         onSave: () => saveServices({ fromAutosave: true }),
@@ -520,6 +533,34 @@ export async function renderAdminEmailTemplates(container, { user }) {
           svcMsg.innerHTML = `<div class="error">${esc(err.message || 'Failed to read IMAP mailbox')}</div>`;
         }
       });
+
+      const loadO365Btn = container.querySelector('#btn-load-o365-users');
+      if (loadO365Btn) {
+        loadO365Btn.addEventListener('click', async () => {
+          const sel = container.querySelector('#email-default-from-user');
+          if (!sel) { return; }
+          const prevVal = sel.value;
+          svcMsg.innerHTML = '<p class="muted">Loading Office 365 users…</p>';
+          loadO365Btn.disabled = true;
+          try {
+            const users = await apiGet('/admin/email/o365-users');
+            const list = Array.isArray(users) ? users : [];
+            sel.innerHTML = '<option value="">— Use SMTP Username —</option>' +
+              list.map(u => {
+                const label = u.displayName ? `${u.displayName} (${u.email})` : u.email;
+                return `<option value="${esc(u.email)}">${esc(label)}</option>`;
+              }).join('');
+            if (prevVal && list.some(u => u.email === prevVal)) {
+              sel.value = prevVal;
+            }
+            svcMsg.innerHTML = `<p class="muted">Loaded ${list.length} Office 365 user(s).</p>`;
+          } catch (err) {
+            svcMsg.innerHTML = `<div class="error">${esc(err.message || 'Failed to load Office 365 users')}</div>`;
+          } finally {
+            loadO365Btn.disabled = false;
+          }
+        });
+      }
     }
 
     await mountEmailRulesSection(container.querySelector('#email-rules-host'), { user, states });

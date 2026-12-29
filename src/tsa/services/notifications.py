@@ -105,10 +105,11 @@ def _graph_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _send_mail_graph(cfg: dict[str, Any], to: str, subject: str, text: str, token: str | None = None) -> bool:
+def _send_mail_graph(cfg: dict[str, Any], to: str, subject: str, text: str,
+                     token: str | None = None, from_user: str | None = None) -> bool:
     """Deliver a message through Microsoft Graph sendMail using an OAuth2 token."""
-    username = str(cfg.get("username") or "").strip()
-    if not username:
+    sender = str(from_user or cfg.get("defaultFromUser") or cfg.get("username") or "").strip()
+    if not sender:
         raise ValueError("A username (mailbox) is required for Office 365 OAuth2 sending")
     token = token or _graph_access_token(cfg)
     message: dict[str, Any] = {
@@ -122,7 +123,7 @@ def _send_mail_graph(cfg: dict[str, Any], to: str, subject: str, text: str, toke
         message["message"]["replyTo"] = [{"emailAddress": {"address": str(cfg["replyTo"]).strip()}}]
     timeout = int(cfg.get("timeoutSeconds") or 15)
     resp = httpx.post(
-        f"{GRAPH_API_BASE}/users/{quote(username, safe='@.')}/sendMail",
+        f"{GRAPH_API_BASE}/users/{quote(sender, safe='@.')}/sendMail",
         json=message,
         headers=_graph_headers(token),
         timeout=timeout,
@@ -148,6 +149,28 @@ def _graph_list_messages(cfg: dict[str, Any], top: int = 10) -> list[dict[str, A
         raise ValueError(f"Graph message list failed (HTTP {resp.status_code}): {(resp.text or '')[:200]}")
     value = resp.json().get("value")
     return value if isinstance(value, list) else []
+
+
+def list_office365_users(cfg: dict[str, Any], top: int = 100) -> list[dict[str, str]]:
+    """Fetch tenant users (display name + email) via Microsoft Graph for multi-sender selection."""
+    token = _graph_access_token(cfg)
+    timeout = int(cfg.get("timeoutSeconds") or 15)
+    resp = httpx.get(
+        f"{GRAPH_API_BASE}/users?$select=displayName,mail,userPrincipalName&$top={int(top)}",
+        headers=_graph_headers(token),
+        timeout=timeout,
+    )
+    if resp.status_code != 200:
+        raise ValueError(f"Graph user list failed (HTTP {resp.status_code}): {(resp.text or '')[:200]}")
+    value = resp.json().get("value")
+    users: list[dict[str, str]] = []
+    for user in (value if isinstance(value, list) else []):
+        email_addr = str(user.get("mail") or user.get("userPrincipalName") or "").strip()
+        users.append({
+            "displayName": str(user.get("displayName") or "").strip(),
+            "email": email_addr,
+        })
+    return users
 
 
 def _graph_message_to_header_dict(msg: dict[str, Any]) -> dict[str, str]:
@@ -183,6 +206,7 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
             "tenantId": str(override.get("tenantId") or "").strip(),
             "clientId": str(override.get("clientId") or "").strip(),
             "clientSecret": _resolve_kv(str(override.get("clientSecret") or ""), store),
+            "defaultFromUser": str(override.get("defaultFromUser") or "").strip(),
             "fromAddress": str(override.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
             "replyTo": str(override.get("replyTo") or "").strip(),
             "timeoutSeconds": int(override.get("timeoutSeconds") or 15),
@@ -206,6 +230,7 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
                 "tenantId": str(stored.get("tenantId") or "").strip(),
                 "clientId": str(stored.get("clientId") or "").strip(),
                 "clientSecret": _resolve_kv(str(stored.get("clientSecret") or ""), store),
+                "defaultFromUser": str(stored.get("defaultFromUser") or "").strip(),
                 "fromAddress": str(stored.get("fromAddress") or "TSA <no-reply@example.org>").strip(),
                 "replyTo": str(stored.get("replyTo") or "").strip(),
                 "timeoutSeconds": int(stored.get("timeoutSeconds") or 15),
@@ -226,6 +251,7 @@ def resolve_smtp_config(store: JsonStore | None = None, override: dict[str, Any]
         "tenantId": "",
         "clientId": "",
         "clientSecret": "",
+        "defaultFromUser": "",
         "fromAddress": str(env_cfg.smtp_from or "TSA <no-reply@example.org>").strip(),
         "replyTo": "",
         "timeoutSeconds": 15,
@@ -302,6 +328,7 @@ def send_mail(
     text: str,
     store: JsonStore | None = None,
     smtp_override: dict[str, Any] | None = None,
+    from_user: str | None = None,
 ) -> bool:
     """Send a plain-text email via SMTP, or log in dev mode when no SMTP host is active."""
     cfg = resolve_smtp_config(store, override=smtp_override)
@@ -311,7 +338,7 @@ def send_mail(
 
     try:
         if _is_oauth2(cfg):
-            return _send_mail_graph(cfg, to, subject, text)
+            return _send_mail_graph(cfg, to, subject, text, from_user=from_user)
         server = _open_smtp_client(cfg)
         msg = EmailMessage()
         msg.set_content(text)
