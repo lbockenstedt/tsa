@@ -455,6 +455,9 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
             <label for="tls-token">API Token:</label>
             <input type="password" id="tls-token" name="apiToken" placeholder="${tlsStatus.hasCredentials ? '•••••••• (saved — leave blank to keep)' : 'DNS provider API token'}">
           </div>
+          <div id="tls-manual-dns-info" class="span-full subtle" style="${tlsStatus.dnsProvider === 'manual' ? '' : 'display:none;'}padding:0.5rem 0.75rem;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;">
+            <strong>Manual DNS TXT Record:</strong> In your DNS provider (e.g. GoDaddy), add a <code>TXT</code> record for <code>_acme-challenge.${esc(tlsStatus.domain || '&lt;your-domain&gt;')}</code> with the challenge token returned by Certbot.
+          </div>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
           <button type="button" id="btn-issue-tls">Issue &amp; Enable HTTPS</button>
