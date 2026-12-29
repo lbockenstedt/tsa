@@ -150,6 +150,8 @@ a:hover { color: var(--tsa-red); text-decoration: underline; }
 
 button, .btn {
   min-height: 1.85rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
   box-sizing: border-box;
 }
 button.btn-small, .btn.btn-small {
