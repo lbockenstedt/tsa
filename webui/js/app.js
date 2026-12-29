@@ -134,6 +134,31 @@ function render() {
   `;
   app.appendChild(footer);
 
+  if (currentUser && currentUser.role === 'ADMIN') {
+    apiGet('/admin/tls').then((tls) => {
+      if (!tls) return;
+      const alerts = [];
+      if (tls.certExpiresAt) {
+        const expMs = Date.parse(tls.certExpiresAt);
+        if (!Number.isNaN(expMs)) {
+          const daysLeft = Math.ceil((expMs - Date.now()) / 86400000);
+          if (daysLeft <= 7) {
+            alerts.push(daysLeft <= 0 ? '⚠️ TLS cert expired' : `⚠️ TLS cert expires in ${daysLeft}d`);
+          }
+        }
+      }
+      if (tls.lastMessage && /fail|error/i.test(tls.lastMessage)) {
+        alerts.push('⚠️ TLS auto-renew failed');
+      }
+      if (alerts.length) {
+        const warn = document.createElement('span');
+        warn.style.cssText = 'margin-left:1rem;padding:0.2rem 0.6rem;background:#dc2626;color:#fff;border-radius:4px;font-weight:600;font-size:0.8rem;';
+        warn.textContent = alerts.join(' · ');
+        footer.appendChild(warn);
+      }
+    }).catch(() => {});
+  }
+
   const run = (fn) => Promise.resolve().then(fn).catch((err) => {
     mainView.innerHTML = `<div class="alert alert-error">${esc(err && err.message ? err.message : 'Failed to load page')}</div>`;
   });
