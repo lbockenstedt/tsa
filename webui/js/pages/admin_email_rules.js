@@ -1,5 +1,6 @@
 import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, toIsoLocal } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
+import { fetchAttachableDocuments, readDocAttachmentPickerIds, renderDocAttachmentPickerHtml } from './admin_email_docs.js';
 
 function toLocalDatetimeInput(iso) {
   if (!iso) return '';
@@ -42,10 +43,11 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       cleanupRuleAutosave();
       cleanupRuleAutosave = null;
     }
-    const [rulesRes, events, deliveriesRes] = await Promise.all([
+    const [rulesRes, events, deliveriesRes, attachableDocs] = await Promise.all([
       apiGet('/admin/email-rules'),
       apiGet('/events'),
       apiGet('/admin/email-rules/deliveries?limit=50'),
+      fetchAttachableDocuments(),
     ]);
 
     const rules = rulesRes.rules || [];
@@ -233,8 +235,24 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           </div>
 
           <div class="email-composer-fields">
+            <label for="rule-cc">CC (optional)</label>
+            <input type="text" id="rule-cc" value="${esc(editingRule?.cc || '')}" placeholder="Comma-separated emails">
+            <div style="margin-top:4px;">
+              <select id="rule-cc-user" aria-label="Insert a user email into CC">
+                <option value="">— Insert Office 365 user… —</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="email-composer-fields">
             <label for="rule-body">Email Body</label>
             <textarea id="rule-body" class="email-body-textarea" rows="14" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {event_name} ({event_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
+          </div>
+
+          <div class="email-composer-fields" id="rule-attachments-wrap">
+            <label>Document Attachments (optional)</label>
+            ${renderDocAttachmentPickerHtml(attachableDocs, editingRule?.attachmentDocIds || [])}
+            <p class="muted" style="margin:4px 0 0;">Attached uploaded documents are sent along with the email (HTML body when it contains tags, otherwise plain text with line breaks).</p>
           </div>
 
           <div class="placeholder-section">
@@ -429,7 +447,40 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       const signupHint = hostEl.querySelector('#rule-signup-hint');
       const subjectEl = hostEl.querySelector('#rule-subject');
       const bodyEl = hostEl.querySelector('#rule-body');
+      const ccEl = hostEl.querySelector('#rule-cc');
+      const ccUserEl = hostEl.querySelector('#rule-cc-user');
       const previewHost = hostEl.querySelector('#email-rule-preview-host');
+
+      // Populate the CC user dropdown from Office 365 tenant users (best-effort: stays
+      // empty with a hint when the endpoint is unavailable, e.g. SMTP not OAuth2-configured).
+      if (ccUserEl) {
+        apiGet('/admin/email/o365-users')
+          .then(users => {
+            const list = Array.isArray(users) ? users : [];
+            if (!list.length) {
+              ccUserEl.innerHTML = '<option value="">— No Office 365 users available —</option>';
+              return;
+            }
+            ccUserEl.innerHTML = '<option value="">— Insert Office 365 user… —</option>' +
+              list.map(u => {
+                const label = u.displayName ? `${u.displayName} (${u.email})` : u.email;
+                return `<option value="${esc(u.email)}">${esc(label)}</option>`;
+              }).join('');
+          })
+          .catch(() => {
+            ccUserEl.innerHTML = '<option value="">— Office 365 users unavailable —</option>';
+          });
+        ccUserEl.addEventListener('change', () => {
+          const email = ccUserEl.value;
+          if (!email) return;
+          const existing = String(ccEl.value || '').split(',').map(s => s.trim()).filter(Boolean);
+          if (!existing.some(e => e.toLowerCase() === email.toLowerCase())) {
+            ccEl.value = existing.length ? `${existing.join(', ')}, ${email}` : email;
+          }
+          ccUserEl.value = '';
+          ccEl.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      }
 
       const syncFormVisibility = () => {
         const sc = scopeEl.value;
@@ -506,10 +557,13 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               enabled: hostEl.querySelector('#rule-enabled').checked,
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
+              cc: ccEl ? ccEl.value.trim() : '',
+              attachmentDocIds: readDocAttachmentPickerIds(formEl),
             }
           : {
               name: hostEl.querySelector('#rule-name').value.trim(),
               enabled: hostEl.querySelector('#rule-enabled').checked,
+              attachmentDocIds: readDocAttachmentPickerIds(formEl),
               scope,
               stateId: scope === 'STATE' ? Number(hostEl.querySelector('#rule-state-id').value) : null,
               eventId: scope === 'EVENT' ? Number(hostEl.querySelector('#rule-event-id').value) : null,
@@ -523,6 +577,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               scheduledAt: triggerType === 'SPECIFIC_DATE' ? toIsoLocal(hostEl.querySelector('#rule-scheduled-at').value) : null,
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
+              cc: ccEl ? ccEl.value.trim() : '',
             };
       };
 
@@ -538,10 +593,11 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       const initialRuleSnap = JSON.stringify(readRulePayload());
       const prevRuleSnapshot = editingRule
         ? (isEditingBuiltinJudgeRule
-            ? { name: editingRule.name, enabled: editingRule.enabled, subject: editingRule.subject, body: editingRule.body }
+            ? { name: editingRule.name, enabled: editingRule.enabled, subject: editingRule.subject, body: editingRule.body, cc: editingRule.cc || '', attachmentDocIds: editingRule.attachmentDocIds || [] }
             : {
                 name: editingRule.name,
                 enabled: editingRule.enabled,
+                attachmentDocIds: editingRule.attachmentDocIds || [],
                 scope: editingRule.scope,
                 stateId: editingRule.stateId ?? null,
                 eventId: editingRule.eventId ?? null,
@@ -555,6 +611,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
                 scheduledAt: editingRule.scheduledAt ?? null,
                 subject: editingRule.subject,
                 body: editingRule.body,
+                cc: editingRule.cc || '',
               })
         : null;
 

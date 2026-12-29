@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -12,6 +13,7 @@ from tsa.services.notifications import (
     _unique_nonempty,
     format_slots_summary,
     is_smtp_configured,
+    render_schedule_table_html,
 )
 from tsa.store import JsonStore, utc_now_iso
 
@@ -19,10 +21,31 @@ send_mail = _notifications.send_mail
 _ORIG_SEND_MAIL = send_mail
 
 
-def _deliver_mail(to: str, subject: str, text: str, store: Optional[JsonStore] = None) -> bool:
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    """Return True when a callable accepts a named (or var-keyword) parameter."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD or p.name == name for p in params.values())
+
+
+def _accepts_attachments(fn: Any) -> bool:
+    """Return True when a callable accepts an attachments keyword (var-keyword or named)."""
+    return _accepts_kwarg(fn, "attachments")
+
+
+def _deliver_mail(to: str, subject: str, text: str, store: Optional[JsonStore] = None,
+                  attachments: Optional[list[dict[str, Any]]] = None,
+                  cc: Optional[str] = None) -> bool:
     """Dispatch via whichever send_mail reference is active (supports test monkeypatching on either module)."""
     fn = send_mail if send_mail is not _ORIG_SEND_MAIL else _notifications.send_mail
-    return fn(to, subject, text, store=store)
+    kwargs: dict[str, Any] = {}
+    if attachments and _accepts_attachments(fn):
+        kwargs["attachments"] = attachments
+    if cc and _accepts_kwarg(fn, "cc"):
+        kwargs["cc"] = cc
+    return fn(to, subject, text, store=store, **kwargs)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +71,7 @@ EMAIL_RULE_PLACEHOLDERS: list[dict[str, str]] = [
     {"token": "{location}", "description": "Event or session location"},
     {"token": "{slot_count}", "description": "Number of slots"},
     {"token": "{slots_summary}", "description": "Formatted list of slots"},
+    {"token": "{{schedule_table}}", "description": "HTML table (Event, Room, Day, Time) of all signed-up sessions"},
     {"token": "{signup_user_name}", "description": "Name of user who signed up (for On Signup rules)"},
     {"token": "{signup_user_email}", "description": "Email of user who signed up (for On Signup rules)"},
     {"token": "{signup_role}", "description": "Role of user who signed up (JUDGE or STUDENT)"},
@@ -123,6 +147,7 @@ def render_email_rule(
         "location": ", ".join(locations) if locations else "TBD",
         "slot_count": str(len(slots)),
         "slots_summary": format_slots_summary(slots),
+        "schedule_table": render_schedule_table_html(slots),
         "signup_user_name": str(context.get("signupUserName") or ""),
         "signup_user_email": str(context.get("signupUserEmail") or ""),
         "signup_role": str(context.get("signupRole") or ""),
@@ -253,6 +278,31 @@ def _matching_events_for_rule(store: JsonStore, rule: dict[str, Any]) -> list[di
     return store.list_events()
 
 
+def load_rule_attachments(store: JsonStore, rule: dict[str, Any]) -> list[dict[str, Any]]:
+    """Decrypt the uploaded file documents referenced by a rule into mail attachment dicts.
+
+    Missing, non-FILE, or blob-less documents are skipped so a stale attachmentDocIds
+    entry never blocks an email from sending.
+    """
+    attachments: list[dict[str, Any]] = []
+    for raw_id in rule.get("attachmentDocIds") or []:
+        try:
+            doc = store.get_document(int(raw_id))
+        except (TypeError, ValueError):
+            doc = None
+        if not doc or doc.get("kind") != "FILE":
+            continue
+        raw = store.read_document_blob(int(raw_id))
+        if raw is None:
+            continue
+        attachments.append({
+            "filename": str(doc.get("fileName") or f"document-{raw_id}"),
+            "content": raw,
+            "contentType": str(doc.get("contentType") or "application/octet-stream"),
+        })
+    return attachments
+
+
 def _send_and_record(
     store: JsonStore,
     rule: dict[str, Any],
@@ -261,8 +311,10 @@ def _send_and_record(
     subject: str,
     body: str,
     dedupe_key: str,
+    attachments: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    delivered = _deliver_mail(recipient["email"], subject, body, store=store)
+    delivered = _deliver_mail(recipient["email"], subject, body, store=store, attachments=attachments,
+                              cc=rule.get("cc") or "")
     entry = store.record_email_delivery(
         {
             "ruleId": rule["id"],
@@ -333,6 +385,7 @@ def process_due_email_rules(
             # Forced ON_SIGNUP manual send
             targets = list(_matching_events_for_rule(store, rule)) if force else []
 
+        rule_attachments = load_rule_attachments(store, rule)
         for ev in targets:
             ev_key = str(ev["id"]) if ev else "none"
             state_name = states_by_id.get(ev.get("stateId") if ev else rule.get("stateId"), "")
@@ -357,7 +410,7 @@ def process_due_email_rules(
                         "slots": rec.get("slots", []),
                     },
                 )
-                entry = _send_and_record(store, rule, rec, ev, subject, body, dedupe_key)
+                entry = _send_and_record(store, rule, rec, ev, subject, body, dedupe_key, attachments=rule_attachments)
                 deliveries.append(entry)
                 sent_count += 1
                 if entry.get("delivered"):
@@ -409,6 +462,7 @@ def dispatch_signup_email_rules(
             "signupUserEmail": signup_user.get("email", ""),
             "signupRole": norm_role,
         }
+        rule_attachments = load_rule_attachments(store, rule)
 
         sent_emails: set[str] = set()
         if norm_role in target_roles and signup_user.get("email"):
@@ -426,7 +480,7 @@ def dispatch_signup_email_rules(
                 {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": norm_role},
             )
             dedupe_key = f"signup:{rule['id']}:event:{ev_id}:to:{rec['email'].lower()}:{utc_now_iso()}"
-            recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key))
+            recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key, attachments=rule_attachments))
 
         if "ADMIN" in target_roles:
             admins = [
@@ -451,7 +505,7 @@ def dispatch_signup_email_rules(
                     {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": "ADMIN"},
                 )
                 dedupe_key = f"signup:{rule['id']}:event:{ev_id}:admin:{adm_key}:{utc_now_iso()}"
-                recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key))
+                recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key, attachments=rule_attachments))
 
     return recorded
 
@@ -510,7 +564,10 @@ def dispatch_judge_signup_confirmation(
         "slots": slots,
     }
     dedupe_key = f"signup:{active_rule['id']}:judge:{email.lower()}:{utc_now_iso()}"
-    entry = _send_and_record(store, active_rule, rec, event, subject, body, dedupe_key)
+    entry = _send_and_record(
+        store, active_rule, rec, event, subject, body, dedupe_key,
+        attachments=load_rule_attachments(store, active_rule),
+    )
     if signup_user.get("id") is not None:
         db_u = store.get_user(int(signup_user["id"]))
         if db_u and not db_u.get("initialEmailConfirmation"):

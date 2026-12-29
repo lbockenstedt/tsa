@@ -72,7 +72,7 @@ function render() {
       <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
         <a href="#/events">Events</a>
         <a href="#/mine">My signups</a>
-        <a href="#/judge">Judge Schedule</a>
+        <a href="#/judge">Event Schedule</a>
       </span>
       <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
       <button class="logout-btn">Log out</button>

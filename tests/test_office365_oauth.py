@@ -154,7 +154,7 @@ def test_test_smtp_outbound_uses_graph_sendmail(super_admin: TestClient, fake_ht
     assert send_calls[0]["headers"]["Authorization"] == "Bearer tok-123"
     message = send_calls[0]["json"]["message"]
     assert message["toRecipients"][0]["emailAddress"]["address"] == "judge@example.org"
-    assert message["body"]["contentType"] == "Text"
+    assert message["body"]["contentType"] == "HTML"
 
 
 def test_test_imap_inbound_uses_graph_messages(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:

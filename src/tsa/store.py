@@ -479,6 +479,83 @@ class JsonStore:
             self._write_json(self.data_dir / "entra_config.json", payload)
             return payload
 
+    # ── Teams Live Chat Config ─────────────────────────────────────────────
+
+    def _default_chat_config(self) -> Dict[str, Any]:
+        return {
+            "enabled": False,
+            "teamId": "",
+            "channelId": "",
+            "webhookUrl": "",
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+
+    def get_chat_config(self) -> Dict[str, Any]:
+        """Return the persisted Teams Live Chat configuration."""
+        defaults = self._default_chat_config()
+        saved = self._read_json(self.data_dir / "chat_config.json", {})
+        if not isinstance(saved, dict):
+            return defaults
+        return {**defaults, **saved}
+
+    def save_chat_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist the Teams Live Chat configuration."""
+        with self.transaction():
+            payload = {**self.get_chat_config(), **(cfg or {})}
+            payload["updatedAt"] = utc_now_iso()
+            payload["updatedBy"] = updated_by
+            self._write_json(self.data_dir / "chat_config.json", payload)
+            return payload
+
+    # ── Chat Threads (in-app live support ↔ Teams bridge) ──────────────────
+
+    def list_chat_messages(self, user_id: Union[int, str]) -> List[Dict[str, Any]]:
+        """Return the persisted chat messages for one user (oldest first)."""
+        threads = self._read_json(self.data_dir / "chat_threads.json", {})
+        if not isinstance(threads, dict):
+            return []
+        messages = threads.get(str(user_id))
+        return messages if isinstance(messages, list) else []
+
+    def add_chat_message(self, user_id: Union[int, str], sender: str, text: str,
+                         teams_message_id: Optional[str] = None) -> Dict[str, Any]:
+        """Append one message to a user's chat thread and return the stored message."""
+        with self.transaction():
+            threads_path = self.data_dir / "chat_threads.json"
+            threads = self._read_json(threads_path, {})
+            if not isinstance(threads, dict):
+                threads = {}
+            key = str(user_id)
+            messages = threads.get(key)
+            if not isinstance(messages, list):
+                messages = []
+            message = {
+                "sender": sender,
+                "text": text,
+                "createdAt": utc_now_iso(),
+                "teamsMessageId": teams_message_id,
+            }
+            messages.append(message)
+            threads[key] = messages
+            self._write_json(threads_path, threads)
+            return message
+
+    def update_chat_message_teams_id(self, user_id: Union[int, str], index: int,
+                                     teams_message_id: str) -> bool:
+        """Stamp the Teams message id onto a stored chat message; True when applied."""
+        with self.transaction():
+            threads_path = self.data_dir / "chat_threads.json"
+            threads = self._read_json(threads_path, {})
+            if not isinstance(threads, dict):
+                return False
+            messages = threads.get(str(user_id))
+            if not isinstance(messages, list) or not (0 <= index < len(messages)):
+                return False
+            messages[index]["teamsMessageId"] = teams_message_id
+            self._write_json(threads_path, threads)
+            return True
+
     # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────
 
     def _sync_legacy_template_from_rule(self, rule: Dict[str, Any]) -> None:

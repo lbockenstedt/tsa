@@ -60,8 +60,12 @@ class JudgeHoldIn(BaseModel):
     holdToken: str = Field(..., min_length=4, max_length=128)
 
 
-class SlotJudgeCapacityIn(BaseModel):
-    judgeCapacity: int = Field(..., ge=0)
+class SlotUpdateIn(BaseModel):
+    startsAt: Optional[str] = None
+    endsAt: Optional[str] = None
+    room: Optional[str] = None
+    capacity: Optional[int] = Field(default=None, ge=1)
+    judgeCapacity: Optional[int] = Field(default=None, ge=0)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -601,14 +605,14 @@ async def update_session(session_id: int, body: SessionUpdateIn, request: Reques
 
 
 @router.patch("/{session_id}/slots/{slot_id}")
-async def update_slot_judge_capacity(
+async def update_slot(
     session_id: int,
     slot_id: int,
-    body: SlotJudgeCapacityIn,
+    body: SlotUpdateIn,
     request: Request,
     user: dict = Depends(require_role("ADMIN")),
 ):
-    """Admin-only: set the judgeCapacity of one time slot on an existing session."""
+    """Admin-only: update editable fields on one time slot of an existing session."""
     store: JsonStore = request.app.state.store
     session = store.get_session(session_id)
     if session is None:
@@ -619,9 +623,11 @@ async def update_slot_judge_capacity(
     if slot is None:
         raise HTTPException(status_code=404, detail="Time slot not found.")
 
-    slot["judgeCapacity"] = body.judgeCapacity
+    updates = body.model_dump(exclude_none=True)
+    for key, val in updates.items():
+        slot[key] = val
     store.save_session(session)
-    return {"id": slot_id, "judgeCapacity": body.judgeCapacity}
+    return {**slot}
 
 
 @router.patch("/{session_id}/close")

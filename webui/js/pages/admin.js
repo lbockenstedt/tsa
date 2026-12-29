@@ -1,6 +1,7 @@
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete, esc } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleDataCard } from '../sample_panel.js';
+import { renderEmailServicesCard } from './admin_email_docs.js';
 
 export async function renderAdminStates(container, { user }) {
   if (!user.isSuperAdmin) {
@@ -393,7 +394,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     return;
   }
 
-  const [updateStatus, vaultConfig, tlsStatus, entraConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra')]);
+  const [updateStatus, vaultConfig, tlsStatus, entraConfig, chatConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra'), apiGet('/admin/chat')]);
   container.innerHTML = `
     <h2>Admin System</h2>
     <div class="card-grid">
@@ -456,7 +457,6 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
           <div class="kv-item"><strong>Watchdog Active:</strong> ${updateStatus.watchdogActive ? 'Yes' : 'No'}</div>
         </div>
         <p id="update-feedback"></p>
-        <p class="subtle" style="margin:0.5rem 0 0;">Configure SMTP, IMAP, and automated email rules on the <a href="#/admin/email">Email page</a>.</p>
       </div>
 
       <div class="card">
@@ -535,13 +535,45 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <p id="entra-feedback"></p>
       </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Teams Live Chat</h3>
+          <span class="badge ${chatConfig.enabled ? 'ok' : ''}">${chatConfig.enabled ? 'Enabled' : 'Disabled'}</span>
+        </div>
+        <p class="subtle" style="margin-top:0;">Bridge the in-app Live Support chat bubble to a Microsoft Teams channel. Messages post via Graph (OAuth2 email settings) or an incoming-webhook URL; Teams replies are pushed back to <code>/api/chat/teams-webhook</code>.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div class="span-full">
+            <label><input type="checkbox" id="chat-enabled" ${chatConfig.enabled ? 'checked' : ''}> Enabled</label>
+          </div>
+          <div>
+            <label for="chat-team-id">Team ID:</label>
+            <input type="text" id="chat-team-id" name="teamId" value="${esc(chatConfig.teamId || '')}" placeholder="Team GUID">
+          </div>
+          <div>
+            <label for="chat-channel-id">Channel ID:</label>
+            <input type="text" id="chat-channel-id" name="channelId" value="${esc(chatConfig.channelId || '')}" placeholder="Channel GUID">
+          </div>
+          <div class="span-full">
+            <label for="chat-webhook-url">Webhook URL:</label>
+            <input type="text" id="chat-webhook-url" name="webhookUrl" value="${esc(chatConfig.webhookUrl || '')}" placeholder="https://... (used when Team/Channel ID are not set)">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-chat">Save</button>
+        </div>
+        <p id="chat-config-feedback"></p>
+      </div>
     </div>
+    <div id="email-services-host"></div>
     <div id="sample-data-host"></div>
   `;
 
   if (updateStatus.checkError) {
     document.getElementById('update-feedback').innerText = `Update check warning: ${updateStatus.checkError}`;
   }
+
+  await renderEmailServicesCard(container.querySelector('#email-services-host'), { user });
 
   mountSampleDataCard(container.querySelector('#sample-data-host'));
 
@@ -771,6 +803,32 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
       fb.innerText = res.enabled
         ? 'Entra ID SSO saved and enabled.'
         : 'Entra ID SSO saved (disabled).';
+      const badge = btn.closest('.card')?.querySelector('.badge');
+      if (badge) {
+        badge.className = `badge ${res.enabled ? 'ok' : ''}`;
+        badge.textContent = res.enabled ? 'Enabled' : 'Disabled';
+      }
+    } catch (error) {
+      fb.innerText = `Save failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-save-chat').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-chat');
+    const fb = document.getElementById('chat-config-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Saving Teams Live Chat config...';
+    try {
+      const res = await apiPut('/admin/chat', {
+        enabled: document.getElementById('chat-enabled').checked,
+        teamId: document.getElementById('chat-team-id').value.trim(),
+        channelId: document.getElementById('chat-channel-id').value.trim(),
+        webhookUrl: document.getElementById('chat-webhook-url').value.trim(),
+      });
+      fb.innerText = res.enabled
+        ? 'Teams Live Chat saved and enabled.'
+        : 'Teams Live Chat saved (disabled).';
       const badge = btn.closest('.card')?.querySelector('.badge');
       if (badge) {
         badge.className = `badge ${res.enabled ? 'ok' : ''}`;

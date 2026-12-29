@@ -301,7 +301,9 @@ def test_patch_slot_judge_capacity_admin(client: TestClient):
         json={"judgeCapacity": 5},
     )
     assert response.status_code == 200
-    assert response.json() == {"id": slot_id, "judgeCapacity": 5}
+    body = response.json()
+    assert body["id"] == slot_id
+    assert body["judgeCapacity"] == 5
 
     # Persisted on the session's time slot
     detail = client.get(f"/api/sessions/{session['id']}").json()

@@ -175,6 +175,40 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
   });
 }
 
+// Fetch the uploaded file documents an admin may attach to an email rule.
+export async function fetchAttachableDocuments() {
+  try {
+    const res = await apiGet('/admin/email-rules/available-documents');
+    return (res && res.documents) || [];
+  } catch {
+    return [];
+  }
+}
+
+// Render a checkbox picker for attaching uploaded documents to an email rule.
+export function renderDocAttachmentPickerHtml(docs, selectedIds = []) {
+  if (!docs || !docs.length) {
+    return '<p class="muted">No uploaded file documents are available to attach yet.</p>';
+  }
+  const selected = new Set((selectedIds || []).map(String));
+  return '<div class="doc-attachment-picker">' + docs.map(doc => {
+    const labelParts = [doc.title || doc.fileName || ('Document #' + doc.id), doc.eventName || ''].filter(Boolean);
+    return `
+      <label class="doc-attachment-option">
+        <input type="checkbox" name="ruleAttachmentDoc" value="${esc(String(doc.id))}" ${selected.has(String(doc.id)) ? 'checked' : ''}>
+        ${esc(labelParts.join(' · '))}${doc.fileName ? ` <span class="muted">(${esc(doc.fileName)})</span>` : ''}
+      </label>
+    `;
+  }).join('') + '</div>';
+}
+
+// Read the checked attachment document IDs from the email rule form.
+export function readDocAttachmentPickerIds(rootEl) {
+  return Array.from(rootEl.querySelectorAll('input[name="ruleAttachmentDoc"]:checked'))
+    .map(cb => Number(cb.value))
+    .filter(id => Number.isFinite(id));
+}
+
 // Known mail provider presets: SMTP host/port/security + IMAP host/port/security.
 const EMAIL_PRESETS = {
   gmail: {
@@ -352,16 +386,18 @@ function readEmailServicesForm(rootEl) {
   };
 }
 
-export async function renderAdminEmailTemplates(container, { user }) {
-  if (!user || user.role !== 'ADMIN') {
-    container.innerHTML = '<p>Access denied.</p>';
+// Render the Email Services (SMTP & IMAP) configuration card into the given
+// container: fetches the current config, wires up save/click-outside autosave,
+// provider presets, and the connection-test buttons, and re-renders itself
+// (card only) after each save so badges stay current.
+export async function renderEmailServicesCard(container, { user }) {
+  if (!container) {
     return;
   }
-
-  container.innerHTML = '<p>Loading email settings…</p>';
-  const states = user.isSuperAdmin
-    ? await apiGet('/states')
-    : [{ id: user.stateId, name: user.stateName, code: '' }];
+  if (!user || !user.isSuperAdmin) {
+    container.innerHTML = '';
+    return;
+  }
 
   let cleanupSvcAutosave = null;
   let servicesCardOpen = false;
@@ -371,12 +407,11 @@ export async function renderAdminEmailTemplates(container, { user }) {
       cleanupSvcAutosave();
       cleanupSvcAutosave = null;
     }
-    const emailCfg = user.isSuperAdmin ? await apiGet('/admin/email-config') : null;
+    const emailCfg = await apiGet('/admin/email-config');
 
     container.innerHTML = `
       ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
-      <div id="email-rules-host"></div>
-      ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email, { open: servicesCardOpen }) : ''}
+      ${emailCfg ? renderEmailServicesCardHtml(emailCfg, user.email, { open: servicesCardOpen }) : '<p class="muted">Email services are not available.</p>'}
     `;
 
     if (emailCfg) {
@@ -562,11 +597,24 @@ export async function renderAdminEmailTemplates(container, { user }) {
         });
       }
     }
-
-    await mountEmailRulesSection(container.querySelector('#email-rules-host'), { user, states });
   }
 
   await loadAndRender();
+}
+
+export async function renderAdminEmailTemplates(container, { user }) {
+  if (!user || user.role !== 'ADMIN') {
+    container.innerHTML = '<p>Access denied.</p>';
+    return;
+  }
+
+  container.innerHTML = '<p>Loading email settings…</p>';
+  const states = user.isSuperAdmin
+    ? await apiGet('/states')
+    : [{ id: user.stateId, name: user.stateName, code: '' }];
+
+  container.innerHTML = '<div id="email-rules-host"></div>';
+  await mountEmailRulesSection(container.querySelector('#email-rules-host'), { user, states });
 }
 
 export async function renderAdminDocuments(container, { user, initialEventId = '' }) {

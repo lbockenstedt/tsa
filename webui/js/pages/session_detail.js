@@ -1,6 +1,14 @@
-import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { renderDocItemsHtml, renderAddDocFormHtml, wireAddDocForm } from './admin_email_docs.js';
+
+function toLocalDatetimeInput(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export async function renderSessionDetail(container, { id, user, navigate }) {
     try {
@@ -191,11 +199,19 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                                 <strong>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}, Room ${esc(sl.room || '—')}</strong>
                                 <span>${sl.judgeRemaining ?? 0} of ${sl.judgeCapacity ?? 0} judge slot(s) available</span>
                                 ${isAdmin ? `
-                                    <span class="judge-capacity-edit">
-                                        <label for="judge-cap-${sl.id}">Capacity:</label>
-                                        <input type="number" id="judge-cap-${sl.id}" min="0" step="1" value="${sl.judgeCapacity ?? 0}" data-cap-input="${sl.id}">
-                                        <button type="button" class="btn btn-small secondary" data-cap-save="${sl.id}">Save</button>
-                                    </span>
+                                    <div class="judge-capacity-edit" data-slot-edit="${sl.id}">
+                                        <label for="slot-start-${sl.id}">Start:</label>
+                                        <input type="datetime-local" id="slot-start-${sl.id}" value="${esc(toLocalDatetimeInput(sl.startsAt))}" data-slot-start="${sl.id}">
+                                        <label for="slot-end-${sl.id}">End:</label>
+                                        <input type="datetime-local" id="slot-end-${sl.id}" value="${esc(toLocalDatetimeInput(sl.endsAt))}" data-slot-end="${sl.id}">
+                                        <label for="slot-room-${sl.id}">Room:</label>
+                                        <input type="text" id="slot-room-${sl.id}" value="${esc(sl.room || '')}" data-slot-room="${sl.id}">
+                                        <label for="slot-cap-${sl.id}">Competitor Capacity:</label>
+                                        <input type="number" id="slot-cap-${sl.id}" min="1" step="1" value="${sl.capacity ?? 1}" data-slot-cap="${sl.id}">
+                                        <label for="judge-cap-${sl.id}">Judge Capacity:</label>
+                                        <input type="number" id="judge-cap-${sl.id}" min="0" step="1" value="${sl.judgeCapacity ?? 0}" data-judge-cap="${sl.id}">
+                                        <button type="button" class="btn btn-small secondary" data-slot-save="${sl.id}">Save</button>
+                                    </div>
                                 ` : ''}
                             </div>
                             ${canSignup ? `
@@ -218,21 +234,32 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
 
                 if (isAdmin) {
                     const capMsg = judgeCard.querySelector('#judge-cap-msg');
-                    judgeCard.querySelectorAll('[data-cap-save]').forEach(btn => {
+                    judgeCard.querySelectorAll('[data-slot-save]').forEach(btn => {
                         btn.addEventListener('click', async () => {
-                            const slotId = btn.getAttribute('data-cap-save');
-                            const input = judgeCard.querySelector(`[data-cap-input="${slotId}"]`);
-                            const value = Number(input.value);
-                            if (!Number.isInteger(value) || value < 0) {
+                            const slotId = btn.getAttribute('data-slot-save');
+                            const startsAt = toIsoLocal(judgeCard.querySelector(`[data-slot-start="${slotId}"]`)?.value || '');
+                            const endsAt = toIsoLocal(judgeCard.querySelector(`[data-slot-end="${slotId}"]`)?.value || '');
+                            const room = (judgeCard.querySelector(`[data-slot-room="${slotId}"]`)?.value || '').trim();
+                            const capacity = Number(judgeCard.querySelector(`[data-slot-cap="${slotId}"]`)?.value);
+                            const judgeCapacity = Number(judgeCard.querySelector(`[data-judge-cap="${slotId}"]`)?.value);
+                            if (!startsAt || !endsAt) {
+                                capMsg.textContent = 'Start and end times are required.';
+                                return;
+                            }
+                            if (!Number.isInteger(capacity) || capacity < 1) {
+                                capMsg.textContent = 'Competitor capacity must be a whole number of 1 or more.';
+                                return;
+                            }
+                            if (!Number.isInteger(judgeCapacity) || judgeCapacity < 0) {
                                 capMsg.textContent = 'Judge capacity must be a whole number of 0 or more.';
                                 return;
                             }
                             btn.disabled = true;
                             try {
-                                await apiPatch(`/sessions/${id}/slots/${slotId}`, { judgeCapacity: value });
+                                await apiPatch(`/sessions/${id}/slots/${slotId}`, { startsAt, endsAt, room, capacity, judgeCapacity });
                                 renderSessionDetail(container, { id, user, navigate });
                             } catch (error) {
-                                capMsg.textContent = error.message || 'Failed to update judge capacity.';
+                                capMsg.textContent = error.message || 'Failed to update time slot.';
                                 btn.disabled = false;
                             }
                         });

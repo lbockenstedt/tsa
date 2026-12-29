@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import base64
+from datetime import datetime
 import email as email_stdlib
 from email.header import decode_header
 from email.message import EmailMessage
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+import html as html_lib
 import imaplib
 import logging
 import re
@@ -42,10 +48,73 @@ JUDGE_EMAIL_PLACEHOLDERS: list[dict[str, str]] = [
     {"token": "{state_name}", "description": "State name(s)"},
     {"token": "{slot_count}", "description": "Number of slots in this signup"},
     {"token": "{slots_summary}", "description": "Formatted list of all signed-up slots"},
+    {"token": "{{schedule_table}}", "description": "HTML table (Event, Room, Day, Time) of all signed-up sessions"},
     {"token": "{portal_url}", "description": "Base URL of the TSA portal"},
 ]
 
-_PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+# Matches both single-brace {token} and double-brace {{token}} placeholders.
+_PLACEHOLDER_RE = re.compile(r"\{{1,2}([a-zA-Z0-9_]+)\}{1,2}")
+
+_HTML_TAG_RE = re.compile(r"<[a-zA-Z][^>]*>")
+
+
+def looks_like_html(body: str) -> bool:
+    """Return True when the body already contains HTML tags."""
+    return bool(_HTML_TAG_RE.search(body or ""))
+
+
+def ensure_html_body(body: str) -> str:
+    """Return the body as HTML, escaping plain text and converting newlines to <br> when needed."""
+    text = body or ""
+    if looks_like_html(text):
+        return text
+    return html_lib.escape(text, quote=False).replace("\n", "<br>")
+
+
+def _parse_slot_dt(raw: Any) -> datetime | None:
+    """Parse an ISO-8601 slot datetime, returning None when missing or unparseable."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
+    """Render an HTML <table> (Event, Room, Day, Time) of all sessions/slots a judge is signed up for."""
+    if not slots:
+        return "<p>(No scheduled sessions)</p>"
+    rows: list[str] = []
+    for slot in slots:
+        event_label = str(slot.get("eventName") or slot.get("sessionName") or "").strip() or "Session"
+        room = str(slot.get("room") or "").strip() or "TBD"
+        starts_raw = str(slot.get("startsAt") or "").strip()
+        ends_raw = str(slot.get("endsAt") or "").strip()
+        starts_dt = _parse_slot_dt(starts_raw)
+        ends_dt = _parse_slot_dt(ends_raw)
+        day = starts_dt.strftime("%a, %b %d, %Y") if starts_dt is not None else (starts_raw or "TBD")
+        if starts_dt is not None and ends_dt is not None:
+            time_label = f"{starts_dt:%H:%M} - {ends_dt:%H:%M}"
+        elif starts_raw or ends_raw:
+            time_label = f"{starts_raw or '?'} to {ends_raw or '?'}"
+        else:
+            time_label = "TBD"
+        rows.append(
+            "<tr>"
+            f"<td>{html_lib.escape(event_label)}</td>"
+            f"<td>{html_lib.escape(room)}</td>"
+            f"<td>{html_lib.escape(day)}</td>"
+            f"<td>{html_lib.escape(time_label)}</td>"
+            "</tr>"
+        )
+    return (
+        '<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;">'
+        "<thead><tr><th>Event</th><th>Room</th><th>Day</th><th>Time</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table>"
+    )
 
 
 def _resolve_kv(value: str, store: JsonStore | None) -> str:
@@ -105,20 +174,56 @@ def _graph_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def parse_cc_list(cc: str | None) -> list[str]:
+    """Split a comma-separated CC string into a clean, de-duplicated list of email addresses."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for part in str(cc or "").split(","):
+        addr = part.strip()
+        if addr and addr.lower() not in seen:
+            seen.add(addr.lower())
+            out.append(addr)
+    return out
+
+
+def _build_graph_message(to: str, subject: str, body: str,
+                         attachments: list[dict[str, Any]] | None = None,
+                         cc: str | None = None) -> dict[str, Any]:
+    """Build the Microsoft Graph sendMail payload with an HTML body, optional CCs, and optional file attachments."""
+    message: dict[str, Any] = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "HTML", "content": ensure_html_body(body)},
+            "toRecipients": [{"emailAddress": {"address": to}}],
+        }
+    }
+    cc_recipients = parse_cc_list(cc)
+    if cc_recipients:
+        message["message"]["ccRecipients"] = [{"emailAddress": {"address": addr}} for addr in cc_recipients]
+    if attachments:
+        message["message"]["attachments"] = [
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": str(att.get("filename") or "document.bin"),
+                "contentType": (str(att.get("contentType") or "").split(";", 1)[0].strip().lower()
+                                or "application/octet-stream"),
+                "contentBytes": base64.b64encode(att.get("content") or b"").decode("ascii"),
+            }
+            for att in attachments
+        ]
+    return message
+
+
 def _send_mail_graph(cfg: dict[str, Any], to: str, subject: str, text: str,
-                     token: str | None = None, from_user: str | None = None) -> bool:
+                     token: str | None = None, from_user: str | None = None,
+                     attachments: list[dict[str, Any]] | None = None,
+                     cc: str | None = None) -> bool:
     """Deliver a message through Microsoft Graph sendMail using an OAuth2 token."""
     sender = str(from_user or cfg.get("defaultFromUser") or cfg.get("username") or "").strip()
     if not sender:
         raise ValueError("A username (mailbox) is required for Office 365 OAuth2 sending")
     token = token or _graph_access_token(cfg)
-    message: dict[str, Any] = {
-        "message": {
-            "subject": subject,
-            "body": {"contentType": "Text", "content": text},
-            "toRecipients": [{"emailAddress": {"address": to}}],
-        }
-    }
+    message = _build_graph_message(to, subject, text, attachments=attachments, cc=cc)
     if cfg.get("replyTo"):
         message["message"]["replyTo"] = [{"emailAddress": {"address": str(cfg["replyTo"]).strip()}}]
     timeout = int(cfg.get("timeoutSeconds") or 15)
@@ -322,6 +427,44 @@ def _open_imap_client(cfg: dict[str, Any]) -> imaplib.IMAP4:
     return client
 
 
+def _attachment_subtype(content_type: Any, filename: str) -> str:
+    """Derive a safe MIME subtype from a content type, falling back to the filename extension."""
+    ct = str(content_type or "").split(";", 1)[0].strip().lower()
+    subtype = ct.split("/", 1)[1].strip() if "/" in ct else ""
+    if not subtype and "." in filename:
+        subtype = filename.rsplit(".", 1)[-1].lower()
+    subtype = re.sub(r"[^A-Za-z0-9._-]", "", subtype)
+    return subtype or "octet-stream"
+
+
+def _build_mime_message(
+    to: str,
+    subject: str,
+    body: str,
+    from_address: str,
+    reply_to: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    cc: str | None = None,
+) -> MIMEMultipart:
+    """Build a multipart/mixed MIME message with an HTML body, optional CCs, and optional file attachments."""
+    msg = MIMEMultipart("mixed")
+    msg["Subject"] = subject
+    msg["From"] = from_address
+    msg["To"] = to
+    cc_list = parse_cc_list(cc)
+    if cc_list:
+        msg["Cc"] = ", ".join(cc_list)
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    msg.attach(MIMEText(ensure_html_body(body), "html", "utf-8"))
+    for att in attachments or []:
+        filename = str(att.get("filename") or "document.bin")
+        part = MIMEApplication(att.get("content") or b"", _subtype=_attachment_subtype(att.get("contentType"), filename))
+        part.add_header("Content-Disposition", "attachment", filename=filename)
+        msg.attach(part)
+    return msg
+
+
 def send_mail(
     to: str,
     subject: str,
@@ -329,25 +472,29 @@ def send_mail(
     store: JsonStore | None = None,
     smtp_override: dict[str, Any] | None = None,
     from_user: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    cc: str | None = None,
 ) -> bool:
-    """Send a plain-text email via SMTP, or log in dev mode when no SMTP host is active."""
+    """Send an email via SMTP (HTML body + optional CCs/attachments), or log in dev mode when no SMTP host is active.
+
+    Bodies that already contain HTML tags are sent as-is; plain-text bodies are escaped
+    and have their newlines converted to <br> before being sent as HTML.
+    """
     cfg = resolve_smtp_config(store, override=smtp_override)
     if not cfg.get("enabled") or not cfg.get("host"):
-        logger.info('[email:dev] to=%s subject="%s"', to, subject)
+        extra = f" attachments={len(attachments)}" if attachments else ""
+        if parse_cc_list(cc):
+            extra += f" cc={cc}"
+        logger.info('[email:dev] to=%s subject="%s"%s', to, subject, extra)
         return False
 
     try:
         if _is_oauth2(cfg):
-            return _send_mail_graph(cfg, to, subject, text, from_user=from_user)
+            return _send_mail_graph(cfg, to, subject, text, from_user=from_user, attachments=attachments, cc=cc)
         server = _open_smtp_client(cfg)
-        msg = EmailMessage()
-        msg.set_content(text)
-        msg["Subject"] = subject
-        msg["From"] = cfg["fromAddress"]
-        msg["To"] = to
-        if cfg.get("replyTo"):
-            msg["Reply-To"] = cfg["replyTo"]
-
+        msg = _build_mime_message(
+            to, subject, text, cfg["fromAddress"], reply_to=cfg.get("replyTo"), attachments=attachments, cc=cc
+        )
         server.send_message(msg)
         server.quit()
         return True
@@ -672,6 +819,7 @@ def render_judge_signup_email(
         "state_name": ", ".join(state_names) if state_names else "",
         "slot_count": str(len(slots)),
         "slots_summary": format_slots_summary(slots),
+        "schedule_table": render_schedule_table_html(slots),
         "portal_url": base_url,
     }
     rendered_subject = _safe_render(template_subject, values).strip() or DEFAULT_JUDGE_SIGNUP_SUBJECT

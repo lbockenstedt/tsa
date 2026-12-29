@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from tsa.auth import assert_state_access, is_super_admin, require_role
 from tsa.services.email_scheduler import (
     EMAIL_RULE_PLACEHOLDERS,
+    load_rule_attachments,
     process_due_email_rules,
     render_email_rule,
 )
@@ -39,6 +40,8 @@ class EmailRuleCreateIn(BaseModel):
     scheduledAt: Optional[str] = None
     subject: str = Field(..., min_length=1, max_length=300)
     body: str = Field(..., min_length=1, max_length=20000)
+    cc: str = ""
+    attachmentDocIds: Optional[List[int]] = None
 
 
 class EmailRuleUpdateIn(BaseModel):
@@ -57,6 +60,8 @@ class EmailRuleUpdateIn(BaseModel):
     scheduledAt: Optional[str] = None
     subject: Optional[str] = Field(default=None, min_length=1, max_length=300)
     body: Optional[str] = Field(default=None, min_length=1, max_length=20000)
+    cc: Optional[str] = None
+    attachmentDocIds: Optional[List[int]] = None
 
 
 class EmailRulePreviewIn(BaseModel):
@@ -89,6 +94,7 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
     data["name"] = str(data.get("name") or "").strip()
     data["subject"] = str(data.get("subject") or "").strip()
     data["body"] = str(data.get("body") or "")
+    data["cc"] = str(data.get("cc") or "").strip()
     if not data["name"] or not data["subject"] or not data["body"].strip():
         raise HTTPException(400, "Name, subject, and body are required")
 
@@ -99,6 +105,23 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
     if not roles:
         raise HTTPException(400, "At least one recipient role must be selected")
     data["recipientRoles"] = roles
+
+    doc_ids: list[int] = []
+    for raw_id in data.get("attachmentDocIds") or []:
+        try:
+            doc_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "attachmentDocIds must be a list of document IDs") from None
+        if doc_id in doc_ids:
+            continue
+        doc = store.get_document(doc_id)
+        if not doc:
+            raise HTTPException(404, f"Document {doc_id} not found")
+        if doc.get("kind") != "FILE":
+            raise HTTPException(400, "Only uploaded file documents can be attached to email rules")
+        assert_state_access(admin, doc.get("stateId"))
+        doc_ids.append(doc_id)
+    data["attachmentDocIds"] = doc_ids
 
     scope = data.get("scope") or "EVENT"
     if scope == "GLOBAL":
@@ -320,7 +343,12 @@ async def update_email_rule(
         raise HTTPException(404, "Email rule not found")
     _assert_rule_access(admin, existing)
 
-    merged = {**existing, **body.model_dump(exclude_unset=True), "id": rule_id}
+    update_payload = body.model_dump(exclude_unset=True)
+    attachments_untouched = "attachmentDocIds" not in update_payload
+    merged = {**existing, **update_payload, "id": rule_id}
+    if attachments_untouched:
+        # Preserve existing attachments verbatim; only validate IDs the caller actually set.
+        merged.pop("attachmentDocIds", None)
     sys_key = str(existing.get("systemKey") or "")
     if sys_key:
         merged["systemKey"] = sys_key
@@ -332,6 +360,8 @@ async def update_email_rule(
         merged["recipientScope"] = "EVENT_SIGNUPS"
         merged["triggerType"] = "ON_SIGNUP"
     normalized = _validate_and_normalize_rule(store, admin, merged)
+    if attachments_untouched:
+        normalized["attachmentDocIds"] = existing.get("attachmentDocIds") or []
     if sys_key:
         normalized["systemKey"] = sys_key
     saved = store.save_email_rule(normalized)
@@ -437,11 +467,16 @@ async def send_test_email_rule(
     ctx = _sample_context(store, admin, ev_id, rule.get("stateId"), roles[0])
     ctx["recipientEmail"] = to_email
     subject, rendered_body = render_email_rule(rule.get("subject", ""), rule.get("body", ""), ctx)
-    delivered = send_mail(to_email, subject, rendered_body, store=store)
+    attachments = load_rule_attachments(store, rule)
+    if attachments:
+        delivered = send_mail(to_email, subject, rendered_body, store=store, attachments=attachments)
+    else:
+        delivered = send_mail(to_email, subject, rendered_body, store=store)
     return {
         "ok": True,
         "to": to_email,
         "delivered": delivered,
+        "attachmentCount": len(attachments),
         "smtpConfigured": is_smtp_configured(store),
         "subject": subject,
         "body": rendered_body,
@@ -470,6 +505,46 @@ async def run_due_email_rules(
     store: JsonStore = request.app.state.store
     target_state_id = None if is_super_admin(admin) else admin.get("stateId")
     return process_due_email_rules(store, state_id=target_state_id)
+
+
+@router.get("/available-documents", response_model=Dict[str, Any])
+async def list_attachable_documents(
+    request: Request,
+    admin: Dict[str, Any] = Depends(require_role("ADMIN")),
+):
+    """List uploaded FILE documents (event + session repositories) the admin may attach to email rules."""
+    store: JsonStore = request.app.state.store
+    docs: List[Dict[str, Any]] = []
+    for ev in store.list_events():
+        try:
+            assert_state_access(admin, ev["stateId"])
+        except HTTPException:
+            continue
+        ev_id = int(ev["id"])
+        sessions = store.list_sessions(state_id=ev.get("stateId"), event_id=ev_id)
+        sess_names = {int(s["id"]): s.get("name", "") for s in sessions}
+        candidates: list[tuple[Dict[str, Any], str]] = [
+            (d, "") for d in store.list_event_documents(ev_id)
+        ]
+        for sess in sessions:
+            for d in store.list_session_documents(int(sess["id"])):
+                candidates.append((d, sess_names.get(int(sess["id"]), "")))
+        for d, sess_name in candidates:
+            if d.get("kind") != "FILE":
+                continue
+            docs.append({
+                "id": d["id"],
+                "title": d.get("title", ""),
+                "fileName": d.get("fileName"),
+                "contentType": d.get("contentType"),
+                "scope": d.get("scope"),
+                "eventId": d.get("eventId"),
+                "sessionId": d.get("sessionId"),
+                "eventName": ev.get("name", ""),
+                "sessionName": sess_name,
+            })
+    docs.sort(key=lambda d: (str(d.get("eventName") or ""), str(d.get("title") or "")))
+    return {"documents": docs}
 
 
 @router.get("/deliveries", response_model=Dict[str, Any])
