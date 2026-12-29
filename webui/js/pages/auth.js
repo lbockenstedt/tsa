@@ -2,9 +2,11 @@ import { apiGet, apiPost, esc } from '../api.js';
 
 export function renderLogin(container, { onAuth, navigate }) {
   container.innerHTML = `
+    <div class="auth-card" style="margin-bottom:0.75rem;">
+      <a class="btn" href="#/judge" style="display:block;text-align:center;padding:0.85rem 1rem;font-size:1.05rem;font-weight:600;">Browse Judge Schedule (No Login Required)</a>
+    </div>
     <div class="card auth-card">
       <h2>Log in</h2>
-      <div id="entra-sso-slot"></div>
       <form id="loginForm">
         <div class="form-group">
           <label for="email">Email</label>
@@ -18,7 +20,8 @@ export function renderLogin(container, { onAuth, navigate }) {
         <div class="actions-right">
           <button type="submit">Log in</button>
         </div>
-        <p class="subtle">Don't have an account? <a href="#/register">Create an account</a> · <a href="#/judge">Browse Judge Schedule without logging in</a></p>
+        <div id="entra-sso-slot" style="margin-top:0.75rem;"></div>
+        <p class="subtle">Don't have an account? <a href="#/register">Create an account</a></p>
       </form>
     </div>
   `;
