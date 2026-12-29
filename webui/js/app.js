@@ -6,6 +6,7 @@ import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results
 import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations } from './pages/admin.js';
 import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
+import { initChatWidget, destroyChatWidget } from './chat_widget.js';
 
 let currentUser = null;
 let pendingJudgeOpts = null;
@@ -17,6 +18,7 @@ async function boot() {
     currentUser = null;
   }
   render();
+  initChatWidget(currentUser);
 }
 
 function navigate(path) {
@@ -32,12 +34,14 @@ function navigate(path) {
 function onAuth(user) {
   currentUser = user;
   navigate('events');
+  initChatWidget(user);
 }
 
 function onJudgeAuth(user, { rerender = true, ...opts } = {}) {
   currentUser = user;
   if (Object.keys(opts).length) pendingJudgeOpts = opts;
   if (rerender) render();
+  initChatWidget(user);
 }
 
 function render() {
@@ -79,6 +83,7 @@ function render() {
       try {
         await apiPost('/auth/logout');
         currentUser = null;
+        destroyChatWidget();
         navigate('login');
       } catch (_) {
         // Handle error
@@ -112,13 +117,13 @@ function render() {
     sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:2.75rem;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
     sidebar.innerHTML = `
       <strong>Admin</strong>
+      <a href="#/admin/users">Users</a>
       <a href="#/admin/event-new">New Event</a>
       <a href="#/admin/session-new">New Session</a>
-      <a href="#/admin/users">Users</a>
       <a href="#/admin/orgs">Organizations</a>
-      <a href="#/admin/email">Email</a>
       <a href="#/admin/documents">Documents</a>
-      ${currentUser.isSuperAdmin ? '<a href="#/admin/states">States</a><a href="#/admin/system">System</a>' : ''}
+      <a href="#/admin/email">Email</a>
+      ${currentUser.isSuperAdmin ? '<a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
   }
