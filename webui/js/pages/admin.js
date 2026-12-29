@@ -128,6 +128,31 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
         </div>
       </form>
     </div>
+    <div class="card">
+      <div class="card-header-row">
+        <h3>Change Password</h3>
+      </div>
+      <form id="change-password-form">
+        <div class="form-grid">
+          <div>
+            <label for="cp-current">Current Password:</label>
+            <input type="password" id="cp-current" name="currentPassword" required autocomplete="current-password">
+          </div>
+          <div>
+            <label for="cp-new">New Password:</label>
+            <input type="password" id="cp-new" name="newPassword" required minlength="6" autocomplete="new-password">
+          </div>
+          <div>
+            <label for="cp-confirm">Confirm New Password:</label>
+            <input type="password" id="cp-confirm" name="confirmPassword" required minlength="6" autocomplete="new-password">
+          </div>
+          <div class="actions-right">
+            <button type="submit" id="btn-update-password">Update Password</button>
+          </div>
+        </div>
+        <p id="change-password-feedback"></p>
+      </form>
+    </div>
     <h3>Pending Judge Approvals</h3>
     <ul id="pending-judge-approvals">
       ${users.filter(u => u.judgeRequested).map(u => `
@@ -197,6 +222,29 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     }
   });
 
+  document.getElementById('change-password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('btn-update-password');
+    const fb = document.getElementById('change-password-feedback');
+    const currentPassword = document.getElementById('cp-current').value;
+    const newPassword = document.getElementById('cp-new').value;
+    const confirmPassword = document.getElementById('cp-confirm').value;
+    if (newPassword !== confirmPassword) {
+      fb.innerText = 'New passwords do not match.';
+      return;
+    }
+    btn.disabled = true;
+    fb.innerText = 'Updating password...';
+    try {
+      const res = await apiPost('/auth/change-password', { currentPassword, newPassword });
+      fb.innerText = res.message || 'Password updated.';
+      e.target.reset();
+    } catch (error) {
+      fb.innerText = `Password update failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
   document.querySelectorAll('#pending-judge-approvals button[data-approve-user]').forEach(button => {
     button.addEventListener('click', async () => {
       const userId = button.getAttribute('data-approve-user');
@@ -260,7 +308,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     return;
   }
 
-  const [updateStatus, vaultConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault')]);
+  const [updateStatus, vaultConfig, tlsStatus] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls')]);
   container.innerHTML = `
     <h2>Admin System</h2>
     <div class="card-grid">
@@ -324,6 +372,47 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <p id="update-feedback"></p>
         <p class="subtle" style="margin:0.5rem 0 0;">Configure SMTP, IMAP, and automated email rules on the <a href="#/admin/email">Email page</a>.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>TLS / Let's Encrypt (DNS-01)</h3>
+          <span class="badge ${tlsStatus.certExpiresAt ? 'ok' : ''}">${tlsStatus.certExpiresAt ? 'Certificate Active' : 'No Certificate'}</span>
+        </div>
+        <div class="kv-grid">
+          <div class="kv-item"><strong>Domain:</strong> ${esc(tlsStatus.domain || '—')}</div>
+          <div class="kv-item"><strong>Cert Expiry:</strong> ${esc(tlsStatus.certExpiresAt || '—')}</div>
+          <div class="kv-item"><strong>Auto-Renew:</strong> ${tlsStatus.autoRenewEnabled ? 'Enabled' : 'Disabled'}</div>
+          <div class="kv-item"><strong>DNS Credentials:</strong> ${tlsStatus.hasCredentials ? 'Saved' : 'Not configured'}</div>
+        </div>
+        ${tlsStatus.lastMessage ? `<p class="subtle">Last result: ${esc(tlsStatus.lastMessage)}</p>` : ''}
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div>
+            <label for="tls-domain">Domain:</label>
+            <input type="text" id="tls-domain" name="domain" placeholder="tsa.example.org" value="${esc(tlsStatus.domain || '')}" required>
+          </div>
+          <div>
+            <label for="tls-email">Email:</label>
+            <input type="email" id="tls-email" name="email" value="${esc(tlsStatus.email || '')}">
+          </div>
+          <div>
+            <label for="tls-provider">DNS Provider:</label>
+            <select id="tls-provider" name="dnsProvider">
+              <option value="cloudflare" ${tlsStatus.dnsProvider === 'cloudflare' ? 'selected' : ''}>cloudflare</option>
+              <option value="azure" ${tlsStatus.dnsProvider === 'azure' ? 'selected' : ''}>azure</option>
+              <option value="route53" ${tlsStatus.dnsProvider === 'route53' ? 'selected' : ''}>route53</option>
+            </select>
+          </div>
+          <div>
+            <label for="tls-token">API Token:</label>
+            <input type="password" id="tls-token" name="apiToken" placeholder="${tlsStatus.hasCredentials ? '•••••••• (saved — leave blank to keep)' : 'DNS provider API token'}">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-issue-tls">Issue &amp; Enable HTTPS</button>
+          <button type="button" id="btn-test-renew" class="secondary">Test Auto-Renew</button>
+        </div>
+        <p id="tls-feedback"></p>
       </div>
     </div>
     <div id="sample-data-host"></div>
@@ -445,6 +534,43 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
       fb.innerText = `Update failed: ${error.message}`;
       btn.disabled = false;
     }
+  });
+
+  document.getElementById('btn-issue-tls').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-issue-tls');
+    const fb = document.getElementById('tls-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Requesting certificate via DNS-01 — this can take a minute...';
+    try {
+      const res = await apiPost('/admin/tls/setup', {
+        domain: document.getElementById('tls-domain').value,
+        email: document.getElementById('tls-email').value,
+        dnsProvider: document.getElementById('tls-provider').value,
+        apiToken: document.getElementById('tls-token').value,
+      });
+      fb.innerText = res.ok
+        ? `Certificate issued for ${res.domain} and HTTPS enabled.`
+        : `certbot failed: ${res.output || res.message || 'unknown error'}`;
+    } catch (error) {
+      fb.innerText = `TLS setup failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-test-renew').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-test-renew');
+    const fb = document.getElementById('tls-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Running certbot renew dry-run...';
+    try {
+      const res = await apiPost('/admin/tls/renew', { dryRun: true });
+      fb.innerText = res.ok
+        ? 'Auto-renew test succeeded — certificates renew without manual action.'
+        : `Auto-renew test failed: ${res.output || res.message || 'unknown error'}`;
+    } catch (error) {
+      fb.innerText = `Auto-renew test failed: ${error.message}`;
+    }
+    btn.disabled = false;
   });
 }
 

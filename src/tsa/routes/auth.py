@@ -80,6 +80,11 @@ class LoginIn(BaseModel):
     password: str
 
 
+class ChangePasswordIn(BaseModel):
+    currentPassword: str
+    newPassword: str = Field(..., min_length=6)
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, response: Response, body: RegisterIn):
     store: JsonStore = request.app.state.store
@@ -152,6 +157,25 @@ async def login(request: Request, response: Response, body: LoginIn):
 async def logout(response: Response):
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
+
+
+@router.post("/change-password")
+async def change_password(request: Request, body: ChangePasswordIn, user: dict = Depends(require_auth)):
+    store: JsonStore = request.app.state.store
+    db_user = store.get_user(user["sub"])
+    if not db_user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if db_user.get("vaultPasswordSecret") and store.vault.active_provider() != "none":
+        # Vault-managed accounts authenticate against the vault value, not the hash.
+        vault_pw = store.vault.resolve_ref(db_user["vaultPasswordSecret"])
+        if not hmac.compare_digest(body.currentPassword, vault_pw):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+        db_user.pop("vaultPasswordSecret", None)
+    elif not verify_password(body.currentPassword, db_user.get("passwordHash", "")):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    db_user["passwordHash"] = hash_password(body.newPassword)
+    store.save_user(db_user)
+    return {"ok": True, "message": "Password updated."}
 
 
 @router.get("/me")

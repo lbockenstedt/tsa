@@ -29,11 +29,18 @@ from tsa.services.notifications import (
 from tsa.services.updater import get_update_status as fetch_update_status, trigger_update as run_trigger_update
 from tsa.services.sample_data import get_sample_data_status, load_sample_data, purge_sample_data
 import copy
+import os
 import re
+import shutil
+import subprocess
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 PHONE_RE = re.compile(r"^\d{3}-\d{3}-\d{4}$")
+TLS_DOMAIN_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$")
+NGINX_SITE_PATH = Path("/etc/nginx/sites-available/tsa")
 
 
 def _split_name(full_name: str) -> tuple[str, str]:
@@ -172,6 +179,240 @@ class SmtpTestIn(BaseModel):
 
 class ImapTestIn(BaseModel):
     imap: Optional[ImapConfigIn] = None
+
+
+class TlsSetupIn(BaseModel):
+    domain: str = Field(..., min_length=4, max_length=255)
+    email: str = Field(default="", max_length=255)
+    dnsProvider: Literal["cloudflare", "azure", "route53"] = "cloudflare"
+    apiToken: str = Field(default="", max_length=2000)
+
+
+class TlsRenewIn(BaseModel):
+    dryRun: bool = False
+
+
+# ── TLS / Let's Encrypt (DNS-01) helpers ────────────────────────────────────
+
+
+def _run_cmd(cmd: list[str], timeout: int = 300) -> tuple[int, str]:
+    """Run a command, returning (returncode, combined output). Never raises for a missing binary."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return proc.returncode, f"{proc.stdout or ''}{proc.stderr or ''}"
+    except FileNotFoundError:
+        return 127, f"command not found: {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        return 124, f"command timed out after {timeout}s: {' '.join(cmd)}"
+
+
+def _certbot_installed() -> bool:
+    return shutil.which("certbot") is not None
+
+
+def _cert_expiry(domain: str) -> Optional[str]:
+    """Return the ISO-8601 notAfter date of the live certificate for a domain, or None."""
+    if not domain:
+        return None
+    pem = Path(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
+    if not pem.exists():
+        return None
+    rc, out = _run_cmd(["openssl", "x509", "-enddate", "-noout", "-in", str(pem)], timeout=15)
+    if rc != 0:
+        return None
+    match = re.search(r"notAfter=(\w{3} +\d+ +[\d:]+ +\d+)", out)
+    if not match:
+        return None
+    try:
+        return parsedate_to_datetime(match.group(1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+
+
+def _certbot_timer_enabled() -> bool:
+    """True when certbot.timer is enabled on systemd (False on non-systemd hosts)."""
+    rc, _ = _run_cmd(["systemctl", "is-enabled", "certbot.timer"], timeout=15)
+    return rc == 0
+
+
+def _dns_credentials_path(store: JsonStore) -> Path:
+    """Preferred credentials file location; falls back to the data dir when /etc/tsa is unwritable."""
+    try:
+        etc_dir = Path("/etc/tsa")
+        etc_dir.mkdir(parents=True, exist_ok=True)
+        if os.access(etc_dir, os.W_OK):
+            return etc_dir / "dns-credentials.ini"
+    except OSError:
+        pass
+    return Path(store.data_dir) / "dns-credentials.ini"
+
+
+def _dns_credentials_content(provider: str, token: str) -> str:
+    """Render a certbot DNS plugin credentials ini for the given provider."""
+    if provider == "cloudflare":
+        return f"# TSA DNS-01 credentials (certbot-dns-cloudflare)\ndns_cloudflare_api_token = {token}\n"
+    if provider == "azure":
+        return (
+            "# TSA DNS-01 credentials (certbot-dns-azure)\n"
+            "[dns_azure]\n"
+            f"azure_dns_api_token = {token}\n"
+        )
+    return (
+        "# TSA DNS-01 credentials (certbot-dns-route53)\n"
+        "[dns_route53]\n"
+        f"aws_access_key_id = {token}\n"
+    )
+
+
+def _update_nginx_tls(domain: str) -> tuple[bool, str]:
+    """Point the TSA nginx site at the Let's Encrypt cert and reload; (ok, output)."""
+    site = NGINX_SITE_PATH
+    if not site.exists():
+        return True, "No nginx site file at /etc/nginx/sites-available/tsa — skipped nginx update."
+    original = site.read_text()
+    cert_line = f"ssl_certificate /etc/letsencrypt/live/{domain}/fullchain.pem;"
+    key_line = f"ssl_certificate_key /etc/letsencrypt/live/{domain}/privkey.pem;"
+    if re.search(r"^[ \t]*ssl_certificate\s", original, re.M):
+        updated = re.sub(r"^[ \t]*ssl_certificate\s+[^;]+;", cert_line, original, flags=re.M)
+        updated = re.sub(r"^[ \t]*ssl_certificate_key\s+[^;]+;", key_line, updated, flags=re.M)
+    else:
+        updated = f"{cert_line}\n{key_line}\n{original}"
+    site.write_text(updated)
+    rc, out = _run_cmd(["nginx", "-t"], timeout=30)
+    if rc != 0:
+        site.write_text(original)
+        return False, f"nginx -t failed — site config restored:\n{out}"
+    rc, out = _run_cmd(["systemctl", "reload", "nginx"], timeout=30)
+    if rc != 0:
+        return False, f"nginx config updated but reload failed:\n{out}"
+    return True, "nginx site updated to the Let's Encrypt certificate and reloaded."
+
+
+@router.get("/tls", response_model=Dict[str, Any])
+async def get_tls_status(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return the current DNS-01 TLS configuration and certificate status (token masked)."""
+    store: JsonStore = request.app.state.store
+    cfg = store.get_tls_config()
+    domain = str(cfg.get("domain") or "")
+    cred_path = _dns_credentials_path(store)
+    return {
+        "domain": domain,
+        "email": cfg.get("email") or "",
+        "dnsProvider": cfg.get("dnsProvider") or "cloudflare",
+        "hasCredentials": bool(cfg.get("apiToken")) and cred_path.exists(),
+        "certExpiresAt": _cert_expiry(domain),
+        "autoRenewEnabled": _certbot_timer_enabled(),
+        "lastMessage": cfg.get("lastMessage") or "",
+        "apiToken": "***" if cfg.get("apiToken") else "",
+    }
+
+
+@router.post("/tls/setup", response_model=Dict[str, Any])
+async def setup_tls(
+    request: Request,
+    body: TlsSetupIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Issue a Let's Encrypt certificate via DNS-01, wire nginx to it, and enable auto-renew."""
+    store: JsonStore = request.app.state.store
+    domain = body.domain.strip().lower()
+    if not TLS_DOMAIN_RE.match(domain):
+        raise HTTPException(400, "Invalid domain name")
+    current = store.get_tls_config()
+    token = body.apiToken
+    if token in ("", "***"):
+        token = current.get("apiToken") or ""
+
+    if not _certbot_installed():
+        raise HTTPException(
+            500,
+            "certbot is not installed on this server. Install certbot and the matching DNS plugin "
+            "(e.g. `sudo apt install certbot python3-certbot-dns-cloudflare`) and retry.",
+        )
+
+    cred_path = _dns_credentials_path(store)
+    cred_path.write_text(_dns_credentials_content(body.dnsProvider, token))
+    os.chmod(cred_path, 0o600)
+
+    cmd = [
+        "certbot", "certonly", "--non-interactive", "--agree-tos",
+        f"--dns-{body.dnsProvider}",
+        f"--dns-{body.dnsProvider}-credentials", str(cred_path),
+        "-d", domain,
+    ]
+    if body.email.strip():
+        cmd += ["--email", body.email.strip()]
+    else:
+        cmd.append("--register-unsafely-without-email")
+    rc, out = _run_cmd(cmd, timeout=600)
+
+    if rc == 0:
+        nginx_ok, nginx_out = _update_nginx_tls(domain)
+        _, timer_out = _run_cmd(["systemctl", "enable", "--now", "certbot.timer"], timeout=30)
+        message = (
+            f"Certificate issued for {domain}."
+            + ("" if nginx_ok else f" nginx: {nginx_out}")
+            + (f" certbot.timer: {timer_out.strip()}" if timer_out.strip() else "")
+        )
+    else:
+        message = f"certbot failed for {domain} (exit {rc})."
+
+    store.save_tls_config(
+        {
+            "domain": domain,
+            "email": body.email.strip(),
+            "dnsProvider": body.dnsProvider,
+            "apiToken": token,
+            "lastMessage": message,
+        },
+        updated_by=admin.get("email", "admin"),
+    )
+    return {
+        "ok": rc == 0,
+        "domain": domain,
+        "returnCode": rc,
+        "output": out,
+        "message": message,
+    }
+
+
+@router.post("/tls/renew", response_model=Dict[str, Any])
+async def renew_tls(
+    request: Request,
+    body: TlsRenewIn = TlsRenewIn(),
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Run `certbot renew` (optionally a dry run) and reload nginx afterwards."""
+    store: JsonStore = request.app.state.store
+    if not _certbot_installed():
+        raise HTTPException(
+            500,
+            "certbot is not installed on this server. Install certbot and retry.",
+        )
+    cmd = ["certbot", "renew", "--non-interactive"]
+    if body.dryRun:
+        cmd.append("--dry-run")
+    rc, out = _run_cmd(cmd, timeout=600)
+    reload_msg = ""
+    if rc == 0 and not body.dryRun:
+        rrc, rout = _run_cmd(["systemctl", "reload", "nginx"], timeout=30)
+        reload_msg = "nginx reloaded." if rrc == 0 else f"nginx reload failed: {rout.strip()}"
+    message = (
+        f"certbot {'dry-run ' if body.dryRun else ''}renew "
+        f"{'succeeded' if rc == 0 else 'failed'} (exit {rc})."
+        + (f" {reload_msg}" if reload_msg else "")
+    )
+    store.save_tls_config({"lastMessage": message}, updated_by=admin.get("email", "admin"))
+    return {
+        "ok": rc == 0,
+        "dryRun": body.dryRun,
+        "returnCode": rc,
+        "output": out,
+        "message": message,
+    }
 
 @router.get("/users", response_model=List[Dict[str, Any]])
 async def list_users(

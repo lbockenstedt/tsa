@@ -412,6 +412,36 @@ class JsonStore:
             self._write_json(self.data_dir / "email_config.json", payload)
             return payload
 
+    # ── TLS / Let's Encrypt (DNS-01) Config ────────────────────────────────
+
+    def _default_tls_config(self) -> Dict[str, Any]:
+        return {
+            "domain": "",
+            "email": "",
+            "dnsProvider": "cloudflare",
+            "apiToken": "",
+            "lastMessage": "",
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+
+    def get_tls_config(self) -> Dict[str, Any]:
+        """Return the persisted DNS-01 TLS configuration (token unmasked; callers must mask)."""
+        defaults = self._default_tls_config()
+        saved = self._read_json(self.data_dir / "tls_config.json", {})
+        if not isinstance(saved, dict):
+            return defaults
+        return {**defaults, **saved}
+
+    def save_tls_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist the DNS-01 TLS configuration."""
+        with self.transaction():
+            payload = {**self.get_tls_config(), **(cfg or {})}
+            payload["updatedAt"] = utc_now_iso()
+            payload["updatedBy"] = updated_by
+            self._write_json(self.data_dir / "tls_config.json", payload)
+            return payload
+
     # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────
 
     def _sync_legacy_template_from_rule(self, rule: Dict[str, Any]) -> None:
