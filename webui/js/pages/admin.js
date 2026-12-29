@@ -620,6 +620,12 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     }
   });
 
+  document.getElementById('tls-provider').addEventListener('change', (e) => {
+    const isManual = e.target.value === 'manual';
+    document.getElementById('tls-token-group').style.display = isManual ? 'none' : '';
+    document.getElementById('tls-manual-dns-info').style.display = isManual ? '' : 'none';
+  });
+
   document.getElementById('btn-issue-tls').addEventListener('click', async () => {
     const btn = document.getElementById('btn-issue-tls');
     const fb = document.getElementById('tls-feedback');
