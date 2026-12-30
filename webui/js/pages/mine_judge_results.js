@@ -166,6 +166,32 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     html += '</div>';
   }
 
+  // --- Section 0b: My Current Signups (authed only) ---
+  if (isAuthed) {
+    html += '<h2>My Current Signups</h2>';
+    if (!judgeSignups.length) {
+      html += '<p>No judge signups yet.</p>';
+    } else {
+      html += '<table class="data-table"><thead><tr>' +
+        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
+      for (const s of judgeSignups) {
+        const timeStart = fmtDate(s.timeSlot?.startsAt);
+        const timeEnd = fmtDate(s.timeSlot?.endsAt);
+        html += '<tr>' +
+          `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
+          `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
+          `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
+          `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
+        if (s.session?.status === 'OPEN') {
+          html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
+            `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
+        }
+        html += '</td></tr>';
+      }
+      html += '</tbody></table>';
+    }
+  }
+
   // --- Section 1: Find & Sign Up to Judge an Event ---
   html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
   if (orgInfo) {
@@ -207,30 +233,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '<div id="judge-search-results"></div>';
   html += submitBarHtml('judge-submit-bar-bottom');
 
-  // --- Section 2: My Judge Signups & Assigned Schedule (authed only) ---
+  // --- Section 2: Assigned Schedule & Event Documents (authed only) ---
   if (isAuthed) {
-    html += '<h2>My Judge Signups</h2>';
-    if (!judgeSignups.length) {
-      html += '<p>No judge signups yet.</p>';
-    } else {
-      html += '<table class="data-table"><thead><tr>' +
-        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
-      for (const s of judgeSignups) {
-        const timeStart = fmtDate(s.timeSlot?.startsAt);
-        const timeEnd = fmtDate(s.timeSlot?.endsAt);
-        html += '<tr>' +
-          `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
-          `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
-          `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
-          `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
-        if (s.session?.status === 'OPEN') {
-          html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
-            `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
-        }
-        html += '</td></tr>';
-      }
-      html += '</tbody></table>';
-    }
 
     html += '<h2>Event Document Repository</h2>';
     const docConferences = (myDocRepo && myDocRepo.conferences) || [];
