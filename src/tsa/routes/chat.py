@@ -103,15 +103,15 @@ def _post_to_teams(store: JsonStore, cfg: Dict[str, Any], text: str,
                 token_payload = token_resp.json()
                 if isinstance(token_payload, dict):
                     access_token = str(token_payload.get("access_token") or "").strip()
-            if not access_token:
-                return False, None
-            resp = httpx.post(
-                f"{service_url.rstrip('/')}/v3/conversations/{conversation_id}/activities",
-                json={"type": "message", "text": text},
-                headers={"Authorization": f"Bearer {access_token}"},
-                timeout=oauth_cfg.get("timeoutSeconds") or 15,
-            )
-            return resp.status_code in (200, 201, 202), None
+            if access_token:
+                resp = httpx.post(
+                    f"{service_url.rstrip('/')}/v3/conversations/{conversation_id}/activities",
+                    json={"type": "message", "text": text},
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    timeout=oauth_cfg.get("timeoutSeconds") or 15,
+                )
+                if resp.status_code in (200, 201, 202):
+                    return True, None
         if webhook_url:
             card_payload = {
                 "type": "message",
