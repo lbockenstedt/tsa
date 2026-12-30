@@ -8,6 +8,7 @@ import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 import { renderAdminChat } from './pages/admin_chat.js';
 import { renderMembership, renderRegistrations } from './pages/membership.js';
+import { renderJudgePro } from './pages/judge_pro.js';
 import { initChatWidget, destroyChatWidget } from './chat_widget.js';
 
 let currentUser = null;
@@ -83,6 +84,7 @@ function render() {
         <a href="#/judge">Event Schedule</a>
         ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
         ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
+        ${moduleFlags.judgePro ? '<a href="#/judge-pro">Judge Pro</a>' : ''}
       </span>
       <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
       <button class="logout-btn">Log out</button>
@@ -135,6 +137,7 @@ function render() {
       <a href="#/admin/email">Email</a>
       ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
       ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
+      ${moduleFlags.judgePro ? '<a href="#/judge-pro">Judge Pro</a>' : ''}
       ${currentUser.isSuperAdmin ? '<a href="#/admin/chat">Live Chat</a><a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
@@ -198,6 +201,9 @@ function render() {
       break;
     case 'registrations':
       run(() => renderRegistrations(mainView, { user: currentUser }));
+      break;
+    case 'judge-pro':
+      run(() => renderJudgePro(mainView, { user: currentUser }));
       break;
     case 'judge': {
       const opts = pendingJudgeOpts || {};

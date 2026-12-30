@@ -245,6 +245,10 @@ class EntraConfigIn(BaseModel):
     tenantId: str = Field(default="", max_length=255)
     clientId: str = Field(default="", max_length=255)
     clientSecret: str = Field(default="", max_length=2000)
+    adminGroupId: str = Field(default="", max_length=255)
+    judgeGroupId: str = Field(default="", max_length=255)
+    studentGroupId: str = Field(default="", max_length=255)
+    requireGroupMembership: bool = False
 
 
 # ── TLS / Let's Encrypt (DNS-01) helpers ────────────────────────────────────
@@ -640,6 +644,10 @@ async def get_entra_config(
         "clientId": cfg.get("clientId") or "",
         "clientSecret": "***" if secret else "",
         "hasClientSecret": bool(secret),
+        "adminGroupId": cfg.get("adminGroupId") or "",
+        "judgeGroupId": cfg.get("judgeGroupId") or "",
+        "studentGroupId": cfg.get("studentGroupId") or "",
+        "requireGroupMembership": bool(cfg.get("requireGroupMembership")),
     }
 
 
@@ -662,6 +670,10 @@ async def put_entra_config(
             "tenantId": body.tenantId.strip(),
             "clientId": body.clientId.strip(),
             "clientSecret": secret,
+            "adminGroupId": body.adminGroupId.strip(),
+            "judgeGroupId": body.judgeGroupId.strip(),
+            "studentGroupId": body.studentGroupId.strip(),
+            "requireGroupMembership": body.requireGroupMembership,
         },
         updated_by=admin.get("email", "admin"),
     )
@@ -671,6 +683,10 @@ async def put_entra_config(
         "clientId": saved.get("clientId") or "",
         "clientSecret": "***" if saved.get("clientSecret") else "",
         "hasClientSecret": bool(saved.get("clientSecret")),
+        "adminGroupId": saved.get("adminGroupId") or "",
+        "judgeGroupId": saved.get("judgeGroupId") or "",
+        "studentGroupId": saved.get("studentGroupId") or "",
+        "requireGroupMembership": bool(saved.get("requireGroupMembership")),
     }
 
 

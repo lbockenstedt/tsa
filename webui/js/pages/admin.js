@@ -530,6 +530,21 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
             <label for="entra-secret">Client Secret:</label>
             <input type="password" id="entra-secret" name="clientSecret" placeholder="${entraConfig.hasClientSecret ? '•••••••• (saved — leave blank to keep)' : 'Application client secret'}">
           </div>
+          <div>
+            <label for="entra-admin-group">Admin Group ID:</label>
+            <input type="text" id="entra-admin-group" name="adminGroupId" value="${esc(entraConfig.adminGroupId || '')}" placeholder="Entra ID group object GUID">
+          </div>
+          <div>
+            <label for="entra-judge-group">Judge Group ID:</label>
+            <input type="text" id="entra-judge-group" name="judgeGroupId" value="${esc(entraConfig.judgeGroupId || '')}" placeholder="Entra ID group object GUID">
+          </div>
+          <div>
+            <label for="entra-student-group">Student Group ID:</label>
+            <input type="text" id="entra-student-group" name="studentGroupId" value="${esc(entraConfig.studentGroupId || '')}" placeholder="Entra ID group object GUID">
+          </div>
+          <div class="span-full">
+            <label><input type="checkbox" id="entra-require-group" ${entraConfig.requireGroupMembership ? 'checked' : ''}> Require Group Membership</label>
+          </div>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
           <button type="button" id="btn-save-entra">Save</button>
@@ -827,6 +842,10 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         tenantId: document.getElementById('entra-tenant').value,
         clientId: document.getElementById('entra-client').value,
         clientSecret: document.getElementById('entra-secret').value,
+        adminGroupId: document.getElementById('entra-admin-group').value,
+        judgeGroupId: document.getElementById('entra-judge-group').value,
+        studentGroupId: document.getElementById('entra-student-group').value,
+        requireGroupMembership: document.getElementById('entra-require-group').checked,
       });
       fb.innerText = res.enabled
         ? 'Entra ID SSO saved and enabled.'

@@ -59,7 +59,7 @@ class JsonStore:
     def next_id(self, kind: str) -> int:
         with self.transaction():
             counters_path = self.data_dir / "counters.json"
-            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0, "chapter": 0, "member": 0, "registration": 0})
+            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0, "chapter": 0, "member": 0, "registration": 0, "rubric": 0, "submission": 0})
             counters[kind] = counters.get(kind, 0) + 1
             self._write_json(counters_path, counters)
             return counters[kind]
@@ -460,6 +460,10 @@ class JsonStore:
             "tenantId": "",
             "clientId": "",
             "clientSecret": "",
+            "adminGroupId": "",
+            "judgeGroupId": "",
+            "studentGroupId": "",
+            "requireGroupMembership": False,
             "updatedAt": None,
             "updatedBy": None,
         }
@@ -1262,6 +1266,145 @@ class JsonStore:
             if len(kept) == len(registrations):
                 return False
             self._write_json(self.data_dir / "registrations.json", kept)
+            return True
+
+    # ── Judge Pro: rubrics / submissions / scores (Phase 2 feature module) ──
+
+    def list_rubrics(self, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        rubrics = self._read_json(self.data_dir / "rubrics.json", [])
+        if not isinstance(rubrics, list):
+            return []
+        if event_id is not None:
+            rubrics = [r for r in rubrics if r.get("eventId") == event_id]
+        return sorted(rubrics, key=lambda r: int(r.get("id") or 0))
+
+    def get_rubric(self, rubric_id: int) -> Optional[Dict[str, Any]]:
+        for rubric in self._read_json(self.data_dir / "rubrics.json", []):
+            if rubric.get("id") == rubric_id:
+                return rubric
+        return None
+
+    def save_rubric(self, rubric: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not rubric.get("id"):
+                rubric["id"] = self.next_id("rubric")
+            rubrics = self._read_json(self.data_dir / "rubrics.json", [])
+            if not isinstance(rubrics, list):
+                rubrics = []
+            rubric["updatedAt"] = utc_now_iso()
+            rubric.setdefault("createdAt", rubric["updatedAt"])
+            rubrics = [r for r in rubrics if r.get("id") != rubric["id"]]
+            rubrics.append(rubric)
+            self._write_json(self.data_dir / "rubrics.json", rubrics)
+            return rubric
+
+    def delete_rubric(self, rubric_id: int) -> bool:
+        with self.transaction():
+            rubrics = self._read_json(self.data_dir / "rubrics.json", [])
+            if not isinstance(rubrics, list):
+                return False
+            kept = [r for r in rubrics if r.get("id") != rubric_id]
+            if len(kept) == len(rubrics):
+                return False
+            self._write_json(self.data_dir / "rubrics.json", kept)
+            return True
+
+    def list_submissions(
+        self,
+        event_id: Optional[int] = None,
+        competitor_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        submissions = self._read_json(self.data_dir / "submissions.json", [])
+        if not isinstance(submissions, list):
+            return []
+        if event_id is not None:
+            submissions = [s for s in submissions if s.get("eventId") == event_id]
+        if competitor_id is not None:
+            submissions = [s for s in submissions if s.get("competitorId") == competitor_id]
+        return sorted(submissions, key=lambda s: int(s.get("id") or 0))
+
+    def get_submission(self, submission_id: int) -> Optional[Dict[str, Any]]:
+        for submission in self._read_json(self.data_dir / "submissions.json", []):
+            if submission.get("id") == submission_id:
+                return submission
+        return None
+
+    def save_submission(self, submission: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not submission.get("id"):
+                submission["id"] = self.next_id("submission")
+            submission.setdefault("submittedAt", utc_now_iso())
+            submissions = self._read_json(self.data_dir / "submissions.json", [])
+            if not isinstance(submissions, list):
+                submissions = []
+            submission["updatedAt"] = utc_now_iso()
+            submission.setdefault("createdAt", submission["updatedAt"])
+            submissions = [s for s in submissions if s.get("id") != submission["id"]]
+            submissions.append(submission)
+            self._write_json(self.data_dir / "submissions.json", submissions)
+            return submission
+
+    def delete_submission(self, submission_id: int) -> bool:
+        with self.transaction():
+            submissions = self._read_json(self.data_dir / "submissions.json", [])
+            if not isinstance(submissions, list):
+                return False
+            kept = [s for s in submissions if s.get("id") != submission_id]
+            if len(kept) == len(submissions):
+                return False
+            self._write_json(self.data_dir / "submissions.json", kept)
+            return True
+
+    def list_scores(
+        self,
+        event_id: Optional[int] = None,
+        rubric_id: Optional[int] = None,
+        judge_user_id: Optional[int] = None,
+        competitor_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        scores = self._read_json(self.data_dir / "scores.json", [])
+        if not isinstance(scores, list):
+            return []
+        if rubric_id is not None:
+            scores = [s for s in scores if s.get("rubricId") == rubric_id]
+        if judge_user_id is not None:
+            scores = [s for s in scores if s.get("judgeUserId") == judge_user_id]
+        if competitor_id is not None:
+            scores = [s for s in scores if s.get("competitorId") == competitor_id]
+        if event_id is not None:
+            rubric_event = {r.get("id"): r.get("eventId") for r in self.list_rubrics()}
+            scores = [s for s in scores if rubric_event.get(s.get("rubricId")) == event_id]
+        return sorted(scores, key=lambda s: int(s.get("id") or 0))
+
+    def get_score(self, score_id: int) -> Optional[Dict[str, Any]]:
+        for score in self._read_json(self.data_dir / "scores.json", []):
+            if score.get("id") == score_id:
+                return score
+        return None
+
+    def save_score(self, score: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not score.get("id"):
+                score["id"] = self.next_id("score")
+            scores = self._read_json(self.data_dir / "scores.json", [])
+            if not isinstance(scores, list):
+                scores = []
+            score["updatedAt"] = utc_now_iso()
+            score.setdefault("createdAt", score["updatedAt"])
+            scores = [s for s in scores if s.get("id") != score["id"]]
+            scores.append(score)
+            self._write_json(self.data_dir / "scores.json", scores)
+            return score
+
+    def delete_score(self, score_id: int) -> bool:
+        with self.transaction():
+            scores = self._read_json(self.data_dir / "scores.json", [])
+            if not isinstance(scores, list):
+                return False
+            kept = [s for s in scores if s.get("id") != score_id]
+            if len(kept) == len(scores):
+                return False
+            self._write_json(self.data_dir / "scores.json", kept)
             return True
 
 def utc_now_iso() -> str:

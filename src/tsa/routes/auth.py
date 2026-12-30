@@ -23,6 +23,7 @@ from urllib.parse import quote, urlencode
 import hmac
 import re
 import secrets
+from typing import Optional
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -292,6 +293,23 @@ async def entra_callback(request: Request, code: str = "", state: str = ""):
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Microsoft Graph profile fetch failed (HTTP {profile_resp.status_code})",
             )
+
+        admin_group_id = str(cfg.get("adminGroupId") or "").strip()
+        judge_group_id = str(cfg.get("judgeGroupId") or "").strip()
+        student_group_id = str(cfg.get("studentGroupId") or "").strip()
+        groups_configured = bool(admin_group_id or judge_group_id or student_group_id)
+        member_resp = None
+        if groups_configured:
+            member_resp = httpx.get(
+                "https://graph.microsoft.com/v1.0/me/memberOf?$select=id",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15,
+            )
+            if member_resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Microsoft Graph group membership fetch failed (HTTP {member_resp.status_code})",
+                )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Entra SSO request failed: {exc}")
 
@@ -300,6 +318,26 @@ async def entra_callback(request: Request, code: str = "", state: str = ""):
     if not email:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Entra profile had no email address")
     name = str(profile.get("displayName") or email).strip()
+
+    # Map the user's Entra ID group memberships to a TSA role (admin wins ties).
+    mapped_role: Optional[str] = None
+    if groups_configured:
+        member_ids = {
+            str(group.get("id") or "")
+            for group in (member_resp.json().get("value") or [])
+            if isinstance(group, dict)
+        }
+        if admin_group_id and admin_group_id in member_ids:
+            mapped_role = "ADMIN"
+        elif judge_group_id and judge_group_id in member_ids:
+            mapped_role = "JUDGE"
+        elif student_group_id and student_group_id in member_ids:
+            mapped_role = "COMPETITOR"
+        elif cfg.get("requireGroupMembership"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is not a member of any configured group for this application",
+            )
 
     with store.transaction():
         user = store.find_user_by_email(email)
@@ -310,12 +348,16 @@ async def entra_callback(request: Request, code: str = "", state: str = ""):
                 # Unusable random hash — SSO accounts cannot password-log-in.
                 "passwordHash": hash_password(secrets.token_urlsafe(32)),
                 "name": name,
-                "role": "COMPETITOR",
+                "role": mapped_role or "COMPETITOR",
                 "stateId": None,
                 "judgeRequested": False,
                 "chapter": None,
                 "createdAt": utc_now_iso(),
             }
+            store.save_user(user)
+        elif mapped_role and user.get("role") != mapped_role:
+            # Link the SSO identity to the existing local account and sync its role.
+            user["role"] = mapped_role
             store.save_user(user)
 
     redirect = RedirectResponse("/", status_code=status.HTTP_307_TEMPORARY_REDIRECT)

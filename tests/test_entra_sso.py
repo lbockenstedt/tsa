@@ -46,6 +46,7 @@ class _FakeHttpx:
             "userPrincipalName": "judge@contoso.org",
             "displayName": "Judge Person",
         })
+        self.member_response = _FakeResponse(200, {"value": []})
 
     def post(self, url: str, data: Optional[dict] = None, timeout: Any = None) -> _FakeResponse:
         self.calls.append({"method": "POST", "url": url, "data": data})
@@ -53,6 +54,8 @@ class _FakeHttpx:
 
     def get(self, url: str, headers: Optional[dict] = None, timeout: Any = None) -> _FakeResponse:
         self.calls.append({"method": "GET", "url": url, "headers": headers})
+        if "memberOf" in url:
+            return self.member_response
         return self.profile_response
 
 
@@ -119,7 +122,28 @@ def test_entra_config_defaults_disabled(super_admin: TestClient) -> None:
         "clientId": "",
         "clientSecret": "",
         "hasClientSecret": False,
+        "adminGroupId": "",
+        "judgeGroupId": "",
+        "studentGroupId": "",
+        "requireGroupMembership": False,
     }
+
+
+def test_entra_group_settings_round_trip(super_admin: TestClient) -> None:
+    body = _enable_entra(
+        super_admin,
+        adminGroupId="grp-admin-1",
+        judgeGroupId="grp-judge-1",
+        studentGroupId="grp-student-1",
+        requireGroupMembership=True,
+    )
+    assert body["adminGroupId"] == "grp-admin-1"
+    assert body["judgeGroupId"] == "grp-judge-1"
+    assert body["studentGroupId"] == "grp-student-1"
+    assert body["requireGroupMembership"] is True
+    fetched = super_admin.get("/api/admin/entra").json()
+    assert fetched["adminGroupId"] == "grp-admin-1"
+    assert fetched["requireGroupMembership"] is True
 
 
 # ── Public status endpoint ──────────────────────────────────────────────────
@@ -226,3 +250,127 @@ def test_entra_callback_token_failure_reports_error(super_admin: TestClient, fak
     assert "400" in response.json()["error"]
     # No Graph profile fetch after the token exchange failed.
     assert not [c for c in fake_httpx.calls if c["method"] == "GET"]
+
+
+# ── Group-to-role mapping ───────────────────────────────────────────────────
+
+
+GROUP_CONFIG = {
+    "adminGroupId": "grp-admin-1",
+    "judgeGroupId": "grp-judge-1",
+    "studentGroupId": "grp-student-1",
+}
+
+
+def _seed_local_user(client: TestClient, email: str, role: str) -> None:
+    """Insert a local (password) account directly into the store."""
+    from tsa.auth import hash_password
+    store = client.app.state.store
+    store.save_user({
+        "id": store.next_id("user"),
+        "email": email,
+        "passwordHash": hash_password("password"),
+        "name": "Local User",
+        "role": role,
+        "stateId": None,
+        "judgeRequested": False,
+        "chapter": None,
+    })
+
+
+def test_entra_callback_admin_group_maps_to_admin_role(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG)
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-admin-1"}, {"id": "grp-other"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-5&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+
+    member_calls = [c for c in fake_httpx.calls if c["method"] == "GET" and "memberOf" in c["url"]]
+    assert len(member_calls) == 1
+    assert member_calls[0]["url"] == "https://graph.microsoft.com/v1.0/me/memberOf?$select=id"
+    assert member_calls[0]["headers"]["Authorization"] == "Bearer tok-123"
+
+    store = super_admin.app.state.store
+    user = store.find_user_by_email("judge@contoso.org")
+    assert user is not None
+    assert user["role"] == "ADMIN"
+
+
+def test_entra_callback_judge_group_maps_to_judge_role(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG)
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-judge-1"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-6&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    store = super_admin.app.state.store
+    user = store.find_user_by_email("judge@contoso.org")
+    assert user is not None
+    assert user["role"] == "JUDGE"
+
+
+def test_entra_callback_student_group_maps_to_competitor_role(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG)
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-student-1"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-7&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    store = super_admin.app.state.store
+    user = store.find_user_by_email("judge@contoso.org")
+    assert user is not None
+    assert user["role"] == "COMPETITOR"
+
+
+def test_entra_callback_links_existing_local_user_and_updates_role(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG)
+    _seed_local_user(super_admin, "judge@contoso.org", "COMPETITOR")
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-judge-1"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-8&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    store = super_admin.app.state.store
+    matches = [u for u in store.list_users() if u["email"] == "judge@contoso.org"]
+    assert len(matches) == 1
+    assert matches[0]["role"] == "JUDGE"
+
+
+def test_entra_callback_require_membership_denies_user_without_group(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG, requireGroupMembership=True)
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-unrelated"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-9&state={state}", follow_redirects=False)
+    assert response.status_code == 403
+    store = super_admin.app.state.store
+    assert store.find_user_by_email("judge@contoso.org") is None
+
+
+def test_entra_callback_require_membership_allows_group_member(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG, requireGroupMembership=True)
+    fake_httpx.member_response = _FakeResponse(200, {"value": [{"id": "grp-student-1"}]})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-10&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    store = super_admin.app.state.store
+    user = store.find_user_by_email("judge@contoso.org")
+    assert user is not None
+    assert user["role"] == "COMPETITOR"
+
+
+def test_entra_callback_no_groups_configured_skips_membership_fetch(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin)
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-11&state={state}", follow_redirects=False)
+    assert response.status_code == 307
+    assert not [c for c in fake_httpx.calls if "memberOf" in c["url"]]
+    store = super_admin.app.state.store
+    user = store.find_user_by_email("judge@contoso.org")
+    assert user is not None
+    assert user["role"] == "COMPETITOR"
+
+
+def test_entra_callback_membership_fetch_failure_reports_error(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+    _enable_entra(super_admin, **GROUP_CONFIG)
+    fake_httpx.member_response = _FakeResponse(403, {"error": {"code": "Authorization_RequestDenied"}})
+    state = _start_login_and_get_state(super_admin)
+    response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-12&state={state}", follow_redirects=False)
+    assert response.status_code == 502
+    assert "403" in response.json()["error"]
