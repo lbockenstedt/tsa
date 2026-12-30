@@ -600,7 +600,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         <div class="form-grid" style="margin-top:0.65rem;">
           ${[['membership', 'Membership Management (Chapters &amp; Members)'], ['registration', 'Conference Registration'], ['cms', 'Content Management (CMS)'], ['rubricScore', 'Digital Scoring'], ['examCenter', 'Online Testing']].map(([key, label]) => `
             <div class="span-full">
-              <label><input type="checkbox" id="module-${key}" ${modulesConfig[key] ? 'checked' : ''}> ${label}</label>
+              <label style="display:flex;align-items:center;gap:0.5rem;"><input type="checkbox" id="module-${key}" style="width:auto;" ${modulesConfig[key] ? 'checked' : ''}> ${label}</label>
             </div>`).join('')}
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
