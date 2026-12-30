@@ -1225,6 +1225,7 @@ async def preview_judge_signup_email_template(
         judge_name=admin.get("name") or "Alex Judge",
         judge_email=admin.get("email") or "judge@example.org",
         slots=_sample_judge_slots(store, target_state_id),
+        store=store,
     )
     return {"subject": rendered_subject, "body": rendered_body}
 
@@ -1255,6 +1256,7 @@ async def send_test_judge_signup_email(
         judge_name=admin.get("name") or "Alex Judge",
         judge_email=recipient,
         slots=_sample_judge_slots(store, target_state_id),
+        store=store,
     )
     delivered = send_mail(recipient, rendered_subject, rendered_body, store=store)
     return {
@@ -1444,6 +1446,32 @@ class ModulesUpdateIn(BaseModel):
     examCenter: Optional[bool] = None
 
 
+class BaseUrlIn(BaseModel):
+    url: str = Field(..., max_length=500)
+
+
+@router.get("/base-url", response_model=Dict[str, Any])
+async def get_app_base_url(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return the public base URL used in emails (admin-configured, env fallback)."""
+    store: JsonStore = request.app.state.store
+    return {"url": store.get_app_base_url()}
+
+
+@router.put("/base-url", response_model=Dict[str, Any])
+async def put_app_base_url(
+    request: Request,
+    body: BaseUrlIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Update the public base URL used in emails; an empty value resets to the env default."""
+    store: JsonStore = request.app.state.store
+    payload = store.save_app_base_url(body.url, updated_by=admin.get("email") or "admin")
+    return {"url": store.get_app_base_url(), "updatedAt": payload.get("updatedAt")}
+
+
 @router.get("/modules", response_model=Dict[str, bool])
 async def get_feature_modules(
     request: Request,
@@ -1468,3 +1496,80 @@ async def put_feature_modules(
         raise HTTPException(400, "No module toggles provided")
     payload = store.save_modules_config(updates, updated_by=admin.get("email") or "admin")
     return {key: bool(payload.get(key, False)) for key in JsonStore.MODULE_KEYS}
+
+
+# ── Event Portal & Timed Document Release ───────────────────────────────────
+
+class PortalConfigPutIn(BaseModel):
+    releaseAt: str = Field(default="", max_length=64)
+    accessPassword: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.get("/portal-config", response_model=Dict[str, Any])
+async def get_portal_config(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return the public event portal configuration (release time; password only as a flag)."""
+    store: JsonStore = request.app.state.store
+    cfg = store.get_portal_config()
+    return {
+        "releaseAt": cfg.get("releaseAt", ""),
+        "hasPassword": bool(cfg.get("accessPasswordHash")),
+        "updatedAt": cfg.get("updatedAt"),
+    }
+
+
+@router.put("/portal-config", response_model=Dict[str, Any])
+async def put_portal_config(
+    request: Request,
+    body: PortalConfigPutIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Update the portal release time and optionally set a new access password."""
+    store: JsonStore = request.app.state.store
+    updates: Dict[str, Any] = {"releaseAt": (body.releaseAt or "").strip()}
+    if body.accessPassword is not None:
+        password = body.accessPassword
+        updates["accessPasswordHash"] = hash_password(password) if password else ""
+    payload = store.save_portal_config(updates, updated_by=admin.get("email") or "admin")
+    return {
+        "releaseAt": payload.get("releaseAt", ""),
+        "hasPassword": bool(payload.get("accessPasswordHash")),
+        "updatedAt": payload.get("updatedAt"),
+    }
+
+
+# ── External Links (JudgePro) ───────────────────────────────────────────────
+
+public_router = APIRouter(prefix="/api/public", tags=["public"])
+
+
+class LinksPutIn(BaseModel):
+    judgeProUrl: str = Field(default="", max_length=500)
+
+
+@public_router.get("/links", response_model=Dict[str, Any])
+async def get_public_links(request: Request):
+    """Return the public external-links config (JudgePro URL for the top navbar)."""
+    store: JsonStore = request.app.state.store
+    cfg = store.get_links_config()
+    return {"judgeProUrl": cfg.get("judgeProUrl", "")}
+
+
+@router.put("/links", response_model=Dict[str, Any])
+async def put_links(
+    request: Request,
+    body: LinksPutIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Update the external links config; an empty judgeProUrl hides the navbar link."""
+    store: JsonStore = request.app.state.store
+    payload = store.save_links_config(
+        {"judgeProUrl": (body.judgeProUrl or "").strip()},
+        updated_by=admin.get("email") or "admin",
+    )
+    return {
+        "judgeProUrl": payload.get("judgeProUrl", ""),
+        "updatedAt": payload.get("updatedAt"),
+    }

@@ -705,6 +705,28 @@ class JsonStore:
                 cleared = True
             return cleared
 
+    # ── App Settings (public base URL used in emails) ─────────────────────
+
+    def get_app_base_url(self) -> str:
+        """Return the admin-configured public base URL for email links, falling back to env settings."""
+        saved = self._read_json(self.data_dir / "app_config.json", {})
+        if isinstance(saved, dict):
+            url = str(saved.get("appBaseUrl") or "").strip()
+            if url:
+                return url
+        return str(get_settings().app_base_url or "").strip()
+
+    def save_app_base_url(self, url: str, updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist the public base URL used in emails; an empty value resets to the env default."""
+        with self.transaction():
+            payload = {
+                "appBaseUrl": str(url or "").strip().rstrip("/"),
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            self._write_json(self.data_dir / "app_config.json", payload)
+            return payload
+
     # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────
 
     def _sync_legacy_template_from_rule(self, rule: Dict[str, Any]) -> None:
@@ -1067,6 +1089,21 @@ class JsonStore:
         docs = self._read_json(self._session_docs_path(session_id), [])
         return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
 
+    def list_all_documents(self) -> List[Dict[str, Any]]:
+        """List metadata entries for every document across event and session repositories."""
+        docs: List[Dict[str, Any]] = []
+        for folder in ("documents/events", "documents/sessions"):
+            for meta_file in (self.data_dir / folder).glob("*.json"):
+                docs.extend(self._read_json(meta_file, []))
+        return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
+
+    def list_documents_by_repo(self, repo: str) -> List[Dict[str, Any]]:
+        """List metadata entries tagged for one document repository (e.g. 'SEARCH_EVENTS').
+
+        Legacy records without a repo tag default to 'GENERAL'.
+        """
+        return [d for d in self.list_all_documents() if (d.get("repo") or "GENERAL") == repo]
+
     def get_document(self, doc_id: int) -> Optional[Dict[str, Any]]:
         """Locate a document metadata entry by ID across event and session repositories."""
         for folder in ("documents/events", "documents/sessions"):
@@ -1082,6 +1119,8 @@ class JsonStore:
         with self.transaction():
             if not doc.get("id"):
                 doc["id"] = self.next_id("document")
+            doc.setdefault("visibility", "PUBLIC")
+            doc.setdefault("repo", "GENERAL")
             doc_id = int(doc["id"])
             if raw_bytes is not None:
                 self._write_encrypted_blob(self._doc_blob_path(doc_id), raw_bytes)
@@ -1152,6 +1191,68 @@ class JsonStore:
             payload["updatedAt"] = utc_now_iso()
             payload["updatedBy"] = updated_by
             self._write_json(self.data_dir / "modules_config.json", payload)
+            return payload
+
+    # ── Event Portal & Timed Document Release Config ───────────────────────
+
+    def _default_portal_config(self) -> Dict[str, Any]:
+        """Public event portal gates protected documents behind a release time and password."""
+        return {
+            "releaseAt": "",
+            "accessPasswordHash": "",
+            "updatedAt": None,
+            "updatedBy": None,
+        }
+
+    def get_portal_config(self) -> Dict[str, Any]:
+        """Return the persisted portal configuration (password stored only as a hash)."""
+        defaults = self._default_portal_config()
+        saved = self._read_json(self.data_dir / "portal_config.json", {})
+        if not isinstance(saved, dict):
+            return {**defaults, "updatedAt": None, "updatedBy": None}
+        cfg = {
+            "releaseAt": str(saved.get("releaseAt") or ""),
+            "accessPasswordHash": str(saved.get("accessPasswordHash") or ""),
+        }
+        cfg["updatedAt"] = saved.get("updatedAt")
+        cfg["updatedBy"] = saved.get("updatedBy")
+        return cfg
+
+    def save_portal_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist the portal release time and/or hashed access password."""
+        with self.transaction():
+            current = self.get_portal_config()
+            payload = {
+                "releaseAt": str(cfg.get("releaseAt", current["releaseAt"]) or ""),
+                "accessPasswordHash": str(cfg.get("accessPasswordHash", current["accessPasswordHash"]) or ""),
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            self._write_json(self.data_dir / "portal_config.json", payload)
+            return payload
+
+    # ── External Links Config (JudgePro navbar link) ────────────────────────
+
+    def get_links_config(self) -> Dict[str, Any]:
+        """Return the persisted external links config (JudgePro URL shown in the top navbar)."""
+        saved = self._read_json(self.data_dir / "links_config.json", {})
+        if not isinstance(saved, dict):
+            return {"judgeProUrl": "", "updatedAt": None, "updatedBy": None}
+        return {
+            "judgeProUrl": str(saved.get("judgeProUrl") or "").strip(),
+            "updatedAt": saved.get("updatedAt"),
+            "updatedBy": saved.get("updatedBy"),
+        }
+
+    def save_links_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist external links config; an empty judgeProUrl removes the navbar link."""
+        with self.transaction():
+            payload = {
+                "judgeProUrl": str(cfg.get("judgeProUrl", "") or "").strip(),
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            self._write_json(self.data_dir / "links_config.json", payload)
             return payload
 
     # ── Chapters / Members / Registrations (Phase 1 feature modules) ───────

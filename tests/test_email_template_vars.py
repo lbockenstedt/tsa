@@ -14,6 +14,7 @@ from tsa.services.notifications import (
     _build_mime_message,
     _safe_render,
     ensure_html_body,
+    format_readable_dt,
     looks_like_html,
     render_judge_signup_email,
     render_schedule_table_html,
@@ -68,8 +69,8 @@ def test_judge_signup_template_vars() -> None:
     assert "Room 204" in body
     assert "Room 102" in body
     assert "Apr 15, 2027" in body
-    assert "09:00 - 11:30" in body
-    assert "13:00 - 15:00" in body
+    assert "9:00 AM - 11:30 AM" in body
+    assert "1:00 PM - 3:00 PM" in body
 
 
 def test_render_judge_signup_email_keeps_legacy_single_brace_vars() -> None:
@@ -100,6 +101,17 @@ def test_render_email_rule_supports_new_vars() -> None:
     assert "<table" in body
     assert "<th>Day</th>" in body
     assert "Room 204" in body
+
+
+# ── Readable datetime formatting ────────────────────────────────────────────
+
+def test_format_readable_dt() -> None:
+    assert format_readable_dt("2027-04-15T09:00:00Z") == "Thu, Apr 15, 2027 9:00 AM"
+    assert format_readable_dt("2027-04-16T13:00:00Z") == "Fri, Apr 16, 2027 1:00 PM"
+    assert format_readable_dt("2027-12-31T00:00:00Z") == "Fri, Dec 31, 2027 12:00 AM"
+    # Unparseable / missing input falls back to the original string
+    assert format_readable_dt("not a date") == "not a date"
+    assert format_readable_dt("") == ""
 
 
 # ── Schedule table rendering ────────────────────────────────────────────────

@@ -1,7 +1,19 @@
-import { apiGet, apiPost, apiPatch, apiPut, apiDelete, esc } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiPut, apiDelete, esc, toIsoLocal } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleDataCard } from '../sample_panel.js';
 import { renderEmailServicesCard } from './admin_email_docs.js';
+
+/**
+ * Convert an ISO-8601 timestamp to a `<input type="datetime-local">` value.
+ * Returns '' for empty/unparseable input.
+ */
+function toLocalInputValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export async function renderAdminStates(container, { user }) {
   if (!user.isSuperAdmin) {
@@ -394,7 +406,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     return;
   }
 
-  const [updateStatus, vaultConfig, tlsStatus, entraConfig, chatConfig, modulesConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra'), apiGet('/admin/chat'), apiGet('/admin/modules')]);
+  const [updateStatus, vaultConfig, tlsStatus, entraConfig, chatConfig, modulesConfig, baseUrlConfig, portalConfig, linksConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra'), apiGet('/admin/chat'), apiGet('/admin/modules'), apiGet('/admin/base-url'), apiGet('/admin/portal-config'), apiGet('/public/links')]);
   const retentionHours = Number(chatConfig.retentionHours ?? 168);
   container.innerHTML = `
     <h2>Admin System</h2>
@@ -458,6 +470,23 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
           <div class="kv-item"><strong>Watchdog Active:</strong> ${updateStatus.watchdogActive ? 'Yes' : 'No'}</div>
         </div>
         <p id="update-feedback"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Public Base URL</h3>
+        </div>
+        <p class="subtle" style="margin-top:0;">Base URL used in email links (e.g. judge signup confirmations). Leave blank to fall back to the <code>APP_BASE_URL</code> environment setting.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div class="span-full">
+            <label for="base-url">Public Base URL:</label>
+            <input type="url" id="base-url" name="baseUrl" value="${esc(baseUrlConfig.url || '')}" placeholder="https://tsa.example.org">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-base-url">Save</button>
+        </div>
+        <p id="base-url-feedback"></p>
       </div>
 
       <div class="card">
@@ -612,6 +641,46 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <p id="modules-feedback"></p>
       </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Portal &amp; Timed Document Release</h3>
+          <span class="badge ${portalConfig.releaseAt || portalConfig.hasPassword ? 'ok' : ''}">${portalConfig.releaseAt || portalConfig.hasPassword ? 'Configured' : 'Not Configured'}</span>
+        </div>
+        <p class="subtle" style="margin-top:0;">The public <a href="#/portal">Event Portal</a> lists published events &amp; times and gates its Protected Documents behind a release time and access password. Leave the release time blank to allow unlocking as soon as the correct password is entered.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div>
+            <label for="portal-release-at">Document Release Time:</label>
+            <input type="datetime-local" id="portal-release-at" name="releaseAt" value="${esc(toLocalInputValue(portalConfig.releaseAt))}">
+          </div>
+          <div>
+            <label for="portal-access-password">Access Password:</label>
+            <input type="password" id="portal-access-password" name="accessPassword" placeholder="${portalConfig.hasPassword ? '•••••••• (saved — leave blank to keep)' : 'Portal access password'}" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-portal">Save</button>
+        </div>
+        <p id="portal-config-feedback"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>JudgePro External Link</h3>
+          <span class="badge ${linksConfig.judgeProUrl ? 'ok' : ''}">${linksConfig.judgeProUrl ? 'Configured' : 'Not Configured'}</span>
+        </div>
+        <p class="subtle" style="margin-top:0;">When set, a <strong>JudgePro</strong> link opens in a new tab right after My Signups in the top navbar. Leave blank to hide it.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          <div class="span-full">
+            <label for="judgepro-url">JudgePro URL:</label>
+            <input type="url" id="judgepro-url" name="judgeProUrl" placeholder="https://judgepro.example.com" value="${esc(linksConfig.judgeProUrl || '')}">
+          </div>
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-judgepro">Save</button>
+        </div>
+        <p id="judgepro-feedback"></p>
+      </div>
     </div>
     <div id="email-services-host"></div>
     <div id="sample-data-host"></div>
@@ -738,6 +807,16 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     } catch (error) {
       fb.innerText = `Update failed: ${error.message}`;
       btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-save-base-url').addEventListener('click', async () => {
+    const fb = document.getElementById('base-url-feedback');
+    try {
+      const res = await apiPut('/admin/base-url', { url: document.getElementById('base-url').value.trim() });
+      fb.innerText = res.url ? `Saved — email links will use ${res.url}` : 'Saved — email links will use the env default.';
+    } catch (err) {
+      fb.innerText = err?.message || 'Save failed.';
     }
   });
 
@@ -929,6 +1008,50 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
       if (badge) {
         badge.className = `badge ${enabled.length ? 'ok' : ''}`;
         badge.textContent = enabled.length ? 'Modules Enabled' : 'All Off';
+      }
+    } catch (error) {
+      fb.innerText = `Save failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-save-portal').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-portal');
+    const fb = document.getElementById('portal-config-feedback');
+    const releaseInput = document.getElementById('portal-release-at').value;
+    const password = document.getElementById('portal-access-password').value;
+    const body = { releaseAt: releaseInput ? toIsoLocal(releaseInput) : '' };
+    if (password) body.accessPassword = password;
+    btn.disabled = true;
+    fb.innerText = 'Saving portal config...';
+    try {
+      const res = await apiPut('/admin/portal-config', body);
+      fb.innerText = 'Portal config saved.' + (res.releaseAt ? ` Documents release at ${res.releaseAt}.` : ' No release time set — password-only unlock.') + (res.hasPassword ? ' Access password saved.' : '');
+      const badge = btn.closest('.card')?.querySelector('.badge');
+      if (badge) {
+        badge.className = 'badge ok';
+        badge.textContent = 'Configured';
+      }
+      document.getElementById('portal-access-password').value = '';
+    } catch (error) {
+      fb.innerText = `Save failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-save-judgepro').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-judgepro');
+    const fb = document.getElementById('judgepro-feedback');
+    const url = document.getElementById('judgepro-url').value.trim();
+    btn.disabled = true;
+    fb.innerText = 'Saving JudgePro link...';
+    try {
+      const res = await apiPut('/admin/links', { judgeProUrl: url });
+      fb.innerText = res.judgeProUrl ? `Saved — the JudgePro link will appear in the top navbar.` : 'Saved — the JudgePro link is hidden.';
+      const badge = btn.closest('.card')?.querySelector('.badge');
+      if (badge) {
+        badge.className = res.judgeProUrl ? 'badge ok' : 'badge';
+        badge.textContent = res.judgeProUrl ? 'Configured' : 'Not Configured';
       }
     } catch (error) {
       fb.innerText = `Save failed: ${error.message}`;

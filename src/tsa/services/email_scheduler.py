@@ -11,6 +11,7 @@ from tsa.services import notifications as _notifications
 from tsa.services.notifications import (
     _safe_render,
     _unique_nonempty,
+    format_readable_dt,
     format_slots_summary,
     is_smtp_configured,
     render_schedule_table_html,
@@ -97,10 +98,16 @@ def render_email_rule(
     body_tpl: str,
     context: dict[str, Any],
     portal_url: Optional[str] = None,
+    store: Optional[JsonStore] = None,
 ) -> tuple[str, str]:
     """Render an email rule's subject and plain-text body with safe placeholder substitution."""
     cfg = get_settings()
-    base_url = (portal_url or cfg.app_base_url or "").strip()
+    base_url = (
+        portal_url
+        or (store.get_app_base_url() if store is not None else "")
+        or cfg.app_base_url
+        or ""
+    ).strip()
 
     event = context.get("event") or {}
     session = context.get("session") or {}
@@ -119,7 +126,7 @@ def render_email_rule(
     state_names = _unique_nonempty([context.get("stateName"), *[s.get("stateName") for s in slots]])
     slot_times = _unique_nonempty(
         [
-            f"{s.get('startsAt', '')} to {s.get('endsAt', '')}".strip()
+            f"{format_readable_dt(s.get('startsAt') or '')} to {format_readable_dt(s.get('endsAt') or '')}".strip()
             for s in slots
             if s.get("startsAt") or s.get("endsAt")
         ]
@@ -136,8 +143,8 @@ def render_email_rule(
         "event_description": str(event.get("description") or ""),
         "event_details": str(event.get("details") or ""),
         "event_location": str(event.get("location") or ""),
-        "event_starts_at": str(event.get("startsAt") or ""),
-        "event_ends_at": str(event.get("endsAt") or ""),
+        "event_starts_at": format_readable_dt(event.get("startsAt") or ""),
+        "event_ends_at": format_readable_dt(event.get("endsAt") or ""),
         "state_name": ", ".join(state_names) if state_names else "",
         "session_name": ", ".join(session_names) if session_names else "TSA Session",
         "session_description": " | ".join(session_descs),
@@ -409,6 +416,7 @@ def process_due_email_rules(
                         "stateName": state_name,
                         "slots": rec.get("slots", []),
                     },
+                    store=store,
                 )
                 entry = _send_and_record(store, rule, rec, ev, subject, body, dedupe_key, attachments=rule_attachments)
                 deliveries.append(entry)
@@ -478,6 +486,7 @@ def dispatch_signup_email_rules(
                 rule.get("subject", ""),
                 rule.get("body", ""),
                 {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": norm_role},
+                store=store,
             )
             dedupe_key = f"signup:{rule['id']}:event:{ev_id}:to:{rec['email'].lower()}:{utc_now_iso()}"
             recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key, attachments=rule_attachments))
@@ -503,6 +512,7 @@ def dispatch_signup_email_rules(
                     rule.get("subject", ""),
                     rule.get("body", ""),
                     {**base_ctx, "recipientName": rec["name"], "recipientEmail": rec["email"], "recipientRole": "ADMIN"},
+                    store=store,
                 )
                 dedupe_key = f"signup:{rule['id']}:event:{ev_id}:admin:{adm_key}:{utc_now_iso()}"
                 recorded.append(_send_and_record(store, rule, rec, event, subject, body, dedupe_key, attachments=rule_attachments))
@@ -555,7 +565,7 @@ def dispatch_judge_signup_confirmation(
         "signupUserEmail": email,
         "signupRole": "JUDGE",
     }
-    subject, body = render_email_rule(active_rule.get("subject", ""), active_rule.get("body", ""), ctx)
+    subject, body = render_email_rule(active_rule.get("subject", ""), active_rule.get("body", ""), ctx, store=store)
     rec = {
         "email": email,
         "name": name,

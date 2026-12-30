@@ -440,7 +440,7 @@ async def preview_email_rule(
     store: JsonStore = request.app.state.store
     target_state_id = body.stateId if is_super_admin(admin) else admin.get("stateId")
     ctx = _sample_context(store, admin, body.eventId, target_state_id, body.recipientRole)
-    subject, rendered_body = render_email_rule(body.subject, body.body, ctx)
+    subject, rendered_body = render_email_rule(body.subject, body.body, ctx, store=store)
     return {"subject": subject, "body": rendered_body}
 
 
@@ -466,7 +466,7 @@ async def send_test_email_rule(
     roles = rule.get("recipientRoles") or ["JUDGE"]
     ctx = _sample_context(store, admin, ev_id, rule.get("stateId"), roles[0])
     ctx["recipientEmail"] = to_email
-    subject, rendered_body = render_email_rule(rule.get("subject", ""), rule.get("body", ""), ctx)
+    subject, rendered_body = render_email_rule(rule.get("subject", ""), rule.get("body", ""), ctx, store=store)
     attachments = load_rule_attachments(store, rule)
     if attachments:
         delivered = send_mail(to_email, subject, rendered_body, store=store, attachments=attachments)

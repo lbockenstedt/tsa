@@ -137,13 +137,14 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   const selectedSlots = new Map();
 
   // --- Fetch data (public endpoints when logged out) ---
-  let events, allSignups, assignments, myDocRepo;
+  let events, allSignups, assignments, myDocRepo, searchEventDocs;
   if (isAuthed) {
-    [events, allSignups, assignments, myDocRepo] = await Promise.all([
+    [events, allSignups, assignments, myDocRepo, searchEventDocs] = await Promise.all([
       apiGet('/events'),
       apiGet('/sessions/me/signups'),
       apiGet('/sessions/me/assignments'),
       apiGet('/documents/my').catch(() => ({ conferences: [] })),
+      apiGet('/documents/search-events').catch(() => ({ documents: [] })),
     ]);
   } else {
     const eventsUrl = orgToken ? '/events/public?orgToken=' + encodeURIComponent(orgToken) : '/events/public';
@@ -151,12 +152,21 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     allSignups = [];
     assignments = { asJudge: [] };
     myDocRepo = { conferences: [] };
+    searchEventDocs = await apiGet('/documents/search-events').catch(() => ({ documents: [] }));
   }
   const judgeSignups = allSignups.filter(s => s.role === 'JUDGE');
   const judgeAssignments = assignments.asJudge || [];
 
-  // --- Section 1: Find & Sign Up to Judge an Event ---
+  // --- Section 0: Search Events page documents (public repository) ---
   let html = '';
+  const searchEventDocList = (searchEventDocs && searchEventDocs.documents) || [];
+  if (searchEventDocList.length) {
+    html += '<div class="card"><h2>Documents</h2>';
+    html += renderDocItemsHtml(searchEventDocList, { emptyText: 'No documents posted for this page yet.' });
+    html += '</div>';
+  }
+
+  // --- Section 1: Find & Sign Up to Judge an Event ---
   html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
   if (orgInfo) {
     html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing events available for this organization.</div>`;

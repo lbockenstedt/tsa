@@ -22,7 +22,7 @@ export function renderDocItemsHtml(docs, { canDelete = false, emptyText = 'No do
   if (!docs || !docs.length) {
     return `<p class="muted">${esc(emptyText)}</p>`;
   }
-  return '<div class="doc-item-list">' + docs.map(doc => {
+  return '<div class="doc-item-list" style="display:flex;flex-direction:column;gap:0.5rem;overflow-x:auto;">' + docs.map(doc => {
     const isFile = doc.kind === 'FILE';
     const extUrl = !isFile ? safeExternalUrl(doc.url) : '';
     const actionBtn = isFile
@@ -36,16 +36,20 @@ export function renderDocItemsHtml(docs, { canDelete = false, emptyText = 'No do
       doc.sizeBytes ? formatBytes(doc.sizeBytes) : '',
       doc.createdAt ? fmtDate(doc.createdAt) : '',
     ].filter(Boolean);
+    const isPrivate = doc.visibility === 'JUDGE_SIGNED_UP';
+    const visBadge = isPrivate
+      ? '<span class="badge" title="Only signed-up judges can view this document">Private</span>'
+      : '<span class="badge" title="Visible to anyone">Public</span>';
     return `
-      <div class="doc-item-row">
-        <div class="doc-item-info">
-          <strong>${esc(doc.title)}</strong>
+      <div class="doc-item-row" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;">
+        <div class="doc-item-info" style="flex:1 1 260px;min-width:0;overflow-wrap:anywhere;">
+          <strong>${esc(doc.title)}</strong> ${visBadge}
           ${doc.description ? `<div class="doc-desc">${esc(doc.description)}</div>` : ''}
           <div class="doc-meta">${esc(metaParts.join(' · '))}</div>
         </div>
-        <div class="doc-item-actions">
+        <div class="doc-item-actions" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:0.5rem;margin-left:auto;">
           ${actionBtn}
-          ${canDelete ? `<button type="button" class="danger btn-small" data-delete-doc="${esc(String(doc.id))}">Delete</button>` : ''}
+          ${canDelete ? `<button type="button" class="btn btn-small danger" data-delete-doc="${esc(String(doc.id))}">Delete</button>` : ''}
         </div>
       </div>
     `;
@@ -78,32 +82,46 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
   return `
     <form class="doc-add-form" data-doc-form="${k}">
       <div class="doc-form-heading"><strong>${esc(heading)}</strong></div>
-      <div class="doc-form-grid">
-        <div>
+      <div class="doc-form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0.75rem;align-items:end;">
+        <div style="min-width:0;">
           <label>Type</label>
-          <select name="kind" data-doc-kind="${k}">
+          <select name="kind" data-doc-kind="${k}" style="width:100%;box-sizing:border-box;">
             <option value="FILE">Upload File (PDF, Doc, Sheet, Image, Zip)</option>
             <option value="LINK">External URL Link (https://...)</option>
           </select>
         </div>
-        <div>
+        <div style="min-width:0;">
           <label>Title</label>
-          <input type="text" name="title" placeholder="e.g. Judge Rubric / Rulebook" required maxlength="200">
+          <input type="text" name="title" placeholder="e.g. Judge Rubric / Rulebook" required maxlength="200" style="width:100%;box-sizing:border-box;">
         </div>
-        <div>
+        <div style="min-width:0;">
           <label>Description (optional)</label>
-          <input type="text" name="description" placeholder="Brief note for judges" maxlength="500">
+          <input type="text" name="description" placeholder="Brief note for judges" maxlength="500" style="width:100%;box-sizing:border-box;">
         </div>
-        <div data-doc-file-wrap="${k}">
+        <div style="min-width:0;">
+          <label>Visibility</label>
+          <select name="visibility" style="width:100%;box-sizing:border-box;">
+            <option value="PUBLIC">Public (Anyone)</option>
+            <option value="JUDGE_SIGNED_UP">Private (Signed-up Judges Only)</option>
+          </select>
+        </div>
+        <div style="min-width:0;">
+          <label>Repository</label>
+          <select name="repo" style="width:100%;box-sizing:border-box;">
+            <option value="GENERAL">General / Judge Documents</option>
+            <option value="SEARCH_EVENTS">Search Events Page</option>
+          </select>
+        </div>
+        <div data-doc-file-wrap="${k}" style="min-width:0;">
           <label>File (max 10 MB, stored encrypted)</label>
-          <input type="file" name="file">
+          <input type="file" name="file" style="width:100%;box-sizing:border-box;">
         </div>
-        <div data-doc-url-wrap="${k}" style="display:none;">
+        <div data-doc-url-wrap="${k}" style="display:none;min-width:0;">
           <label>URL (https://...)</label>
-          <input type="url" name="url" placeholder="https://example.org/rubric.pdf" maxlength="2000">
+          <input type="url" name="url" placeholder="https://example.org/rubric.pdf" maxlength="2000" style="width:100%;box-sizing:border-box;">
         </div>
       </div>
-      <div class="doc-form-actions">
+      <div class="doc-form-actions" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:0.75rem;margin-top:0.75rem;">
         <button type="submit" class="btn btn-small">Add to Repository</button>
         <span class="doc-form-msg" data-doc-msg="${k}"></span>
       </div>
@@ -132,6 +150,8 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
     const kind = String(fd.get('kind') || 'FILE');
     const title = String(fd.get('title') || '').trim();
     const description = String(fd.get('description') || '').trim();
+    const visibility = fd.get('visibility') === 'JUDGE_SIGNED_UP' ? 'JUDGE_SIGNED_UP' : 'PUBLIC';
+    const repo = fd.get('repo') === 'SEARCH_EVENTS' ? 'SEARCH_EVENTS' : 'GENERAL';
     if (!title) {
       msgEl.textContent = 'Title is required.';
       return;
@@ -151,6 +171,8 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
           kind: 'FILE',
           title,
           description,
+          visibility,
+          repo,
           fileName: file.name,
           contentType: file.type || 'application/octet-stream',
           contentBase64,
@@ -164,6 +186,8 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
           kind: 'LINK',
           title,
           description,
+          visibility,
+          repo,
           url,
         });
       }
@@ -654,13 +678,13 @@ export async function renderAdminDocuments(container, { user, initialEventId = '
       <div class="section-header-row">
         <div>
           <h2>Event Document Repository</h2>
-          <p class="subtle" style="margin:0;">Documents added here are encrypted at rest and visible only to logged-in judges signed up for the corresponding event.</p>
+          <p class="subtle" style="margin:0;">Documents added here are encrypted at rest. Public documents are visible to anyone; Private documents are visible only to logged-in judges signed up for the corresponding event.</p>
         </div>
       </div>
-      <div class="card form-grid">
-        <div>
+      <div class="card form-grid" style="gap:0.75rem;">
+        <div style="min-width:0;">
           <label for="doc-event-select">Conference / Event</label>
-          <select id="doc-event-select">
+          <select id="doc-event-select" style="width:100%;box-sizing:border-box;">
             ${events.map(e => `<option value="${e.id}" ${String(e.id) === String(ev.id) ? 'selected' : ''}>${esc(e.name)} (${esc(e.level)} · ${esc(e.stateName || '')})</option>`).join('')}
           </select>
         </div>
@@ -668,7 +692,7 @@ export async function renderAdminDocuments(container, { user, initialEventId = '
 
       <div class="card doc-repo-card">
         <h3>Conference-Level Documents — ${esc(ev.name)}</h3>
-        <p class="muted">Available to any logged-in judge signed up for at least one session in this conference.</p>
+        <p class="muted">Public documents are available to anyone; Private documents to any logged-in judge signed up for at least one session in this conference.</p>
         ${renderDocItemsHtml(evRepo.documents, { canDelete: true, emptyText: 'No conference-level documents yet.' })}
         ${renderAddDocFormHtml('event-' + ev.id, 'Add Conference Document or Link')}
       </div>
@@ -680,7 +704,7 @@ export async function renderAdminDocuments(container, { user, initialEventId = '
         return `
           <div class="card doc-repo-card">
             <h4>${esc(sess.name)} <span class="badge">${esc(sess.sessionType)}</span></h4>
-            <p class="muted">Available only to logged-in judges signed up specifically for ${esc(sess.name)}.</p>
+            <p class="muted">Public documents are available to anyone; Private documents only to logged-in judges signed up specifically for ${esc(sess.name)}.</p>
             ${renderDocItemsHtml(repo.sessionDocuments, { canDelete: true, emptyText: 'No documents for this individual event yet.' })}
             ${renderAddDocFormHtml('session-' + sess.id, 'Add Document or Link to ' + sess.name)}
           </div>

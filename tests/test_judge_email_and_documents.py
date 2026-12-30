@@ -346,6 +346,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
             "kind": "FILE",
             "title": "General Judge Handbook",
             "description": "Orientation guide",
+            "visibility": "JUDGE_SIGNED_UP",
             "fileName": "handbook.pdf",
             "contentType": "application/pdf",
             "contentBase64": base64.b64encode(secret_pdf_bytes).decode("ascii"),
@@ -367,6 +368,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
         json={
             "kind": "LINK",
             "title": "Conference Schedule Portal",
+            "visibility": "JUDGE_SIGNED_UP",
             "url": "https://example.org/ks-schedule",
         },
     )
@@ -377,6 +379,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
         json={
             "kind": "FILE",
             "title": "Software Dev Rubric",
+            "visibility": "JUDGE_SIGNED_UP",
             "fileName": "software_rubric.txt",
             "contentType": "text/plain",
             "contentBase64": base64.b64encode(b"Software Rubric Criteria v1").decode("ascii"),
@@ -390,6 +393,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
         json={
             "kind": "FILE",
             "title": "Cybersecurity Answer Key",
+            "visibility": "JUDGE_SIGNED_UP",
             "fileName": "cyber_key.txt",
             "contentType": "text/plain",
             "contentBase64": base64.b64encode(b"Cyber Answer Key Secret").decode("ascii"),

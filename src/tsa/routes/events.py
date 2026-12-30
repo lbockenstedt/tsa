@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access
+from tsa.services.notifications import format_csv_dt, normalize_dt_iso
 from tsa.store import JsonStore, utc_now_iso
 from tsa.utils.csv_export import to_csv
 
@@ -238,8 +239,8 @@ async def export_events_csv(
             event.get("description", ""),
             event.get("details", ""),
             event.get("location", ""),
-            event.get("startsAt", ""),
-            event.get("endsAt", ""),
+            format_csv_dt(event.get("startsAt", "")),
+            format_csv_dt(event.get("endsAt", "")),
             event.get("category") or "PUBLIC",
             event.get("stateId"),
             judge_slots,
@@ -247,8 +248,8 @@ async def export_events_csv(
             first_session.get("sessionType", ""),
             first_session.get("participationMode", ""),
             first_slot.get("room", ""),
-            first_slot.get("startsAt", ""),
-            first_slot.get("endsAt", ""),
+            format_csv_dt(first_slot.get("startsAt", "")),
+            format_csv_dt(first_slot.get("endsAt", "")),
             first_slot.get("capacity", ""),
         ])
 
@@ -273,7 +274,10 @@ async def import_events_csv(
     created. Blank `level` defaults to "STATE" and blank `category` to
     "PUBLIC". `stateId` comes from the row if present, else the query param,
     else the caller's state. Row numbers in `errors` are 1-based CSV line
-    numbers (the header line is row 1).
+    numbers (the header line is row 1). Datetime cells (`startsAt`, `endsAt`,
+    `slotStartsAt`, `slotEndsAt`) accept ISO-8601 or human-readable formats
+    (e.g. "2027-04-15 09:00", "Apr 15, 2027 9:00 AM") and are normalized to
+    ISO-8601 on save; a non-blank unparseable value rejects the row.
 
     The optional session/slot columns (`sessionTitle`, `sessionType`,
     `participationMode`, `room`, `slotStartsAt`, `slotEndsAt`,
@@ -332,6 +336,31 @@ async def import_events_csv(
             errors.append({"row": line_no, "error": "name is required"})
             continue
 
+        # Datetime cells accept ISO-8601 or human-readable formats and are
+        # normalized to ISO-8601 on save; a non-blank unparseable value
+        # rejects the row with a per-field error
+        normalized_dts: Dict[str, str] = {}
+        invalid_dt_field: Optional[str] = None
+        for field in ("startsAt", "endsAt", "slotStartsAt", "slotEndsAt"):
+            raw_value = (row.get(field) or "").strip()
+            if not raw_value:
+                normalized_dts[field] = ""
+                continue
+            normalized = normalize_dt_iso(raw_value)
+            if normalized is None:
+                invalid_dt_field = field
+                break
+            normalized_dts[field] = normalized
+        if invalid_dt_field is not None:
+            errors.append({
+                "row": line_no,
+                "error": (
+                    f"{invalid_dt_field} must be a valid date/time (ISO-8601 or e.g. "
+                    "'2027-04-15 09:00', 'Apr 15, 2027 9:00 AM')"
+                ),
+            })
+            continue
+
         judge_slots: Optional[int] = None
         judge_slots_raw = (row.get("judgeSlots") or "").strip()
         if judge_slots_raw:
@@ -348,8 +377,8 @@ async def import_events_csv(
         session_type = (row.get("sessionType") or "").strip()
         participation_mode = (row.get("participationMode") or "").strip()
         room = (row.get("room") or "").strip()
-        slot_starts_at = (row.get("slotStartsAt") or "").strip()
-        slot_ends_at = (row.get("slotEndsAt") or "").strip()
+        slot_starts_at = normalized_dts["slotStartsAt"]
+        slot_ends_at = normalized_dts["slotEndsAt"]
         competitor_capacity_raw = (row.get("competitorCapacity") or "").strip()
 
         if session_type and session_type not in ("COMPETITION", "INTERVIEW"):
@@ -390,10 +419,13 @@ async def import_events_csv(
         if existing_event is not None:
             # Upsert path: apply only the fields the row actually provides
             updates: Dict[str, Any] = {}
-            for field in ("level", "location", "startsAt", "endsAt", "category"):
+            for field in ("level", "location", "category"):
                 val = (row.get(field) or "").strip()
                 if val:
                     updates[field] = val
+            for field in ("startsAt", "endsAt"):
+                if normalized_dts[field]:
+                    updates[field] = normalized_dts[field]
             for field in ("description", "details"):
                 val = row.get(field) or ""
                 if val.strip():
@@ -427,8 +459,8 @@ async def import_events_csv(
             "description": row.get("description") or "",
             "details": row.get("details") or "",
             "location": row.get("location") or "",
-            "startsAt": (row.get("startsAt") or "").strip(),
-            "endsAt": (row.get("endsAt") or "").strip(),
+            "startsAt": normalized_dts["startsAt"],
+            "endsAt": normalized_dts["endsAt"],
             "category": (row.get("category") or "").strip() or "PUBLIC"
         }
         try:

@@ -9,17 +9,24 @@ import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_e
 import { renderAdminChat } from './pages/admin_chat.js';
 import { renderMembership, renderRegistrations } from './pages/membership.js';
 import { renderRubricScore } from './pages/rubric_score.js';
+import { renderPortal } from './pages/portal.js';
 import { initChatWidget, destroyChatWidget } from './chat_widget.js';
 
 let currentUser = null;
 let pendingJudgeOpts = null;
 let moduleFlags = { membership: false, registration: false, cms: false, rubricScore: false, examCenter: false };
+let publicLinks = { judgeProUrl: '' };
 
 async function boot() {
   try {
     moduleFlags = { ...moduleFlags, ...(await apiGet('/modules/status')) };
   } catch (_) {
     // Keep the all-off defaults when the status endpoint is unavailable.
+  }
+  try {
+    publicLinks = { ...publicLinks, ...(await apiGet('/public/links')) };
+  } catch (_) {
+    // Keep the empty links when the endpoint is unavailable.
   }
   try {
     currentUser = await apiGet('/auth/me');
@@ -58,7 +65,7 @@ function render() {
   const app = document.getElementById('app');
   app.innerHTML = '';
 
-  if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge' && !path.startsWith('judge/org/')) {
+  if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge' && path !== 'portal' && !path.startsWith('judge/org/')) {
     navigate('login');
     return;
   }
@@ -81,6 +88,7 @@ function render() {
       <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
         <a href="#/judge">Search Events</a>
         <a href="#/mine">My Signups</a>
+        ${publicLinks.judgeProUrl ? `<a href="${esc(publicLinks.judgeProUrl)}" target="_blank" rel="noopener noreferrer">JudgePro</a>` : ''}
         ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
         ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
         ${moduleFlags.rubricScore ? '<a href="#/rubric-score">Digital Scoring</a>' : ''}
@@ -102,6 +110,7 @@ function render() {
     });
   } else {
     navbar.innerHTML = `
+      <a href="#/portal">Event Portal</a>
       <a href="#/judge">Judge Schedule</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
@@ -202,6 +211,9 @@ function render() {
       break;
     case 'rubric-score':
       run(() => renderRubricScore(mainView, { user: currentUser }));
+      break;
+    case 'portal':
+      run(() => renderPortal(mainView, { user: currentUser, navigate }));
       break;
     case 'judge': {
       const opts = pendingJudgeOpts || {};

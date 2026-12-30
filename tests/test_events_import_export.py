@@ -95,7 +95,7 @@ def test_export_events_csv_admin(client: TestClient):
     assert rows[0]["description"] == "Design contest"
     assert rows[0]["details"] == "Line one\nLine two"
     assert rows[0]["location"] == "Topeka"
-    assert rows[0]["startsAt"] == "2099-05-01T08:00:00Z"
+    assert rows[0]["startsAt"] == "2099-05-01 08:00"
     assert rows[0]["category"] == "PUBLIC"
     assert int(rows[0]["stateId"]) == ks_id
     assert rows[0]["judgeSlots"] == "7"
@@ -109,8 +109,8 @@ def test_export_events_csv_admin(client: TestClient):
     assert rows[0]["sessionType"] == "COMPETITION"
     assert rows[0]["participationMode"] == "BOTH"
     assert rows[0]["room"] == "Room A"
-    assert rows[0]["slotStartsAt"] == "2099-05-01T08:00:00Z"
-    assert rows[0]["slotEndsAt"] == "2099-05-01T12:00:00Z"
+    assert rows[0]["slotStartsAt"] == "2099-05-01 08:00"
+    assert rows[0]["slotEndsAt"] == "2099-05-01 12:00"
     assert rows[0]["competitorCapacity"] == "10"
     # An event without sessions exports blank session/slot columns
     assert rows[1]["sessionTitle"] == ""
@@ -270,6 +270,60 @@ def test_import_events_csv_non_admin(client: TestClient):
         files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 403
+
+
+def test_import_events_csv_human_readable_datetimes(client: TestClient):
+    login_as(client, "admin@tsa.local", "password")
+    ks_id = _create_state(client, "Kansas", "KS")
+
+    csv_text = _events_csv([{
+        "name": "Readable Event",
+        "stateId": str(ks_id),
+        # "%Y-%m-%d %H:%M" and "%m/%d/%Y %I:%M %p"
+        "startsAt": "2099-05-01 08:00",
+        "endsAt": "05/01/2099 05:00 PM",
+        # "%Y-%m-%d %I:%M %p" and "%b %d, %Y %I:%M %p" (comma auto-quoted)
+        "slotStartsAt": "2099-05-01 9:00 AM",
+        "slotEndsAt": "May 01, 2099 11:30 AM",
+        "room": "Room 1",
+    }])
+    response = client.post(
+        "/api/events/import",
+        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["created"] == 1
+    assert body["errors"] == []
+    event = body["events"][0]
+    # Human-readable cells are normalized to ISO-8601 (UTC) on save
+    assert event["startsAt"] == "2099-05-01T08:00:00Z"
+    assert event["endsAt"] == "2099-05-01T17:00:00Z"
+
+    sessions = client.get(f"/api/sessions?eventId={event['id']}").json()
+    assert len(sessions) == 1
+    slot = sessions[0]["timeSlots"][0]
+    assert slot["startsAt"] == "2099-05-01T09:00:00Z"
+    assert slot["endsAt"] == "2099-05-01T11:30:00Z"
+
+
+def test_import_events_csv_invalid_datetime_row(client: TestClient):
+    login_as(client, "admin@tsa.local", "password")
+    ks_id = _create_state(client, "Kansas", "KS")
+
+    csv_text = _events_csv([
+        {"name": "Bad Date", "stateId": str(ks_id), "startsAt": "somtime"},
+    ])
+    response = client.post(
+        "/api/events/import",
+        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["created"] == 0
+    assert len(body["errors"]) == 1
+    assert body["errors"][0]["row"] == 2
+    assert "startsAt" in body["errors"][0]["error"]
 
 
 # ── judgeCapacity editing on existing sessions ─────────────────────────────

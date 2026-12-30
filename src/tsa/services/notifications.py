@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime
+from datetime import datetime, timezone
 import email as email_stdlib
 from email.header import decode_header
 from email.message import EmailMessage
@@ -82,6 +82,78 @@ def _parse_slot_dt(raw: Any) -> datetime | None:
         return None
 
 
+def _format_readable_time(dt: datetime) -> str:
+    """Format a datetime's time portion as '9:00 AM' (12-hour, no leading zero)."""
+    hour12 = dt.hour % 12 or 12
+    meridiem = dt.strftime("%p")
+    return f"{hour12}:{dt.minute:02d} {meridiem}"
+
+
+def format_readable_dt(iso_str: str) -> str:
+    """Format an ISO-8601 timestamp as 'Thu, Apr 15, 2027 9:00 AM'.
+
+    The timestamp is rendered as stored (a trailing 'Z' means UTC; no
+    timezone conversion is applied). Unparseable input falls back to the
+    original stripped string so callers never lose data.
+    """
+    raw = str(iso_str or "").strip()
+    dt = _parse_slot_dt(raw)
+    if dt is None:
+        return raw
+    day = f"{dt.strftime('%a, %b')} {dt.day}, {dt.year}"
+    return f"{day} {_format_readable_time(dt)}"
+
+
+def format_csv_dt(iso_str: str) -> str:
+    """Format an ISO-8601 timestamp as 'YYYY-MM-DD HH:MM' for CSV export.
+
+    Unparseable input falls back to the original stripped string.
+    """
+    raw = str(iso_str or "").strip()
+    dt = _parse_slot_dt(raw)
+    if dt is None:
+        return raw
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+# Human-readable datetime formats accepted by CSV import (after ISO-8601)
+_IMPORT_DT_FORMATS = (
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%d %I:%M %p",
+    "%m/%d/%Y %I:%M %p",
+    "%b %d, %Y %I:%M %p",
+)
+
+
+def normalize_dt_iso(raw: str) -> Optional[str]:
+    """Normalize an ISO-8601 or human-readable timestamp to canonical ISO-8601.
+
+    Accepts ISO-8601 plus the human-readable formats 'YYYY-MM-DD HH:MM',
+    'YYYY-MM-DD HH:MM AM/PM', 'MM/DD/YYYY HH:MM AM/PM', and
+    'Mon DD, YYYY HH:MM AM/PM'. The result is always emitted as
+    'YYYY-MM-DDTHH:MM:SSZ': naive times are assumed UTC and UTC offsets are
+    converted. Returns None for empty or unparseable input.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    dt = _parse_slot_dt(text)
+    if dt is None:
+        for fmt in _IMPORT_DT_FORMATS:
+            try:
+                dt = datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+            break
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.isoformat().replace("+00:00", "Z")
+
+
 def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
     """Render an HTML <table> (Event, Room, Day, Time) of all sessions/slots a judge is signed up for."""
     if not slots:
@@ -96,7 +168,7 @@ def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
         ends_dt = _parse_slot_dt(ends_raw)
         day = starts_dt.strftime("%a, %b %d, %Y") if starts_dt is not None else (starts_raw or "TBD")
         if starts_dt is not None and ends_dt is not None:
-            time_label = f"{starts_dt:%H:%M} - {ends_dt:%H:%M}"
+            time_label = f"{_format_readable_time(starts_dt)} - {_format_readable_time(ends_dt)}"
         elif starts_raw or ends_raw:
             time_label = f"{starts_raw or '?'} to {ends_raw or '?'}"
         else:
@@ -723,7 +795,11 @@ def format_slots_summary(slots: list[dict[str, Any]]) -> str:
         room = str(slot.get("room") or "TBD").strip()
         loc = str(slot.get("location") or "").strip()
         title = f"{sess} ({ev})" if ev else sess
-        when = f"{starts} to {ends}" if (starts or ends) else "Time TBD"
+        when = (
+            f"{format_readable_dt(starts)} to {format_readable_dt(ends)}"
+            if (starts or ends)
+            else "Time TBD"
+        )
         parts = [title, when, f"Room: {room}"]
         if loc:
             parts.append(f"Location: {loc}")
@@ -791,10 +867,16 @@ def render_judge_signup_email(
     judge_email: str,
     slots: list[dict[str, Any]],
     portal_url: str | None = None,
+    store: JsonStore | None = None,
 ) -> tuple[str, str]:
     """Render subject and plain-text body for a judge signup confirmation email."""
     cfg = get_settings()
-    base_url = (portal_url or cfg.app_base_url or "").strip()
+    base_url = (
+        portal_url
+        or (store.get_app_base_url() if store is not None else "")
+        or cfg.app_base_url
+        or ""
+    ).strip()
     event_names = _unique_nonempty([s.get("eventName") for s in slots])
     session_names = _unique_nonempty([s.get("sessionName") for s in slots])
     rooms = _unique_nonempty([s.get("room") for s in slots])
@@ -802,7 +884,7 @@ def render_judge_signup_email(
     state_names = _unique_nonempty([s.get("stateName") for s in slots])
     slot_times = _unique_nonempty(
         [
-            f"{s.get('startsAt', '')} to {s.get('endsAt', '')}".strip()
+            f"{format_readable_dt(s.get('startsAt') or '')} to {format_readable_dt(s.get('endsAt') or '')}".strip()
             for s in slots
             if s.get("startsAt") or s.get("endsAt")
         ]
@@ -842,6 +924,7 @@ def send_judge_signup_confirmation(
         judge_name=name,
         judge_email=email,
         slots=slots,
+        store=store,
     )
     delivered = send_mail(email, subject, body, store=store)
     return {

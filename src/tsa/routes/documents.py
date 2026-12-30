@@ -4,6 +4,7 @@ import base64
 import binascii
 import mimetypes
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import urlparse
@@ -11,10 +12,18 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from tsa.auth import assert_state_access, is_super_admin, require_auth, require_role
+from tsa.auth import (
+    assert_state_access,
+    get_current_user,
+    is_super_admin,
+    require_auth,
+    require_role,
+    verify_password,
+)
 from tsa.store import JsonStore, utc_now_iso
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
+portal_router = APIRouter(prefix="/api/portal", tags=["portal"])
 
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 ALLOWED_EXTENSIONS = {
@@ -33,6 +42,8 @@ class DocumentCreateIn(BaseModel):
     contentType: Optional[str] = Field(default=None, max_length=150)
     contentBase64: Optional[str] = None
     url: Optional[str] = Field(default=None, max_length=2000)
+    visibility: Literal["PUBLIC", "JUDGE_SIGNED_UP"] = "PUBLIC"
+    repo: Literal["GENERAL", "SEARCH_EVENTS"] = "GENERAL"
 
 
 def _sanitize_filename(raw_name: Optional[str]) -> str:
@@ -116,10 +127,18 @@ def _can_access_session_docs(store: JsonStore, user: dict, session: dict) -> boo
     return int(session["id"]) in signed_session_ids
 
 
+def _doc_visibility(doc: Dict[str, Any]) -> str:
+    """Return the document visibility, defaulting legacy records to PUBLIC."""
+    vis = doc.get("visibility")
+    return vis if vis in ("PUBLIC", "JUDGE_SIGNED_UP") else "PUBLIC"
+
+
 def _doc_public(doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": doc["id"],
         "scope": doc["scope"],
+        "visibility": _doc_visibility(doc),
+        "repo": doc.get("repo") or "GENERAL",
         "stateId": doc.get("stateId"),
         "eventId": doc.get("eventId"),
         "sessionId": doc.get("sessionId"),
@@ -159,6 +178,8 @@ def _build_document_record(
         "kind": body.kind,
         "title": title,
         "description": (body.description or "").strip(),
+        "visibility": body.visibility,
+        "repo": body.repo,
         "createdAt": utc_now_iso(),
         "uploadedBy": admin.get("email") or str(admin.get("sub")),
     }
@@ -186,6 +207,72 @@ def _build_document_record(
         "url": validated_url,
     })
     return doc, None
+
+
+@router.get("", response_model=Dict[str, Any])
+async def list_visible_documents(
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    """List every document visible to the caller.
+
+    ADMINs see all documents; PUBLIC documents are visible to any logged-in
+    user; JUDGE_SIGNED_UP documents require an approved JUDGE signup for the
+    document's event (or ADMIN).
+    """
+    store: JsonStore = request.app.state.store
+    is_admin = user.get("role") == "ADMIN"
+    signed_event_ids: set[int] = set()
+    signed_session_ids: set[int] = set()
+    if not is_admin:
+        signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
+            store, user["sub"], state_id=user.get("stateId")
+        )
+    documents: list[Dict[str, Any]] = []
+    for doc in store.list_all_documents():
+        if _doc_visibility(doc) != "PUBLIC":
+            if not is_admin:
+                if doc.get("scope") == "EVENT":
+                    if int(doc.get("eventId") or 0) not in signed_event_ids:
+                        continue
+                else:
+                    if int(doc.get("sessionId") or 0) not in signed_session_ids:
+                        continue
+            elif not is_super_admin(user) and doc.get("stateId") != user.get("stateId"):
+                # State admins only see private documents from their own state.
+                continue
+        documents.append(_doc_public(doc))
+    return {"documents": documents}
+
+
+@router.get("/public", response_model=Dict[str, Any])
+async def list_public_documents(request: Request):
+    """Return only PUBLIC documents. No authentication required."""
+    store: JsonStore = request.app.state.store
+    events_by_id = {int(e["id"]): e for e in store.list_events()}
+    documents: list[Dict[str, Any]] = []
+    for doc in store.list_all_documents():
+        if _doc_visibility(doc) != "PUBLIC":
+            continue
+        entry = _doc_public(doc)
+        event = events_by_id.get(int(doc.get("eventId") or 0))
+        entry["eventName"] = event["name"] if event else None
+        documents.append(entry)
+    return {"documents": documents}
+
+
+@router.get("/search-events", response_model=Dict[str, Any])
+async def list_search_event_documents(request: Request):
+    """Return every document tagged for the public Search Events page.
+
+    No authentication required; admins tag documents via the Repository
+    selector on the document upload form (repo == "SEARCH_EVENTS").
+    """
+    store: JsonStore = request.app.state.store
+    documents: list[Dict[str, Any]] = [
+        _doc_public(doc) for doc in store.list_documents_by_repo("SEARCH_EVENTS")
+    ]
+    return {"documents": documents}
 
 
 @router.get("/my", response_model=Dict[str, Any])
@@ -337,27 +424,35 @@ async def create_session_document(
 async def download_document(
     request: Request,
     doc_id: int,
-    user: dict = Depends(require_auth),
 ):
-    """Decrypt and download a file document for an authorized signed-up judge or admin."""
+    """Decrypt and download a file document.
+
+    PUBLIC documents are downloadable by anyone (no login required).
+    JUDGE_SIGNED_UP documents require an approved JUDGE signup for the
+    document's event/session, or ADMIN.
+    """
     store: JsonStore = request.app.state.store
+    user = await get_current_user(request)
     doc = store.get_document(doc_id)
     if not doc:
         raise HTTPException(404, "Document not found")
     if doc.get("kind") != "FILE":
         raise HTTPException(400, "External link documents do not have a downloadable file")
 
-    assert_state_access(user, doc.get("stateId"))
-    if user.get("role") != "ADMIN":
-        signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
-            store, user["sub"], state_id=user.get("stateId")
-        )
-        if doc.get("scope") == "EVENT":
-            if int(doc.get("eventId") or 0) not in signed_event_ids:
-                raise HTTPException(403, "Documents are only available to judges signed up for this event")
-        else:
-            if int(doc.get("sessionId") or 0) not in signed_session_ids:
-                raise HTTPException(403, "Documents are only available to judges signed up for this event")
+    if _doc_visibility(doc) != "PUBLIC":
+        if not user:
+            raise HTTPException(403, "Documents are only available to judges signed up for this event")
+        assert_state_access(user, doc.get("stateId"))
+        if user.get("role") != "ADMIN":
+            signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
+                store, user["sub"], state_id=user.get("stateId")
+            )
+            if doc.get("scope") == "EVENT":
+                if int(doc.get("eventId") or 0) not in signed_event_ids:
+                    raise HTTPException(403, "Documents are only available to judges signed up for this event")
+            else:
+                if int(doc.get("sessionId") or 0) not in signed_session_ids:
+                    raise HTTPException(403, "Documents are only available to judges signed up for this event")
 
     raw = store.read_document_blob(doc_id)
     if raw is None:
@@ -389,3 +484,99 @@ async def delete_document(
     assert_state_access(admin, doc.get("stateId"))
     store.delete_document(doc_id)
     return None
+
+
+# ── Public Event Portal (timed password-protected document release) ─────────
+
+def _parse_release_at(raw: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO-8601 release timestamp; naive values are treated as UTC.
+
+    Returns None when unset or unparseable (portal then has no time gate).
+    """
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _portal_is_time_reached(raw_release_at: Optional[str]) -> bool:
+    release_at = _parse_release_at(raw_release_at)
+    if release_at is None:
+        return True
+    return datetime.now(timezone.utc) >= release_at
+
+
+class PortalUnlockIn(BaseModel):
+    password: str = Field(..., min_length=1, max_length=200)
+
+
+@portal_router.get("/overview", response_model=Dict[str, Any])
+async def portal_overview(request: Request):
+    """Public event portal overview: PUBLIC events with their session times,
+    the configured document release time, and whether that time is reached."""
+    store: JsonStore = request.app.state.store
+    states_by_id = {s["id"]: s["name"] for s in store.list_states()}
+    events_out: list[Dict[str, Any]] = []
+    for event in store.list_events():
+        if (event.get("category") or "PUBLIC") != "PUBLIC":
+            continue
+        sessions_out = [
+            {
+                "id": sess["id"],
+                "name": sess.get("name", ""),
+                "sessionType": sess.get("sessionType"),
+                "startsAt": sess.get("startsAt"),
+                "endsAt": sess.get("endsAt"),
+            }
+            for sess in store.list_sessions(state_id=event.get("stateId"), event_id=event["id"])
+        ]
+        events_out.append({
+            "id": event["id"],
+            "stateId": event.get("stateId"),
+            "stateName": states_by_id.get(event.get("stateId"), "Unknown"),
+            "name": event.get("name", ""),
+            "level": event.get("level", ""),
+            "location": event.get("location", ""),
+            "startsAt": event.get("startsAt"),
+            "endsAt": event.get("endsAt"),
+            "sessions": sessions_out,
+        })
+    cfg = store.get_portal_config()
+    release_at = cfg.get("releaseAt", "")
+    return {
+        "events": events_out,
+        "releaseAt": release_at,
+        "isTimeReached": _portal_is_time_reached(release_at),
+    }
+
+
+@portal_router.post("/unlock", response_model=Dict[str, Any])
+async def portal_unlock(request: Request, body: PortalUnlockIn):
+    """Unlock the protected document repository.
+
+    Returns 403 while the configured release time is in the future or when the
+    supplied password does not match; otherwise returns the protected
+    (JUDGE_SIGNED_UP) documents list.
+    """
+    store: JsonStore = request.app.state.store
+    cfg = store.get_portal_config()
+    if not _portal_is_time_reached(cfg.get("releaseAt", "")):
+        raise HTTPException(403, "Protected documents are not available until the release time")
+    stored_hash = cfg.get("accessPasswordHash", "")
+    if not stored_hash or not verify_password(body.password, stored_hash):
+        raise HTTPException(403, "Invalid portal password")
+    events_by_id = {int(e["id"]): e for e in store.list_events()}
+    documents: list[Dict[str, Any]] = []
+    for doc in store.list_all_documents():
+        if _doc_visibility(doc) != "JUDGE_SIGNED_UP":
+            continue
+        entry = _doc_public(doc)
+        event = events_by_id.get(int(doc.get("eventId") or 0))
+        entry["eventName"] = event["name"] if event else None
+        documents.append(entry)
+    return {"documents": documents}
