@@ -61,6 +61,8 @@ def _teams_graph_cfg(store: JsonStore) -> Optional[Dict[str, Any]]:
     tenant_id = str(smtp.get("tenantId") or "").strip()
     client_id = str(smtp.get("clientId") or "").strip()
     client_secret = str(smtp.get("clientSecret") or "").strip()
+    if client_secret.startswith("kv:") and getattr(store, "vault", None) is not None:
+        client_secret = str(store.vault.resolve_ref(client_secret) or "").strip()
     if not (tenant_id and client_id and client_secret):
         return None
     return {
