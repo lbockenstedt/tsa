@@ -43,7 +43,7 @@ class DocumentCreateIn(BaseModel):
     contentBase64: Optional[str] = None
     url: Optional[str] = Field(default=None, max_length=2000)
     visibility: Literal["PUBLIC", "JUDGE_SIGNED_UP"] = "PUBLIC"
-    repo: Literal["GENERAL", "SEARCH_EVENTS"] = "GENERAL"
+    repo: Literal["GENERAL", "SEARCH_EVENTS", "PORTAL"] = "GENERAL"
 
 
 def _sanitize_filename(raw_name: Optional[str]) -> str:

@@ -110,6 +110,7 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
           <select name="repo" style="width:100%;box-sizing:border-box;">
             <option value="GENERAL">General / Judge Documents</option>
             <option value="SEARCH_EVENTS">Search Events Page</option>
+            <option value="PORTAL">Protected Documents (Portal)</option>
           </select>
         </div>
         <div data-doc-file-wrap="${k}" style="min-width:0;">
@@ -151,7 +152,7 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
     const title = String(fd.get('title') || '').trim();
     const description = String(fd.get('description') || '').trim();
     const visibility = fd.get('visibility') === 'JUDGE_SIGNED_UP' ? 'JUDGE_SIGNED_UP' : 'PUBLIC';
-    const repo = fd.get('repo') === 'SEARCH_EVENTS' ? 'SEARCH_EVENTS' : 'GENERAL';
+    const repo = fd.get('repo') || 'GENERAL';
     if (!title) {
       msgEl.textContent = 'Title is required.';
       return;
