@@ -209,7 +209,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         const timeStart = fmtDate(s.timeSlot?.startsAt);
         const timeEnd = fmtDate(s.timeSlot?.endsAt);
         html += '<tr>' +
-          `<td>${esc(s.session?.name ?? '')}</td>` +
+          `<td><a href="#/session/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
           `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
           `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
           `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
