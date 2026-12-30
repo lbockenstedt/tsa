@@ -125,6 +125,9 @@ function render() {
   mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
   mainView.classList.add('has-admin-sidebar');
+  if (currentUser) {
+    mainView.style.paddingRight = '240px';
+  }
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {
@@ -197,6 +200,37 @@ function render() {
         docsSidebar.innerHTML = html;
       } catch {
         docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">Unable to load documents.</span>';
+      }
+    })();
+  }
+
+  if (currentUser) {
+    const signupsSidebar = document.createElement('aside');
+    signupsSidebar.className = 'admin-sidebar';
+    signupsSidebar.id = 'signups-sidebar';
+    signupsSidebar.style.cssText = 'position:fixed;top:3.5rem;right:0;bottom:2.75rem;width:220px;background:#f9fafb;z-index:90;padding:1rem;border-left:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
+    signupsSidebar.innerHTML = '<strong>My Current Signups</strong><span class="muted" style="font-size:0.8rem;">Loading…</span>';
+    app.appendChild(signupsSidebar);
+
+    (async () => {
+      try {
+        const signups = await apiGet('/mine/signups').catch(() => []);
+        const active = (Array.isArray(signups) ? signups : []).filter(
+          s => !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase())
+        );
+        if (!active.length) {
+          signupsSidebar.innerHTML = '<strong>My Current Signups</strong><span class="muted" style="font-size:0.8rem;">No signups yet.</span>';
+          return;
+        }
+        let html = '<strong>My Current Signups</strong>';
+        for (const s of active) {
+          const label = s.session?.name || s.eventName || `Session #${s.sessionId}`;
+          const status = s.approved ? 'APPROVED' : 'PENDING';
+          html += `<a href="#/sessions/${encodeURIComponent(s.sessionId)}" style="font-size:0.85rem;line-height:1.25;">${esc(label)}<div class="muted" style="font-size:0.72rem;">${esc(status)}</div></a>`;
+        }
+        signupsSidebar.innerHTML = html;
+      } catch {
+        signupsSidebar.innerHTML = '<strong>My Current Signups</strong><span class="muted" style="font-size:0.8rem;">Unable to load signups.</span>';
       }
     })();
   }
