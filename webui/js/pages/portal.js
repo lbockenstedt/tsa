@@ -56,9 +56,6 @@ export async function renderPortal(container, { user, navigate } = {}) {
   container.innerHTML = `
     <h2>Event Portal</h2>
 
-    <h3>Events &amp; Times</h3>
-    ${eventsHtml}
-
     <h3>Protected Documents</h3>
     <div class="card" id="portal-protected-card">
       ${releaseAt ? `
@@ -72,6 +69,9 @@ export async function renderPortal(container, { user, navigate } = {}) {
       <div id="portal-unlock-area"></div>
       <div id="portal-documents"></div>
     </div>
+
+    <h3>Events &amp; Times</h3>
+    ${eventsHtml}
   `;
 
   // ── Live countdown to the release time ────────────────────────────────────
