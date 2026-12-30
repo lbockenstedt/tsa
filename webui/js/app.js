@@ -192,7 +192,7 @@ function render() {
         let html = '<strong>Documents</strong>';
         for (const [label, list] of [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
           if (!list.length) continue;
-          html += `<details open style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
+          html += `<details style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
           for (const d of list) {
             const href = d.kind === 'URL' && d.url ? d.url : (d.downloadPath || `/api/documents/${d.id}/download`);
             html += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="font-size:0.85rem;line-height:1.25;">${esc(d.title || d.fileName || 'Document')}</a>`;
