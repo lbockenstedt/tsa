@@ -62,7 +62,7 @@ function buildWidget() {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.textContent = 'Live Support';
-  toggle.style.cssText = 'display:block;margin-left:auto;padding:0.55rem 1.1rem;background:#2563eb;color:#fff;' +
+  toggle.style.cssText = 'display:block;margin-left:auto;padding:0.55rem 1.1rem;background:var(--tsa-red,#dc2626);color:#fff;' +
     'border:none;border-radius:999px;font-weight:600;font-size:0.9rem;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.2);';
 
   root.appendChild(panel);
