@@ -65,9 +65,13 @@ export function renderRegister(container, { onAuth, navigate }) {
       <h2>Register</h2>
       <form id="registerForm">
         <div class="form-grid">
-          <div class="form-group span-full">
-            <label for="name">Name</label>
-            <input type="text" id="name" name="name" required>
+          <div class="form-group">
+            <label for="firstName">First Name</label>
+            <input type="text" id="firstName" name="firstName" required>
+          </div>
+          <div class="form-group">
+            <label for="lastName">Last Name</label>
+            <input type="text" id="lastName" name="lastName" required>
           </div>
           <div class="form-group span-full">
             <label for="email">Email</label>
@@ -136,7 +140,7 @@ export function renderRegister(container, { onAuth, navigate }) {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = form.name.value;
+    const name = `${form.firstName.value.trim()} ${form.lastName.value.trim()}`.trim();
     const email = form.email.value;
     const password = form.password.value;
     const chapter = form.chapter.value;
