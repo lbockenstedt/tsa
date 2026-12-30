@@ -1,5 +1,6 @@
 from __future__ import annotations
 from typing import Any, Dict, Optional
+import re
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ConfigDict
@@ -23,6 +24,22 @@ class TeamsWebhookIn(BaseModel):
     replyToId: Optional[str] = Field(default=None, max_length=500)
     text: str = Field(..., max_length=4000)
     from_: Optional[str] = Field(default=None, alias="from", max_length=500)
+
+
+class ChatReplyIn(BaseModel):
+    text: str = Field(..., max_length=4000)
+
+
+class BotMessageIn(BaseModel):
+    """Bot Framework Activity payload pushed by the Azure Bot to /api/chat/bot-messages."""
+    model_config = ConfigDict(populate_by_name=True)
+    type: Optional[str] = Field(default=None, max_length=50)
+    text: Optional[str] = Field(default=None, max_length=4000)
+    from_: Optional[Dict[str, Any]] = Field(default=None, alias="from")
+    conversation: Optional[Dict[str, Any]] = None
+    replyToId: Optional[str] = Field(default=None, max_length=500)
+    serviceUrl: Optional[str] = Field(default=None, max_length=2000)
+    channelData: Optional[Dict[str, Any]] = None
 
 
 class ChatConfigIn(BaseModel):
@@ -145,6 +162,66 @@ async def teams_webhook(request: Request, body: TeamsWebhookIn):
     store.add_chat_message(target["id"], "teams", text,
                            teams_message_id=(body.threadId or body.replyToId or None))
     return {"ok": True}
+
+
+_BOT_MENTION_RE = re.compile(r"<at>[^<]*</at>")
+
+
+def _find_user_id_by_teams_message_id(store: JsonStore, message_id: str) -> Optional[Any]:
+    """Return the user id whose chat thread holds a message with this Teams message id."""
+    if not message_id:
+        return None
+    for thread in store.list_chat_threads():
+        for message in thread.get("messages") or []:
+            if isinstance(message, dict) and message.get("teamsMessageId") == message_id:
+                return thread.get("userId")
+    return None
+
+
+@router.post("/bot-messages", response_model=Dict[str, Any])
+async def chat_bot_messages(request: Request, body: BotMessageIn):
+    """Receive a Bot Framework activity and route the reply into the matching user's chat thread."""
+    store: JsonStore = request.app.state.store
+    if str(body.type or "") != "message":
+        return {"ok": True}
+    clean_text = _BOT_MENTION_RE.sub("", body.text or "").strip()
+    if not clean_text:
+        return {"ok": True}
+    from_info = body.from_ if isinstance(body.from_, dict) else {}
+    sender = str(from_info.get("name") or from_info.get("id") or "").strip() or "teams"
+    conversation = body.conversation if isinstance(body.conversation, dict) else {}
+    user_id = _find_user_id_by_teams_message_id(store, str(body.replyToId or "").strip())
+    if user_id is None:
+        user_id = _find_user_id_by_teams_message_id(store, str(conversation.get("id") or "").strip())
+    if user_id is None:
+        # No stored-id match: fall back to the most recent active thread.
+        threads = store.list_chat_threads()
+        user_id = threads[0].get("userId") if threads else None
+    if user_id is not None:
+        store.add_chat_message(user_id, sender=sender, text=clean_text)
+    return {"ok": True}
+
+
+@admin_router.get("/threads", response_model=Dict[str, Any])
+async def admin_chat_threads(request: Request, admin: dict = Depends(require_super_admin)):
+    """List every user's live chat thread for the Admin → Live Chat inbox."""
+    store: JsonStore = request.app.state.store
+    return {"threads": store.list_chat_threads()}
+
+
+@admin_router.post("/threads/{user_id}/reply", response_model=Dict[str, Any])
+async def admin_chat_reply(request: Request, user_id: int, body: ChatReplyIn,
+                           admin: dict = Depends(require_super_admin)):
+    """Append the admin's reply to the given user's live chat thread."""
+    store: JsonStore = request.app.state.store
+    target = store.get_user(user_id)
+    if target is None:
+        raise HTTPException(404, "Unknown chat user")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Reply text is required")
+    message = store.add_chat_message(user_id, sender=admin.get("name") or "admin", text=text)
+    return {"ok": True, "message": message}
 
 
 @admin_router.get("", response_model=Dict[str, Any])

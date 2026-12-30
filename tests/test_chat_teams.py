@@ -189,3 +189,97 @@ def test_teams_webhook_appends_reply_and_rejects_unknown_user(
         "from": "ghost@tsa.local",
     })
     assert unknown.status_code == 404
+
+
+def test_admin_chat_threads_list_and_reply(client: TestClient) -> None:
+    _register(client, "inboxstudent@tsa.local")  # session switches to the non-admin user
+    assert client.get("/api/admin/chat/threads").status_code == 403
+    assert client.post("/api/admin/chat/threads/1/reply", json={"text": "hi"}).status_code == 403
+
+    login_as(client, "admin@tsa.local", "password")
+    assert client.get("/api/admin/chat/threads").json() == {"threads": []}
+
+    # Seed a user message through the Teams bridge.
+    seeded = client.post("/api/chat/teams-webhook", json={
+        "text": "Need help with my signup",
+        "from": "inboxstudent@tsa.local",
+    })
+    assert seeded.status_code == 200
+
+    threads = client.get("/api/admin/chat/threads").json()["threads"]
+    assert len(threads) == 1
+    thread = threads[0]
+    assert thread["userName"] == "Chat Student"
+    assert thread["userEmail"] == "inboxstudent@tsa.local"
+    assert thread["lastMessage"] == "Need help with my signup"
+    assert thread["updatedAt"]
+    assert len(thread["messages"]) == 1
+    assert thread["messages"][0]["sender"] == "teams"
+    user_id = thread["userId"]
+
+    reply = client.post(f"/api/admin/chat/threads/{user_id}/reply", json={"text": "On it — check your email."})
+    assert reply.status_code == 200
+    body = reply.json()
+    assert body["ok"] is True
+    assert body["message"]["sender"] == "Super Admin"
+    assert body["message"]["text"] == "On it — check your email."
+
+    threads = client.get("/api/admin/chat/threads").json()["threads"]
+    assert len(threads) == 1
+    assert [m["sender"] for m in threads[0]["messages"]] == ["teams", "Super Admin"]
+
+    # Empty reply is rejected; unknown user is 404.
+    assert client.post(f"/api/admin/chat/threads/{user_id}/reply", json={"text": "   "}).status_code == 400
+    assert client.post("/api/admin/chat/threads/9999/reply", json={"text": "hello"}).status_code == 404
+
+
+def test_bot_messages_routes_activity_reply_to_matching_thread(
+    client: TestClient, super_admin: TestClient, fake_httpx: _FakeHttpx
+) -> None:
+    _enable_graph_chat(client)
+    _register(client, "botstudent@tsa.local")
+    login_as(client, "botstudent@tsa.local", "password")
+    send = client.post("/api/chat/send", json={"text": "Question for the bot"})
+    assert send.status_code == 200
+    messages = client.get("/api/chat/messages").json()["messages"]
+    assert messages[0]["teamsMessageId"] == "msg-1"
+
+    # Bot Framework activity with a matching replyToId.
+    resp = client.post("/api/chat/bot-messages", json={
+        "type": "message",
+        "text": "<at>Judge Support Bot</at>Here is the answer",
+        "from": {"id": "bot-1", "name": "Judge Support Bot"},
+        "conversation": {"id": "conv-1"},
+        "replyToId": "msg-1",
+        "serviceUrl": "https://svc.example.test",
+        "channelData": {"team": {"id": "team-1"}},
+    })
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+
+    messages = client.get("/api/chat/messages").json()["messages"]
+    assert len(messages) == 2
+    assert messages[1]["sender"] == "Judge Support Bot"
+    assert messages[1]["text"] == "Here is the answer"
+
+    # Non-message activities are accepted but not appended.
+    ignored = client.post("/api/chat/bot-messages", json={"type": "typing", "text": "..."})
+    assert ignored.status_code == 200
+    assert len(client.get("/api/chat/messages").json()["messages"]) == 2
+
+    # Without a matching replyToId, falls back to the most recent active thread.
+    fallback = client.post("/api/chat/bot-messages", json={
+        "type": "message",
+        "text": "Follow-up without a reply id",
+        "from": {"name": "Judge Support Bot"},
+    })
+    assert fallback.status_code == 200
+    messages = client.get("/api/chat/messages").json()["messages"]
+    assert len(messages) == 3
+    assert messages[2]["text"] == "Follow-up without a reply id"
+
+
+def test_admin_chat_threads_requires_super_admin(client: TestClient) -> None:
+    _register(client, "plainstudent@tsa.local")
+    assert client.get("/api/admin/chat/threads").status_code == 403
+    assert client.post("/api/admin/chat/threads/1/reply", json={"text": "hi"}).status_code == 403

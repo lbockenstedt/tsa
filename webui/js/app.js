@@ -6,6 +6,7 @@ import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results
 import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations } from './pages/admin.js';
 import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
+import { renderAdminChat } from './pages/admin_chat.js';
 import { initChatWidget, destroyChatWidget } from './chat_widget.js';
 
 let currentUser = null;
@@ -123,7 +124,7 @@ function render() {
       <a href="#/admin/orgs">Organizations</a>
       <a href="#/admin/documents">Documents</a>
       <a href="#/admin/email">Email</a>
-      ${currentUser.isSuperAdmin ? '<a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
+      ${currentUser.isSuperAdmin ? '<a href="#/admin/chat">Live Chat</a><a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
   }
@@ -200,6 +201,8 @@ function render() {
         run(() => renderAdminUserDetail(mainView, { id: userId, user: currentUser, navigate }));
       } else if (path.startsWith('admin/users')) {
         run(() => renderAdminUsers(mainView, { user: currentUser }));
+      } else if (path.startsWith('admin/chat')) {
+        run(() => renderAdminChat(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/states')) {
         run(() => renderAdminStates(mainView, { user: currentUser }));
       } else if (path.startsWith('admin/system')) {

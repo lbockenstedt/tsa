@@ -518,6 +518,29 @@ class JsonStore:
         messages = threads.get(str(user_id))
         return messages if isinstance(messages, list) else []
 
+    def list_chat_threads(self) -> List[Dict[str, Any]]:
+        """Return every user's live chat thread joined with user identity, newest activity first."""
+        threads = self._read_json(self.data_dir / "chat_threads.json", {})
+        if not isinstance(threads, dict):
+            return []
+        users = {str(u["id"]): u for u in self.list_users(include_super_admins=True)}
+        result: List[Dict[str, Any]] = []
+        for user_id, messages in threads.items():
+            if not isinstance(messages, list) or not messages:
+                continue
+            user = users.get(str(user_id), {})
+            last = messages[-1] if isinstance(messages[-1], dict) else {}
+            result.append({
+                "userId": user_id,
+                "userName": user.get("name") or f"User {user_id}",
+                "userEmail": user.get("email") or "",
+                "lastMessage": last.get("text") or "",
+                "updatedAt": last.get("createdAt") or "",
+                "messages": messages,
+            })
+        result.sort(key=lambda t: t["updatedAt"] or "", reverse=True)
+        return result
+
     def add_chat_message(self, user_id: Union[int, str], sender: str, text: str,
                          teams_message_id: Optional[str] = None) -> Dict[str, Any]:
         """Append one message to a user's chat thread and return the stored message."""
