@@ -599,8 +599,12 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         <p class="subtle" style="margin-top:0;">Toggle optional feature modules for this deployment. All modules are off by default; nav links and APIs for a module stay hidden/disabled until enabled.</p>
         <div class="form-grid" style="margin-top:0.65rem;">
           ${[['membership', 'Membership Management (Chapters &amp; Members)'], ['registration', 'Conference Registration'], ['cms', 'Content Management (CMS)'], ['rubricScore', 'Digital Scoring'], ['examCenter', 'Online Testing']].map(([key, label]) => `
-            <div class="span-full">
-              <label style="display:flex;align-items:center;gap:0.5rem;"><input type="checkbox" id="module-${key}" style="width:auto;" ${modulesConfig[key] ? 'checked' : ''}> ${label}</label>
+            <div class="span-full" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:0.25rem 0;">
+              <span>${label}</span>
+              <select id="module-${key}" style="width:auto;min-width:120px;">
+                <option value="false" ${!modulesConfig[key] ? 'selected' : ''}>Disabled</option>
+                <option value="true" ${modulesConfig[key] ? 'selected' : ''}>Enabled</option>
+              </select>
             </div>`).join('')}
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
@@ -911,11 +915,11 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     fb.innerText = 'Saving feature modules...';
     try {
       const res = await apiPut('/admin/modules', {
-        membership: document.getElementById('module-membership').checked,
-        registration: document.getElementById('module-registration').checked,
-        cms: document.getElementById('module-cms').checked,
-        rubricScore: document.getElementById('module-rubricScore').checked,
-        examCenter: document.getElementById('module-examCenter').checked,
+        membership: document.getElementById('module-membership').value === 'true',
+        registration: document.getElementById('module-registration').value === 'true',
+        cms: document.getElementById('module-cms').value === 'true',
+        rubricScore: document.getElementById('module-rubricScore').value === 'true',
+        examCenter: document.getElementById('module-examCenter').value === 'true',
       });
       const enabled = Object.values(res).filter(Boolean);
       fb.innerText = enabled.length
