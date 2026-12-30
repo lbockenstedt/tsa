@@ -184,6 +184,11 @@ async def chat_bot_messages(request: Request, body: BotMessageIn):
     store: JsonStore = request.app.state.store
     if str(body.type or "") != "message":
         return {"ok": True}
+    cfg = store.get_chat_config()
+    target_channel = str(cfg.get("channelId") or "").strip()
+    incoming_channel = str(((body.channelData or {}).get("channel") or {}).get("id") or "").strip()
+    if target_channel and incoming_channel and incoming_channel != target_channel:
+        return {"ok": True}
     clean_text = _BOT_MENTION_RE.sub("", body.text or "").strip()
     if not clean_text:
         return {"ok": True}
