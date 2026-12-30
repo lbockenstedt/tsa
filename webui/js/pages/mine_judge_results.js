@@ -847,8 +847,6 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <input type="text" id="modal-reg-heard-from" placeholder="e.g. Chapter advisor, colleague, email...">
             </div>
             <div class="checklist-grid">
-              <label><input type="checkbox" id="modal-reg-returning"> Returning Judge</label>
-              <label><input type="checkbox" id="modal-reg-laptop"> I have a laptop</label>
             </div>
             <p class="subtle">Judges are automatically approved. An admin can review the schedule and deny approval if needed.</p>
             <div class="actions-right"><button type="submit" class="btn-primary">Create Account &amp; Sign Up</button></div>

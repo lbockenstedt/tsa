@@ -99,8 +99,6 @@ export function renderRegister(container, { onAuth, navigate }) {
         </div>
         <div id="judgeNote" class="note" style="display: none;">
           <div class="checklist-grid">
-            <label><input type="checkbox" id="reg-returning-judge"> Returning Judge</label>
-            <label><input type="checkbox" id="reg-has-laptop"> I have a laptop</label>
           </div>
           <p class="subtle" style="margin:0.25rem 0 0;">Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
         </div>
