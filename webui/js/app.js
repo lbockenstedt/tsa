@@ -137,6 +137,7 @@ function render() {
     sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:2.75rem;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
     sidebar.innerHTML = `
       <strong>Admin</strong>
+      <a href="#/events">Events &amp; Sessions</a>
       <a href="#/admin/users">Users</a>
       <a href="#/admin/event-new">New Event</a>
       <a href="#/admin/session-new">New Session</a>
