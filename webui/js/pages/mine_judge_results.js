@@ -22,7 +22,7 @@ export async function renderMySignups(container, { user }) {
       const timeStart = fmtDate(s.timeSlot?.startsAt);
       const timeEnd = fmtDate(s.timeSlot?.endsAt);
       html += '<tr>' +
-        `<td>${esc(s.session?.name ?? '')}</td>` +
+        `<td><a href="#/session/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
         `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
         `<td>${esc(s.role ?? '')}</td>` +
         `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
