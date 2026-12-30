@@ -105,7 +105,7 @@ def _post_to_teams(store: JsonStore, cfg: Dict[str, Any], text: str,
                     access_token = str(token_payload.get("access_token") or "").strip()
             if access_token:
                 resp = httpx.post(
-                    f"{service_url.rstrip('/')}/v3/conversations/{conversation_id}/activities",
+                    f"{service_url.rstrip('/')}/v3/conversations/{quote(conversation_id, safe='')}/activities",
                     json={"type": "message", "text": text},
                     headers={"Authorization": f"Bearer {access_token}"},
                     timeout=oauth_cfg.get("timeoutSeconds") or 15,
