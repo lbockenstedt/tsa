@@ -14,9 +14,9 @@ SAMPLE_EVENTS = [
     },
     {
         "stateCode": "KS",
-        "name": "Kansas Regional Qualifier",
-        "level": "REGIONAL",
-        "location": "Topeka Expo",
+        "name": "Kansas State Virtual",
+        "level": "STATE",
+        "location": "Virtual",
         "description": "Regional qualifier for TSA members.",
         "startsAt": "2099-03-15T09:00:00Z",
         "endsAt": "2099-03-15T16:00:00Z"
