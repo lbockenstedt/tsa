@@ -581,7 +581,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                   ? ' <span class="slot-held-other">Temporarily held by another volunteer</span>'
                   : '')) +
               '</div>';
-            if ((sl.judgeRemaining ?? 0) > 0) {
+            const alreadySignedUpSession = judgeSignups.some(
+              js => Number(js.sessionId) === Number(s.id) && !['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())
+            );
+            if (alreadySignedUpSession) {
+              sessionHtml += '<div class="slot-action"><span class="badge">Already Signed Up</span></div>';
+            } else if ((sl.judgeRemaining ?? 0) > 0) {
               sessionHtml += '<div class="slot-action">' +
                 `<label class="slot-select-box${isSelected ? ' selected' : ''}">` +
                 `<input type="checkbox" data-select-slot="${esc(slotKey)}" ` +
