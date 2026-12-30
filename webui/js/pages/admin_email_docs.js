@@ -110,7 +110,6 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
           <label>Repository</label>
           <select name="repo" style="width:100%;box-sizing:border-box;">
             <option value="GENERAL">General / Judge Documents</option>
-            <option value="SEARCH_EVENTS">Search Events Page</option>
             <option value="PORTAL">Protected Documents (Portal)</option>
           </select>
         </div>

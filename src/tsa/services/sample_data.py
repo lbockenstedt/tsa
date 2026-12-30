@@ -118,8 +118,6 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
              f"{ev_name}\n\nGeneral rules, check-in, and schedule overview.\n".encode()),
             (f"{ev_name} — Judge Rubric", f"{slug}-judge-rubric.txt", "GENERAL", "JUDGE_SIGNED_UP",
              f"{ev_name}\n\nConfidential judge scoring rubric and tie-breaker criteria.\n".encode()),
-            (f"{ev_name} — Room & Slot Guide", f"{slug}-room-guide.txt", "SEARCH_EVENTS", "PUBLIC",
-             f"{ev_name}\n\nRoom assignments and judging slot details.\n".encode()),
             (f"{ev_name} — Protected Prompts", f"{slug}-portal-prompts.txt", "PORTAL", "JUDGE_SIGNED_UP",
              f"{ev_name}\n\nProtected competition prompts released at portal unlock time.\n".encode()),
         ]:

@@ -162,7 +162,6 @@ function render() {
       try {
         const reqs = [
           apiGet('/documents/public').catch(() => ({ documents: [] })),
-          apiGet('/documents/search-events').catch(() => ({ documents: [] })),
         ];
         if (currentUser) {
           reqs.push(apiGet('/documents').catch(() => ({ documents: [] })));
@@ -182,10 +181,9 @@ function render() {
         }
         const repoLabels = {
           GENERAL: 'General',
-          SEARCH_EVENTS: 'Search Events',
           PORTAL: 'Protected',
         };
-        const grouped = { GENERAL: [], SEARCH_EVENTS: [], PORTAL: [] };
+        const grouped = { GENERAL: [], PORTAL: [] };
         for (const d of allDocs) {
           const r = grouped[d.repo] ? d.repo : 'GENERAL';
           grouped[r].push(d);
