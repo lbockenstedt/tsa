@@ -110,7 +110,7 @@ function render() {
     });
   } else {
     navbar.innerHTML = `
-      <a href="#/judge">Judge Schedule</a>
+      <a href="#/judge">Event Schedule</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
     `;
@@ -124,9 +124,9 @@ function render() {
   mainView.id = 'main-view';
   mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
-  mainView.style.maxWidth = 'none';
+  mainView.style.maxWidth = currentUser ? 'none' : '960px';
   mainView.style.width = '100%';
-  mainView.style.margin = '0';
+  mainView.style.margin = currentUser ? '0' : '0 auto';
   mainView.style.boxSizing = 'border-box';
   mainView.style.paddingLeft = currentUser ? '210px' : '1.5rem';
   mainView.style.paddingRight = currentUser ? '240px' : '1.5rem';
