@@ -141,14 +141,14 @@ SAMPLE_SESSIONS = [
         "signupClosesAt": "2099-04-09T23:59:00Z",
         "slots": [
             {
-                "room": "Lab 204",
+                "room": "Lab 204 (In-Person)",
                 "startsAt": "2099-04-10T09:00:00Z",
                 "endsAt": "2099-04-10T12:00:00Z",
                 "capacity": 12,
                 "judgeCapacity": 2
             },
             {
-                "room": "Lab 204",
+                "room": "Lab 204 (In-Person)",
                 "startsAt": "2099-04-10T15:00:00Z",
                 "endsAt": "2099-04-10T18:00:00Z",
                 "capacity": 12,
@@ -191,14 +191,14 @@ SAMPLE_SESSIONS = [
         "signupClosesAt": "2099-04-10T23:59:00Z",
         "slots": [
             {
-                "room": "Arena A",
+                "room": "Arena A (In-Person)",
                 "startsAt": "2099-04-11T09:00:00Z",
                 "endsAt": "2099-04-11T12:00:00Z",
                 "capacity": 8,
                 "judgeCapacity": 3
             },
             {
-                "room": "Arena B",
+                "room": "Virtual (Zoom)",
                 "startsAt": "2099-04-11T13:00:00Z",
                 "endsAt": "2099-04-11T16:00:00Z",
                 "capacity": 8,
@@ -305,7 +305,7 @@ SAMPLE_SESSIONS = [
         "signupClosesAt": "2099-03-15T23:59:00Z",
         "slots": [
             {
-                "room": "Media Lab",
+                "room": "Virtual (Teams)",
                 "startsAt": "2099-03-16T09:00:00Z",
                 "endsAt": "2099-03-16T12:00:00Z",
                 "capacity": 10,
@@ -327,7 +327,7 @@ SAMPLE_SESSIONS = [
         "signupClosesAt": "2099-04-05T23:59:00Z",
         "slots": [
             {
-                "room": "Design Studio",
+                "room": "Grand Ballroom A (In-Person)",
                 "startsAt": "2099-04-06T09:00:00Z",
                 "endsAt": "2099-04-06T12:00:00Z",
                 "capacity": 10,
