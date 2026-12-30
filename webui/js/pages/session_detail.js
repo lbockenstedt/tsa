@@ -12,9 +12,18 @@ function toLocalDatetimeInput(iso) {
 
 export async function renderSessionDetail(container, { id, user, navigate }) {
     try {
-        const session = await apiGet('/sessions/' + id);
+        const [session, mySignups] = await Promise.all([
+            apiGet('/sessions/' + id),
+            apiGet('/mine/signups').catch(() => []),
+        ]);
         container.innerHTML = '';
         const isAdmin = user.role === 'ADMIN';
+        const isJudge = user.role === 'JUDGE';
+        const signedUpJudgeSlotIds = new Set(
+            (Array.isArray(mySignups) ? mySignups : [])
+                .filter(s => Number(s.sessionId) === Number(id) && s.role === 'JUDGE' && !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase()))
+                .map(s => Number(s.timeSlotId))
+        );
 
         // ── 1. Session Header Card ──────────────────────────────────────────────
         const headerCard = document.createElement('div');
@@ -113,7 +122,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         }
 
         // ── 2. Competitor / Interview Signup Card ───────────────────────────────
-        if (session.status === 'OPEN') {
+        if (session.status === 'OPEN' && !isJudge) {
             const openCompSlots = (session.timeSlots || []).filter(
                 sl => (sl.competitorRemaining ?? sl.capacity ?? 1) > 0
             );
@@ -192,7 +201,8 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 judgeCard.innerHTML = `
                     <h3>Judge Signup</h3>
                     ${judgeSlots.map(sl => {
-                        const canSignup = session.status === 'OPEN' && (sl.judgeRemaining ?? 0) > 0;
+                        const alreadySignedUp = signedUpJudgeSlotIds.has(Number(sl.id));
+                        const canSignup = session.status === 'OPEN' && (sl.judgeRemaining ?? 0) > 0 && !alreadySignedUp;
                         return `
                         <div class="judge-slot">
                             <div class="judge-slot-info">
@@ -214,7 +224,11 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                                     </div>
                                 ` : ''}
                             </div>
-                            ${canSignup ? `
+                            ${alreadySignedUp ? `
+                                <div class="actions-right">
+                                    <span class="badge">Signed Up</span>
+                                </div>
+                            ` : canSignup ? `
                                 <div class="actions-right">
                                     <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
                                 </div>
