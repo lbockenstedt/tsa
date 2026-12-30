@@ -239,7 +239,10 @@ async def list_visible_documents(
             store, user["sub"], "COMPETITOR", state_id=user.get("stateId")
         )
     documents: list[Dict[str, Any]] = []
+    user_state_id = user.get("stateId")
     for doc in store.list_all_documents():
+        if not is_super_admin(user) and user_state_id is not None and doc.get("stateId") != user_state_id:
+            continue
         vis = _doc_visibility(doc)
         if vis != "PUBLIC":
             if not is_admin:
