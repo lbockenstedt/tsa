@@ -82,7 +82,7 @@ export async function renderAdminChat(container, { user }) {
       <button type="button" data-thread-id="${esc(t.userId)}"
         style="text-align:left;padding:0.5rem 0.6rem;border:1px solid ${String(t.userId) === String(selectedUserId) ? '#2563eb' : '#e5e7eb'};
           border-radius:8px;background:${String(t.userId) === String(selectedUserId) ? '#eff6ff' : '#fff'};cursor:pointer;">
-        <div style="font-weight:600;font-size:0.85rem;">${esc(t.userName)}</div>
+        <div style="font-weight:600;font-size:0.85rem;color:#111827;">${esc(t.userName)}</div>
         <div style="font-size:0.75rem;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">${esc(t.lastMessage)}</div>
         <div style="font-size:0.7rem;color:#9ca3af;">${esc(fmtDate(t.updatedAt))}</div>
       </button>
