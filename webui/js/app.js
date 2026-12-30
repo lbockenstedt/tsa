@@ -125,9 +125,10 @@ function render() {
   mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
   mainView.classList.add('has-admin-sidebar');
-  if (currentUser) {
-    mainView.style.paddingRight = '240px';
-  }
+  mainView.style.paddingLeft = '210px';
+  mainView.style.paddingRight = currentUser ? '240px' : '1rem';
+  mainView.style.marginLeft = 'auto';
+  mainView.style.marginRight = 'auto';
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {

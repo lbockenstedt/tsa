@@ -157,40 +157,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   const judgeSignups = allSignups.filter(s => s.role === 'JUDGE');
   const judgeAssignments = assignments.asJudge || [];
 
-  // --- Section 0: Search Events page documents (public repository) ---
   let html = '';
-  const searchEventDocList = (searchEventDocs && searchEventDocs.documents) || [];
-  if (searchEventDocList.length) {
-    html += '<div class="card"><h2>Documents</h2>';
-    html += renderDocItemsHtml(searchEventDocList, { emptyText: 'No documents posted for this page yet.' });
-    html += '</div>';
-  }
-
-  // --- Section 0b: My Current Signups (authed only) ---
-  if (isAuthed) {
-    html += '<h2>My Current Signups</h2>';
-    if (!judgeSignups.length) {
-      html += '<p>No judge signups yet.</p>';
-    } else {
-      html += '<table class="data-table"><thead><tr>' +
-        '<th>Session</th><th>Event / State</th><th>Status</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
-      for (const s of judgeSignups) {
-        const timeStart = fmtDate(s.timeSlot?.startsAt);
-        const timeEnd = fmtDate(s.timeSlot?.endsAt);
-        html += '<tr>' +
-          `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
-          `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
-          `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
-          `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
-        if (s.session?.status === 'OPEN') {
-          html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
-            `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
-        }
-        html += '</td></tr>';
-      }
-      html += '</tbody></table>';
-    }
-  }
 
   // --- Section 1: Find & Sign Up to Judge an Event ---
   html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
