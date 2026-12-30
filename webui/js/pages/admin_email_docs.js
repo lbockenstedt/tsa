@@ -36,7 +36,7 @@ export function renderDocItemsHtml(docs, { canDelete = false, emptyText = 'No do
       doc.sizeBytes ? formatBytes(doc.sizeBytes) : '',
       doc.createdAt ? fmtDate(doc.createdAt) : '',
     ].filter(Boolean);
-    const isPrivate = doc.visibility === 'JUDGE_SIGNED_UP';
+    const isPrivate = doc.visibility === 'JUDGE_SIGNED_UP' || doc.visibility === 'COMPETITOR_SIGNED_UP';
     const visBadge = isPrivate
       ? '<span class="badge" title="Only signed-up judges can view this document">Private</span>'
       : '<span class="badge" title="Visible to anyone">Public</span>';
@@ -103,6 +103,7 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
           <select name="visibility" style="width:100%;box-sizing:border-box;">
             <option value="PUBLIC">Public (Anyone)</option>
             <option value="JUDGE_SIGNED_UP">Private (Signed-up Judges Only)</option>
+            <option value="COMPETITOR_SIGNED_UP">Private (Signed-up Competitors Only)</option>
           </select>
         </div>
         <div style="min-width:0;">
@@ -151,7 +152,8 @@ export function wireAddDocForm(rootEl, formKey, postEndpoint, onDone) {
     const kind = String(fd.get('kind') || 'FILE');
     const title = String(fd.get('title') || '').trim();
     const description = String(fd.get('description') || '').trim();
-    const visibility = fd.get('visibility') === 'JUDGE_SIGNED_UP' ? 'JUDGE_SIGNED_UP' : 'PUBLIC';
+    const rawVis = fd.get('visibility');
+    const visibility = ['JUDGE_SIGNED_UP', 'COMPETITOR_SIGNED_UP'].includes(rawVis) ? rawVis : 'PUBLIC';
     const repo = fd.get('repo') || 'GENERAL';
     if (!title) {
       msgEl.textContent = 'Title is required.';

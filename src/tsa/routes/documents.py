@@ -42,7 +42,7 @@ class DocumentCreateIn(BaseModel):
     contentType: Optional[str] = Field(default=None, max_length=150)
     contentBase64: Optional[str] = None
     url: Optional[str] = Field(default=None, max_length=2000)
-    visibility: Literal["PUBLIC", "JUDGE_SIGNED_UP"] = "PUBLIC"
+    visibility: Literal["PUBLIC", "JUDGE_SIGNED_UP", "COMPETITOR_SIGNED_UP"] = "PUBLIC"
     repo: Literal["GENERAL", "SEARCH_EVENTS", "PORTAL"] = "GENERAL"
 
 
@@ -89,19 +89,17 @@ def _decode_base64_file(content_b64: Optional[str]) -> bytes:
     return raw
 
 
-def _user_signed_up_judge_ids(
-    store: JsonStore,
-    user_id: int,
-    state_id: Optional[int] = None,
+def _user_signed_up_role_ids(
+    store: JsonStore, user_id: int, role: str, state_id: int | None = None
 ) -> tuple[set[int], set[int]]:
-    """Return (event_ids, session_ids) where user has an approved JUDGE signup."""
+    """Return (event_ids, session_ids) where user has an approved signup for role."""
     event_ids: set[int] = set()
     session_ids: set[int] = set()
     for session in store.list_sessions(state_id=state_id):
         for signup in session.get("signups", []):
             if (
                 signup.get("userId") == user_id
-                and signup.get("role") == "JUDGE"
+                and signup.get("role") == role
                 and signup.get("approved") is True
             ):
                 session_ids.add(int(session["id"]))
@@ -109,6 +107,13 @@ def _user_signed_up_judge_ids(
                     event_ids.add(int(session["eventId"]))
                 break
     return event_ids, session_ids
+
+
+def _user_signed_up_judge_ids(
+    store: JsonStore, user_id: int, state_id: int | None = None
+) -> tuple[set[int], set[int]]:
+    """Return (event_ids, session_ids) where user has an approved JUDGE signup."""
+    return _user_signed_up_role_ids(store, user_id, "JUDGE", state_id=state_id)
 
 
 def _can_access_event_docs(store: JsonStore, user: dict, event: dict) -> bool:
@@ -130,7 +135,7 @@ def _can_access_session_docs(store: JsonStore, user: dict, session: dict) -> boo
 def _doc_visibility(doc: Dict[str, Any]) -> str:
     """Return the document visibility, defaulting legacy records to PUBLIC."""
     vis = doc.get("visibility")
-    return vis if vis in ("PUBLIC", "JUDGE_SIGNED_UP") else "PUBLIC"
+    return vis if vis in ("PUBLIC", "JUDGE_SIGNED_UP", "COMPETITOR_SIGNED_UP") else "PUBLIC"
 
 
 def _doc_public(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -224,19 +229,27 @@ async def list_visible_documents(
     is_admin = user.get("role") == "ADMIN"
     signed_event_ids: set[int] = set()
     signed_session_ids: set[int] = set()
+    comp_event_ids: set[int] = set()
+    comp_session_ids: set[int] = set()
     if not is_admin:
         signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
             store, user["sub"], state_id=user.get("stateId")
         )
+        comp_event_ids, comp_session_ids = _user_signed_up_role_ids(
+            store, user["sub"], "COMPETITOR", state_id=user.get("stateId")
+        )
     documents: list[Dict[str, Any]] = []
     for doc in store.list_all_documents():
-        if _doc_visibility(doc) != "PUBLIC":
+        vis = _doc_visibility(doc)
+        if vis != "PUBLIC":
             if not is_admin:
+                ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else signed_event_ids
+                sess_ids = comp_session_ids if vis == "COMPETITOR_SIGNED_UP" else signed_session_ids
                 if doc.get("scope") == "EVENT":
-                    if int(doc.get("eventId") or 0) not in signed_event_ids:
+                    if int(doc.get("eventId") or 0) not in ev_ids:
                         continue
                 else:
-                    if int(doc.get("sessionId") or 0) not in signed_session_ids:
+                    if int(doc.get("sessionId") or 0) not in sess_ids:
                         continue
             elif not is_super_admin(user) and doc.get("stateId") != user.get("stateId"):
                 # State admins only see private documents from their own state.
@@ -439,20 +452,22 @@ async def download_document(
     if doc.get("kind") != "FILE":
         raise HTTPException(400, "External link documents do not have a downloadable file")
 
-    if _doc_visibility(doc) != "PUBLIC":
+    vis = _doc_visibility(doc)
+    if vis != "PUBLIC":
         if not user:
-            raise HTTPException(403, "Documents are only available to judges signed up for this event")
+            raise HTTPException(403, "Documents are only available to signed-up participants for this event")
         assert_state_access(user, doc.get("stateId"))
         if user.get("role") != "ADMIN":
-            signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
-                store, user["sub"], state_id=user.get("stateId")
+            req_role = "COMPETITOR" if vis == "COMPETITOR_SIGNED_UP" else "JUDGE"
+            signed_event_ids, signed_session_ids = _user_signed_up_role_ids(
+                store, user["sub"], req_role, state_id=user.get("stateId")
             )
             if doc.get("scope") == "EVENT":
                 if int(doc.get("eventId") or 0) not in signed_event_ids:
-                    raise HTTPException(403, "Documents are only available to judges signed up for this event")
+                    raise HTTPException(403, "Documents are only available to signed-up participants for this event")
             else:
                 if int(doc.get("sessionId") or 0) not in signed_session_ids:
-                    raise HTTPException(403, "Documents are only available to judges signed up for this event")
+                    raise HTTPException(403, "Documents are only available to signed-up participants for this event")
 
     raw = store.read_document_blob(doc_id)
     if raw is None:
