@@ -128,7 +128,7 @@ function render() {
   mainView.style.width = '100%';
   mainView.style.margin = '0';
   mainView.style.boxSizing = 'border-box';
-  mainView.style.paddingLeft = '210px';
+  mainView.style.paddingLeft = currentUser ? '210px' : '1.5rem';
   mainView.style.paddingRight = currentUser ? '240px' : '1.5rem';
   app.appendChild(mainView);
 
@@ -150,7 +150,7 @@ function render() {
       ${currentUser.isSuperAdmin ? '<a href="#/admin/chat">Live Chat</a><a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
-  } else {
+  } else if (currentUser) {
     const docsSidebar = document.createElement('aside');
     docsSidebar.className = 'admin-sidebar';
     docsSidebar.id = 'docs-sidebar';
