@@ -214,7 +214,7 @@ function render() {
 
     (async () => {
       try {
-        const signups = await apiGet('/mine/signups').catch(() => []);
+        const signups = await apiGet('/sessions/me/signups').catch(() => []);
         const active = (Array.isArray(signups) ? signups : []).filter(
           s => !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase())
         );

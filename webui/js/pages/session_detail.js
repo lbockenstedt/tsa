@@ -14,7 +14,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
     try {
         const [session, mySignups] = await Promise.all([
             apiGet('/sessions/' + id),
-            apiGet('/mine/signups').catch(() => []),
+            apiGet('/sessions/me/signups').catch(() => []),
         ]);
         container.innerHTML = '';
         const isAdmin = user.role === 'ADMIN';
