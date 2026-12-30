@@ -293,6 +293,14 @@ async def admin_chat_clear_thread(request: Request, user_id: int,
     return {"ok": True}
 
 
+@admin_router.post("/purge", response_model=Dict[str, Any])
+async def admin_chat_purge(request: Request, admin: dict = Depends(require_super_admin)):
+    """Delete every user's live chat messages and Bot Framework thread meta."""
+    store: JsonStore = request.app.state.store
+    cleared = store.purge_chat_messages()
+    return {"ok": True, "cleared": cleared}
+
+
 @admin_router.get("", response_model=Dict[str, Any])
 async def get_chat_config(request: Request, admin: dict = Depends(require_super_admin)):
     """Return the Teams live chat configuration."""

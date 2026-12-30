@@ -1440,8 +1440,8 @@ class ModulesUpdateIn(BaseModel):
     membership: Optional[bool] = None
     registration: Optional[bool] = None
     cms: Optional[bool] = None
-    judgePro: Optional[bool] = None
-    answerWrite: Optional[bool] = None
+    rubricScore: Optional[bool] = None
+    examCenter: Optional[bool] = None
 
 
 @router.get("/modules", response_model=Dict[str, bool])

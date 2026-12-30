@@ -13,7 +13,7 @@ from tsa.security.cloud_vault import CloudVault, vault_from_env
 from tsa.config import get_settings
 
 class JsonStore:
-    MODULE_KEYS = ("membership", "registration", "cms", "judgePro", "answerWrite")
+    MODULE_KEYS = ("membership", "registration", "cms", "rubricScore", "examCenter")
 
     def __init__(self, data_dir: Union[str, Path], fernet_box: FernetBox | None = None, vault: CloudVault | None = None):
         self.data_dir = Path(data_dir)
@@ -670,6 +670,22 @@ class JsonStore:
         stored = meta.get(str(user_id))
         return stored if isinstance(stored, dict) else {}
 
+    def purge_chat_messages(self) -> int:
+        """Delete every user's chat messages and Bot Framework thread meta; returns the number of messages cleared."""
+        with self.transaction():
+            threads_path = self.data_dir / "chat_threads.json"
+            threads = self._read_json(threads_path, {})
+            cleared = 0
+            if isinstance(threads, dict):
+                cleared = sum(len(messages) for messages in threads.values()
+                              if isinstance(messages, list))
+            if cleared or threads_path.exists():
+                self._write_json(threads_path, {})
+            meta_path = self.data_dir / "chat_thread_meta.json"
+            if meta_path.exists():
+                self._write_json(meta_path, {})
+            return cleared
+
     def clear_chat_messages(self, user_id: Union[int, str]) -> bool:
         """Delete one user's chat messages and Bot Framework thread meta; True when something was removed."""
         with self.transaction():
@@ -1268,7 +1284,7 @@ class JsonStore:
             self._write_json(self.data_dir / "registrations.json", kept)
             return True
 
-    # ── Judge Pro: rubrics / submissions / scores (Phase 2 feature module) ──
+    # ── Digital Scoring: rubrics / submissions / scores (Phase 2 feature module) ──
 
     def list_rubrics(self, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
         rubrics = self._read_json(self.data_dir / "rubrics.json", [])

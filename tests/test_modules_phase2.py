@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import login_as
 
-JUDGE_PRO_PATHS = ("/api/rubrics", "/api/submissions", "/api/scores", "/api/scores/tabulate/1")
+RUBRIC_SCORE_PATHS = ("/api/rubrics", "/api/submissions", "/api/scores", "/api/scores/tabulate/1")
 
 
 def _create_state(client: TestClient, name: str, code: str) -> int:
@@ -23,10 +23,10 @@ def _create_event(client: TestClient, state_id: int, name: str) -> dict:
     return response.json()
 
 
-def _enable_judge_pro(client: TestClient):
-    response = client.put("/api/admin/modules", json={"judgePro": True})
+def _enable_rubric_score(client: TestClient):
+    response = client.put("/api/admin/modules", json={"rubricScore": True})
     assert response.status_code == 200
-    assert response.json()["judgePro"] is True
+    assert response.json()["rubricScore"] is True
 
 
 def _create_judge(client: TestClient, state_id: int, email: str, name: str) -> dict:
@@ -41,27 +41,27 @@ def _create_judge(client: TestClient, state_id: int, email: str, name: str) -> d
     return response.json()
 
 
-def test_judge_pro_routes_gated_when_disabled(client: TestClient):
+def test_rubric_score_routes_gated_when_disabled(client: TestClient):
     # Unauthenticated requests are rejected before anything else.
-    for path in JUDGE_PRO_PATHS:
+    for path in RUBRIC_SCORE_PATHS:
         assert client.get(path).status_code == 401, f"{path} should be 401 when unauthenticated"
 
     login_as(client, "admin@tsa.local", "password")
-    for path in JUDGE_PRO_PATHS:
+    for path in RUBRIC_SCORE_PATHS:
         response = client.get(path)
-        assert response.status_code == 403, f"{path} should be 403 while judgePro is off"
-        assert "judgePro" in response.json()["error"]
+        assert response.status_code == 403, f"{path} should be 403 while rubricScore is off"
+        assert "rubricScore" in response.json()["error"]
 
 
-def test_enable_judge_pro_via_admin_modules(client: TestClient):
+def test_enable_rubric_score_via_admin_modules(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
-    _enable_judge_pro(client)
+    _enable_rubric_score(client)
 
     status = client.get("/api/modules/status").json()
-    assert status["judgePro"] is True
+    assert status["rubricScore"] is True
     # Other modules stay off.
     assert status["membership"] is False
-    assert status["answerWrite"] is False
+    assert status["examCenter"] is False
 
     # Routes now respond instead of 403-gating on the module flag.
     assert client.get("/api/rubrics").status_code == 200
@@ -71,7 +71,7 @@ def test_enable_judge_pro_via_admin_modules(client: TestClient):
 
 def test_rubric_creation_and_validation(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
-    _enable_judge_pro(client)
+    _enable_rubric_score(client)
     state_id = _create_state(client, "Ohio", "OH")
     event = _create_event(client, state_id, "Ohio State Conference")
 
@@ -102,7 +102,7 @@ def test_rubric_creation_and_validation(client: TestClient):
 
 def test_submission_and_score_crud_with_weighted_totals(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
-    _enable_judge_pro(client)
+    _enable_rubric_score(client)
     state_id = _create_state(client, "Michigan", "MI")
     event = _create_event(client, state_id, "Michigan State Conference")
 
@@ -157,7 +157,7 @@ def test_submission_and_score_crud_with_weighted_totals(client: TestClient):
 
 def test_judge_scoring_and_tabulation(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
-    _enable_judge_pro(client)
+    _enable_rubric_score(client)
     state_id = _create_state(client, "Texas", "TX")
     event = _create_event(client, state_id, "Texas State Conference")
 
@@ -221,9 +221,9 @@ def test_judge_scoring_and_tabulation(client: TestClient):
     assert client.get("/api/scores/tabulate/999999").status_code == 404
 
 
-def test_competitor_role_cannot_use_judge_pro(client: TestClient):
+def test_competitor_role_cannot_use_rubric_score(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
-    _enable_judge_pro(client)
+    _enable_rubric_score(client)
     state_id = _create_state(client, "Florida", "FL")
     _create_event(client, state_id, "Florida State Conference")
 
@@ -237,6 +237,6 @@ def test_competitor_role_cannot_use_judge_pro(client: TestClient):
     student_session = TestClient(client.app)
     login_as(student_session, "student@fl.local", "password")
 
-    for path in JUDGE_PRO_PATHS:
+    for path in RUBRIC_SCORE_PATHS:
         response = student_session.get(path)
         assert response.status_code == 403, f"{path} should be 403 for a competitor"

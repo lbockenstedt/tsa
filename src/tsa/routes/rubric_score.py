@@ -1,6 +1,6 @@
-# TSA Judge Pro Router (Phase 2 feature module)
+# TSA Digital Scoring Router (Phase 2 feature module)
 # Rubrics, project submissions, digital scoring, and tabulation — all gated
-# behind the `judgePro` module flag.
+# behind the `rubricScore` module flag.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -11,27 +11,27 @@ from pydantic import BaseModel, Field
 from tsa.auth import assert_state_access, is_super_admin, require_auth
 from tsa.store import JsonStore, utc_now_iso
 
-router = APIRouter(prefix="/api", tags=["judge-pro"])
+router = APIRouter(prefix="/api", tags=["rubric-score"])
 
-JUDGE_PRO_ROLES = ("ADMIN", "JUDGE")
+RUBRIC_SCORE_ROLES = ("ADMIN", "JUDGE")
 
 
 def _module_dependency(staff_only: bool):
-    """Build a dependency that requires auth, the judgePro flag, and optionally a judge/admin role."""
+    """Build a dependency that requires auth, the rubricScore flag, and optionally a judge/admin role."""
 
     async def dependency(request: Request) -> Dict[str, Any]:
         user = await require_auth(request)
-        if staff_only and user.get("role") not in JUDGE_PRO_ROLES:
+        if staff_only and user.get("role") not in RUBRIC_SCORE_ROLES:
             raise HTTPException(403, "Judge or admin access required")
         store: JsonStore = request.app.state.store
-        if not store.get_modules_config().get("judgePro", False):
-            raise HTTPException(403, "The 'judgePro' module is disabled")
+        if not store.get_modules_config().get("rubricScore", False):
+            raise HTTPException(403, "The 'rubricScore' module is disabled")
         return user
 
     return dependency
 
 
-require_judge_pro_staff = _module_dependency(staff_only=True)
+require_rubric_score_staff = _module_dependency(staff_only=True)
 
 
 def _assert_event_access(user: Dict[str, Any], store: JsonStore, event_id: int) -> Dict[str, Any]:
@@ -83,7 +83,7 @@ def _normalize_criteria(criteria: List[CriterionIn]) -> List[Dict[str, Any]]:
 async def list_rubrics(
     request: Request,
     eventId: Optional[int] = None,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     rubrics = store.list_rubrics(event_id=eventId)
@@ -101,7 +101,7 @@ async def list_rubrics(
 async def create_rubric(
     request: Request,
     body: RubricIn,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     _assert_event_access(user, store, body.eventId)
@@ -127,7 +127,7 @@ async def list_submissions(
     request: Request,
     eventId: Optional[int] = None,
     competitorId: Optional[int] = None,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     submissions = store.list_submissions(event_id=eventId, competitor_id=competitorId)
@@ -141,7 +141,7 @@ async def list_submissions(
 async def create_submission(
     request: Request,
     body: SubmissionIn,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     _assert_event_access(user, store, body.eventId)
@@ -190,7 +190,7 @@ async def list_scores(
     eventId: Optional[int] = None,
     rubricId: Optional[int] = None,
     competitorId: Optional[int] = None,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     scores = store.list_scores(
@@ -206,7 +206,7 @@ async def list_scores(
 async def create_score(
     request: Request,
     body: ScoreIn,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     rubric = store.get_rubric(body.rubricId)
@@ -237,7 +237,7 @@ async def create_score(
 async def tabulate_scores(
     request: Request,
     event_id: int,
-    user: Dict[str, Any] = Depends(require_judge_pro_staff),
+    user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     """Aggregate every rubric score for an event into a weighted, ranked leaderboard."""
     store: JsonStore = request.app.state.store

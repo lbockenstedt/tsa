@@ -9,7 +9,7 @@ async function fetchModuleStatus() {
   try {
     return await apiGet('/modules/status');
   } catch (_) {
-    return { membership: false, registration: false, cms: false, judgePro: false, answerWrite: false };
+    return { membership: false, registration: false, cms: false, rubricScore: false, examCenter: false };
   }
 }
 

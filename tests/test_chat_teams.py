@@ -437,3 +437,31 @@ def test_expired_chat_messages_are_pruned(client: TestClient, super_admin: TestC
     })
     assert [m["text"] for m in store.list_chat_messages(7)] == ["old question"]
     assert len(store.list_chat_threads()) == 1
+
+
+def test_admin_purge_chat_messages_clears_every_thread(client: TestClient, super_admin: TestClient) -> None:
+    store = client.app.state.store
+
+    # Non-admin sessions cannot purge.
+    student = _register(client, "purgestudent@tsa.local")  # session switches to the student
+    assert client.post("/api/admin/chat/purge").status_code == 403
+
+    # Seed the student's thread with a message and thread meta.
+    login_as(client, "admin@tsa.local", "password")
+    seeded = client.post("/api/chat/teams-webhook", json={
+        "text": "Question before purge",
+        "from": "purgestudent@tsa.local",
+    })
+    assert seeded.status_code == 200
+    store.set_chat_thread_meta(student["id"], "conv-purge", "https://svc.example.test")
+    assert len(store.list_chat_threads()) == 1
+
+    purged = client.post("/api/admin/chat/purge")
+    assert purged.status_code == 200
+    assert purged.json() == {"ok": True, "cleared": 1}
+
+    assert client.get("/api/admin/chat/threads").json() == {"threads": []}
+    assert store.get_chat_thread_meta(student["id"]) == {}
+
+    # A second purge with nothing stored clears zero messages.
+    assert client.post("/api/admin/chat/purge").json() == {"ok": True, "cleared": 0}

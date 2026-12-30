@@ -585,6 +585,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
           </div>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-purge-chat" class="secondary">Purge Messages Now</button>
           <button type="button" id="btn-save-chat">Save</button>
         </div>
         <p id="chat-config-feedback"></p>
@@ -597,7 +598,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         </div>
         <p class="subtle" style="margin-top:0;">Toggle optional feature modules for this deployment. All modules are off by default; nav links and APIs for a module stay hidden/disabled until enabled.</p>
         <div class="form-grid" style="margin-top:0.65rem;">
-          ${[['membership', 'Membership Management (Chapters &amp; Members)'], ['registration', 'Conference Registration'], ['cms', 'Content Management (CMS)'], ['judgePro', 'Judge Pro'], ['answerWrite', 'Answer Write']].map(([key, label]) => `
+          ${[['membership', 'Membership Management (Chapters &amp; Members)'], ['registration', 'Conference Registration'], ['cms', 'Content Management (CMS)'], ['rubricScore', 'Digital Scoring'], ['examCenter', 'Online Testing']].map(([key, label]) => `
             <div class="span-full">
               <label><input type="checkbox" id="module-${key}" ${modulesConfig[key] ? 'checked' : ''}> ${label}</label>
             </div>`).join('')}
@@ -888,6 +889,21 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     btn.disabled = false;
   });
 
+  document.getElementById('btn-purge-chat').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-purge-chat');
+    const fb = document.getElementById('chat-config-feedback');
+    if (!confirm('Purge ALL live chat messages and thread meta for every user? This cannot be undone.')) return;
+    btn.disabled = true;
+    fb.innerText = 'Purging chat messages...';
+    try {
+      const res = await apiPost('/admin/chat/purge');
+      fb.innerText = `Purged ${res.cleared} chat message${res.cleared === 1 ? '' : 's'}.`;
+    } catch (error) {
+      fb.innerText = `Purge failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
   document.getElementById('btn-save-modules').addEventListener('click', async () => {
     const btn = document.getElementById('btn-save-modules');
     const fb = document.getElementById('modules-feedback');
@@ -898,8 +914,8 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         membership: document.getElementById('module-membership').checked,
         registration: document.getElementById('module-registration').checked,
         cms: document.getElementById('module-cms').checked,
-        judgePro: document.getElementById('module-judgePro').checked,
-        answerWrite: document.getElementById('module-answerWrite').checked,
+        rubricScore: document.getElementById('module-rubricScore').checked,
+        examCenter: document.getElementById('module-examCenter').checked,
       });
       const enabled = Object.values(res).filter(Boolean);
       fb.innerText = enabled.length

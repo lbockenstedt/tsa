@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import login_as
 
-MODULE_KEYS = {"membership", "registration", "cms", "judgePro", "answerWrite"}
+MODULE_KEYS = {"membership", "registration", "cms", "rubricScore", "examCenter"}
 
 
 def _create_state(client: TestClient, name: str, code: str) -> int:
@@ -47,7 +47,7 @@ def test_enable_membership_module_via_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     response = client.put("/api/admin/modules", json={"membership": True})
     assert response.status_code == 200
-    assert response.json() == {"membership": True, "registration": False, "cms": False, "judgePro": False, "answerWrite": False}
+    assert response.json() == {"membership": True, "registration": False, "cms": False, "rubricScore": False, "examCenter": False}
 
     status = client.get("/api/modules/status").json()
     assert status["membership"] is True

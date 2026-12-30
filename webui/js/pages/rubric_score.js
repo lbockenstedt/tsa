@@ -1,7 +1,7 @@
-// webui/js/pages/judge_pro.js — Judge Pro page: rubrics, submissions, scoring, tabulation
+// webui/js/pages/rubric_score.js — Digital Scoring page: rubrics, submissions, scoring, tabulation
 import { apiGet, apiPost, esc } from '../api.js';
 
-const MODULE_FLAG_DEFAULTS = { membership: false, registration: false, cms: false, judgePro: false, answerWrite: false };
+const MODULE_FLAG_DEFAULTS = { membership: false, registration: false, cms: false, rubricScore: false, examCenter: false };
 
 async function fetchModuleStatus() {
   try {
@@ -11,16 +11,16 @@ async function fetchModuleStatus() {
   }
 }
 
-export async function renderJudgePro(container, { user }) {
+export async function renderRubricScore(container, { user }) {
   const flags = await fetchModuleStatus();
-  if (!flags.judgePro) {
-    container.innerHTML = '<h2>Judge Pro</h2><div class="alert alert-error">The Judge Pro module is disabled. An administrator can enable it under Admin → System → Feature Modules.</div>';
+  if (!flags.rubricScore) {
+    container.innerHTML = '<h2>Digital Scoring</h2><div class="alert alert-error">The Digital Scoring module is disabled. An administrator can enable it under Admin → System → Feature Modules.</div>';
     return;
   }
 
   const isStaff = user && (user.role === 'ADMIN' || user.role === 'JUDGE');
   if (!isStaff) {
-    container.innerHTML = '<h2>Judge Pro</h2><p>Access denied.</p>';
+    container.innerHTML = '<h2>Digital Scoring</h2><p>Access denied.</p>';
     return;
   }
 
@@ -42,7 +42,7 @@ export async function renderJudgePro(container, { user }) {
   const eventRubrics = rubrics.filter((r) => r.eventId === Number(eventId));
 
   container.innerHTML = `
-    <h2>Judge Pro</h2>
+    <h2>Digital Scoring</h2>
     <div class="card-grid">
       <div class="card">
         <h3>Event</h3>
@@ -153,7 +153,7 @@ export async function renderJudgePro(container, { user }) {
 
   const eventSelect = document.getElementById('jp-event');
   if (eventSelect && events.length) {
-    eventSelect.addEventListener('change', () => renderJudgePro(container, { user }));
+    eventSelect.addEventListener('change', () => renderRubricScore(container, { user }));
   }
 
   function renderCriteriaInputs() {
@@ -191,7 +191,7 @@ export async function renderJudgePro(container, { user }) {
         criteria,
       });
       fb.innerText = 'Rubric added.';
-      renderJudgePro(container, { user });
+      renderRubricScore(container, { user });
     } catch (err) {
       fb.innerText = err.message || 'Failed to add rubric.';
     }
@@ -206,7 +206,7 @@ export async function renderJudgePro(container, { user }) {
         fileUrl: document.getElementById('jp-file-url').value,
       });
       fb.innerText = 'Submission logged.';
-      renderJudgePro(container, { user });
+      renderRubricScore(container, { user });
     } catch (err) {
       fb.innerText = err.message || 'Failed to log submission.';
     }
@@ -229,7 +229,7 @@ export async function renderJudgePro(container, { user }) {
         comments: document.getElementById('jp-score-comments').value,
       });
       fb.innerText = `Score recorded — weighted total ${Number(score.totalScore).toFixed(2)}.`;
-      renderJudgePro(container, { user });
+      renderRubricScore(container, { user });
     } catch (err) {
       fb.innerText = err.message || 'Failed to record score.';
     }

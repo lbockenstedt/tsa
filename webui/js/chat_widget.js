@@ -26,7 +26,8 @@ function renderMessages(listEl, messages) {
     return `
       <div style="display:flex;justify-content:${mine ? 'flex-end' : 'flex-start'};margin:0.3rem 0;">
         <div style="max-width:80%;padding:0.4rem 0.6rem;border-radius:10px;font-size:0.85rem;
-          background:${mine ? '#2563eb' : '#e5e7eb'};color:${mine ? '#fff' : '#111827'};text-align:left;">
+          background:${mine ? '#dbeafe' : '#e5e7eb'};color:#111827;text-align:left;">
+          <div style="font-size:0.72rem;font-weight:600;color:#111827;margin-bottom:0.15rem;">${esc(mine ? 'You' : (m.sender || 'Support'))}</div>
           <div>${esc(m.text)}</div>
           <div style="font-size:0.7rem;opacity:0.75;margin-top:0.15rem;">${esc(fmtDate(m.createdAt))}</div>
         </div>
