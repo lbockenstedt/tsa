@@ -158,7 +158,7 @@ function render() {
     docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">Loading…</span>';
     app.appendChild(docsSidebar);
 
-    (async () => {
+    const loadDocsSidebar = async () => {
       try {
         const reqs = [
           apiGet('/documents/public').catch(() => ({ documents: [] })),
@@ -204,7 +204,9 @@ function render() {
       } catch {
         docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">Unable to load documents.</span>';
       }
-    })();
+    };
+    loadDocsSidebar();
+    window.refreshDocsSidebar = loadDocsSidebar;
   }
 
   if (currentUser) {
@@ -215,7 +217,7 @@ function render() {
     signupsSidebar.innerHTML = '<strong>My Current Signups</strong><span class="muted" style="font-size:0.8rem;">Loading…</span>';
     app.appendChild(signupsSidebar);
 
-    (async () => {
+    const loadSignupsSidebar = async () => {
       try {
         const signups = await apiGet('/sessions/me/signups').catch(() => []);
         const active = (Array.isArray(signups) ? signups : []).filter(
@@ -235,8 +237,14 @@ function render() {
       } catch {
         signupsSidebar.innerHTML = '<strong>My Current Signups</strong><span class="muted" style="font-size:0.8rem;">Unable to load signups.</span>';
       }
-    })();
+    };
+    loadSignupsSidebar();
+    window.refreshSignupsSidebar = loadSignupsSidebar;
   }
+  window.refreshSidebars = () => {
+    window.refreshDocsSidebar?.();
+    window.refreshSignupsSidebar?.();
+  };
 
   const footer = document.createElement('footer');
   footer.className = 'footer';

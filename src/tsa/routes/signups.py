@@ -153,6 +153,27 @@ def _create_judge_signup_in_tx(
     if not slot:
         raise HTTPException(status_code=400, detail="Invalid time slot")
 
+    # Prevent time-overlapping judge signups across all sessions
+    new_start = datetime.fromisoformat(slot["startsAt"].replace("Z", "+00:00"))
+    new_end = datetime.fromisoformat(slot["endsAt"].replace("Z", "+00:00"))
+    for other_sess in store.list_sessions():
+        other_slots = {ts["id"]: ts for ts in other_sess.get("timeSlots", [])}
+        for s in other_sess.get("signups", []):
+            if s.get("userId") != user["sub"] or s.get("role") != "JUDGE":
+                continue
+            if str(s.get("status", "")).upper() in ("CANCELLED", "WITHDRAWN"):
+                continue
+            other_slot = other_slots.get(s.get("timeSlotId"))
+            if not other_slot:
+                continue
+            ex_start = datetime.fromisoformat(other_slot["startsAt"].replace("Z", "+00:00"))
+            ex_end = datetime.fromisoformat(other_slot["endsAt"].replace("Z", "+00:00"))
+            if new_start < ex_end and ex_start < new_end:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Time conflict with existing judge signup ({other_sess.get('name', 'another session')})",
+                )
+
     judge_cap = int(slot.get("judgeCapacity", 2))
     judge_taken = sum(
         1 for s in session.get("signups", [])

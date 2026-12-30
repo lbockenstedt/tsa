@@ -275,6 +275,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   }
 
   async function refreshJudgeSections(notice = '') {
+    window.refreshSidebars?.();
     await renderJudgeSchedule(container, { user, onAuth, ...currentFilterState(), initialNotice: notice });
   }
 
@@ -885,6 +886,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             initialNotice: `Signed up & approved for ${succeededCount} slot(s)!`
           });
         } else {
+          window.refreshSidebars?.();
           await renderJudgeSchedule(container, {
             user: authedUser,
             onAuth,

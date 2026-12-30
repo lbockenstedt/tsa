@@ -242,6 +242,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     btn.addEventListener('click', async () => {
                         const slotId = Number(btn.getAttribute('data-judge-slot'));
                         await apiPost(`/sessions/${id}/signups`, { role: 'JUDGE', timeSlotId: slotId });
+                        window.refreshSidebars?.();
                         renderSessionDetail(container, { id, user, navigate });
                     });
                 });
