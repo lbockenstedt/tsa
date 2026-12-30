@@ -133,7 +133,9 @@ async def chat_send(request: Request, body: ChatSendIn, user: dict = Depends(req
     if not cfg.get("enabled"):
         raise HTTPException(403, "Live chat is disabled")
     message = store.add_chat_message(user["id"], "user", text)
-    delivered, teams_message_id = _post_to_teams(store, cfg, text)
+    sender_label = f"{user.get('name') or 'User'} ({user.get('email') or ''})".strip()
+    teams_text = f"**{sender_label}**:\n{text}"
+    delivered, teams_message_id = _post_to_teams(store, cfg, teams_text)
     if delivered and teams_message_id:
         index = len(store.list_chat_messages(user["id"])) - 1
         store.update_chat_message_teams_id(user["id"], index, teams_message_id)
