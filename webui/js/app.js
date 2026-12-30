@@ -163,13 +163,15 @@ function render() {
         const reqs = [
           apiGet('/documents/public').catch(() => ({ documents: [] })),
           apiGet('/events').catch(() => []),
+          apiGet('/sessions/public?onlyOpenJudgeSlots=false').catch(() => []),
         ];
         if (currentUser) {
           reqs.push(apiGet('/documents').catch(() => ({ documents: [] })));
           reqs.push(apiGet('/documents/my').catch(() => ({ documents: [] })));
         }
-        const [pubRes, eventsList, ...authedResults] = await Promise.all(reqs);
+        const [pubRes, eventsList, sessionsList, ...authedResults] = await Promise.all(reqs);
         const eventsById = new Map((Array.isArray(eventsList) ? eventsList : []).map(e => [Number(e.id), e.name]));
+        const sessionsById = new Map((Array.isArray(sessionsList) ? sessionsList : []).map(s => [Number(s.id), s.name]));
         const byId = new Map();
         for (const res of [pubRes, ...authedResults]) {
           for (const d of (res?.documents || [])) {
@@ -183,7 +185,7 @@ function render() {
         }
         const grouped = new Map();
         for (const d of allDocs) {
-          const groupName = d.sessionName || d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
+          const groupName = d.sessionName || (d.sessionId ? sessionsById.get(Number(d.sessionId)) : null) || d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
           if (!grouped.has(groupName)) grouped.set(groupName, []);
           grouped.get(groupName).push(d);
         }
