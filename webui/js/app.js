@@ -79,9 +79,8 @@ function render() {
   if (currentUser) {
     navbar.innerHTML = `
       <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
-        <a href="#/events">Events</a>
         <a href="#/mine">My signups</a>
-        <a href="#/judge">Event Schedule</a>
+        <a href="#/judge">Search Events</a>
         ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
         ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
         ${moduleFlags.rubricScore ? '<a href="#/rubric-score">Digital Scoring</a>' : ''}
