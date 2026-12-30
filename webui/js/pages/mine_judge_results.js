@@ -200,28 +200,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '<div id="judge-search-results"></div>';
   html += submitBarHtml('judge-submit-bar-bottom');
 
-  // --- Section 2: Assigned Schedule & Event Documents (authed only) ---
+  // --- Section 2: Assigned Schedule (authed only) ---
   if (isAuthed) {
-
-    html += '<h2>Event Document Repository</h2>';
-    const docConferences = (myDocRepo && myDocRepo.conferences) || [];
-    if (!docConferences.length) {
-      html += '<p class="muted">Sign up for an event above to unlock its rubrics, rules, and judge documents.</p>';
-    } else {
-      for (const conf of docConferences) {
-        html += '<div class="card doc-repo-card">';
-        html += `<h3>${esc(conf.eventName)}${conf.eventLevel ? ' (' + esc(conf.eventLevel) + ')' : ''}${conf.stateName ? ' · ' + esc(conf.stateName) : ''}</h3>`;
-        html += '<div class="doc-section"><h4>Conference Documents</h4>';
-        html += renderDocItemsHtml(conf.documents, { emptyText: 'No conference-wide documents uploaded yet.' });
-        html += '</div>';
-        for (const sess of conf.sessions || []) {
-          html += `<div class="doc-section"><h4>${esc(sess.sessionName)} Documents</h4>`;
-          html += renderDocItemsHtml(sess.documents, { emptyText: 'No documents uploaded for this individual event yet.' });
-          html += '</div>';
-        }
-        html += '</div>';
-      }
-    }
 
     if (judgeAssignments.length) {
       html += '<div class="section-header-row"><h2>My Judge Schedule</h2><div class="actions-right"><button type="button" id="print-schedule-btn" class="btn-primary btn-small">Print Schedule</button></div></div>';
