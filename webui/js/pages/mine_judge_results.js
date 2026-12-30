@@ -37,8 +37,10 @@ export async function renderMySignups(container, { user }) {
     }
     html += '</tbody></table>';
   }
+  }
 
-  // --- My Competitor Schedule table ---
+  // --- My Competitor Schedule table (hidden for JUDGE accounts) ---
+  if (!user || user.role !== 'JUDGE') {
   const compAssignments = assignments.asCompetitor || [];
   html += '<h2>My Competitor Schedule</h2>';
   if (!compAssignments.length) {
@@ -58,6 +60,7 @@ export async function renderMySignups(container, { user }) {
         '</tr>';
     }
     html += '</tbody></table>';
+  }
   }
 
   container.innerHTML = html;
