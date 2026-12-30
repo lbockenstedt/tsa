@@ -144,10 +144,10 @@ def _create_judge_signup_in_tx(
             raise HTTPException(status_code=400, detail="Please select a time slot to judge")
 
     if any(
-        s["userId"] == user["sub"] and s["role"] == "JUDGE" and s.get("timeSlotId") == resolved_slot_id
+        s["userId"] == user["sub"] and s["role"] == "JUDGE"
         for s in session.get("signups", [])
     ):
-        raise HTTPException(status_code=409, detail="Duplicate signup")
+        raise HTTPException(status_code=409, detail="You are already signed up to judge this session")
 
     slot = next((ts for ts in session.get("timeSlots", []) if ts["id"] == resolved_slot_id), None)
     if not slot:
