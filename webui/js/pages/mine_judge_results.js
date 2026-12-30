@@ -112,7 +112,7 @@ function attachPhoneAutoFormat(inputEl) {
   });
 }
 
-export async function renderJudgeSchedule(container, { user = null, onAuth = null, orgToken = '', initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = false, initialNotice = '' } = {}) {
+export async function renderJudgeSchedule(container, { user = null, onAuth = null, orgToken = '', initialQuery = '', initialEventId = '', initialDate = '', initialSchedule = '', initialOnlyOpen = true, initialNotice = '' } = {}) {
   if (container._judgeHoldInterval) { clearInterval(container._judgeHoldInterval); container._judgeHoldInterval = null; }
   const holdToken = getHoldToken();
   container.innerHTML = '<p>Loading…</p>';
@@ -187,7 +187,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '<div class="judge-filter-field"><label for="judge-schedule-search">Schedule Search</label>' +
     `<input type="search" id="judge-schedule-search" placeholder="Search schedule (date, time, or room)..." value="${esc(initialSchedule)}"></div>`;
   html += '</div><div class="judge-filter-actions">';
-  html += '<label class="judge-only-open-label"><input type="checkbox" id="judge-only-open"> Only events with open judge slots</label>';
+  html += '<label class="judge-only-open-label"><input type="checkbox" id="judge-only-open" checked> Only events with open judge slots</label>';
   html += '<button id="judge-clear-filters" class="secondary">Clear Filters</button>';
   html += '</div></div>';
   html += '<div id="judge-results-summary" class="judge-results-summary"></div>';
@@ -784,7 +784,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     locationSelect.value = '';
     scheduleDate.value = '';
     scheduleSearch.value = '';
-    onlyOpenCheck.checked = false;
+    onlyOpenCheck.checked = true;
     loadJudgeEvents();
   });
 
