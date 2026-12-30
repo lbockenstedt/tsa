@@ -259,7 +259,7 @@ async def entra_callback(request: Request, code: str = "", state: str = ""):
     tenant_id = str(cfg["tenantId"]).strip()
     client_id = str(cfg["clientId"]).strip()
     client_secret = str(cfg.get("clientSecret") or "").strip()
-    if client_secret.startswith("kv:") and getattr(store, "vault", None) is not None:
+    if client_secret.startswith(("kv:", "https://")) and getattr(store, "vault", None) is not None:
         client_secret = str(store.vault.resolve_ref(client_secret) or "").strip()
     redirect_uri = str(request.url_for("entra_callback"))
     token_url = ENTRA_TOKEN_URL.format(tenant_id=quote(tenant_id, safe=""))
