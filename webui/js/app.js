@@ -124,9 +124,7 @@ function render() {
   mainView.id = 'main-view';
   mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
-  if (currentUser && currentUser.role === 'ADMIN') {
-    mainView.classList.add('has-admin-sidebar');
-  }
+  mainView.classList.add('has-admin-sidebar');
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {
@@ -147,6 +145,60 @@ function render() {
       ${currentUser.isSuperAdmin ? '<a href="#/admin/chat">Live Chat</a><a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
+  } else {
+    const docsSidebar = document.createElement('aside');
+    docsSidebar.className = 'admin-sidebar';
+    docsSidebar.id = 'docs-sidebar';
+    docsSidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:2.75rem;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
+    docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">Loading…</span>';
+    app.appendChild(docsSidebar);
+
+    (async () => {
+      try {
+        const reqs = [
+          apiGet('/documents/public').catch(() => ({ documents: [] })),
+          apiGet('/documents/search-events').catch(() => ({ documents: [] })),
+        ];
+        if (currentUser) {
+          reqs.push(apiGet('/documents/my').catch(() => ({ documents: [] })));
+        }
+        const results = await Promise.all(reqs);
+        const byId = new Map();
+        for (const res of results) {
+          for (const d of (res?.documents || [])) {
+            if (d && d.id != null) byId.set(d.id, d);
+          }
+        }
+        const allDocs = [...byId.values()];
+        if (!allDocs.length) {
+          docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">No documents available.</span>';
+          return;
+        }
+        const repoLabels = {
+          GENERAL: 'General',
+          SEARCH_EVENTS: 'Search Events',
+          PORTAL: 'Protected',
+        };
+        const grouped = { GENERAL: [], SEARCH_EVENTS: [], PORTAL: [] };
+        for (const d of allDocs) {
+          const r = grouped[d.repo] ? d.repo : 'GENERAL';
+          grouped[r].push(d);
+        }
+        let html = '<strong>Documents</strong>';
+        for (const [repoKey, label] of Object.entries(repoLabels)) {
+          const list = grouped[repoKey];
+          if (!list.length) continue;
+          html += `<div style="margin-top:0.35rem;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)}</div>`;
+          for (const d of list) {
+            const href = d.kind === 'URL' && d.url ? d.url : (d.downloadPath || `/api/documents/${d.id}/download`);
+            html += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="font-size:0.85rem;line-height:1.25;">${esc(d.title || d.fileName || 'Document')}</a>`;
+          }
+        }
+        docsSidebar.innerHTML = html;
+      } catch {
+        docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">Unable to load documents.</span>';
+      }
+    })();
   }
 
   const footer = document.createElement('footer');
