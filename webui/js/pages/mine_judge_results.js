@@ -22,7 +22,7 @@ export async function renderMySignups(container, { user }) {
       const timeStart = fmtDate(s.timeSlot?.startsAt);
       const timeEnd = fmtDate(s.timeSlot?.endsAt);
       html += '<tr>' +
-        `<td><a href="#/session/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
+        `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
         `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
         `<td>${esc(s.role ?? '')}</td>` +
         `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
@@ -209,7 +209,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         const timeStart = fmtDate(s.timeSlot?.startsAt);
         const timeEnd = fmtDate(s.timeSlot?.endsAt);
         html += '<tr>' +
-          `<td><a href="#/session/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
+          `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
           `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
           `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
           `<td>${timeStart} – ${timeEnd}</td><td class="actions-col">`;
