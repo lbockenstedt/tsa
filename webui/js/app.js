@@ -78,7 +78,6 @@ function render() {
 
   if (currentUser) {
     navbar.innerHTML = `
-      <span class="brand" style="margin-right:auto;display:flex;align-items:center;gap:0.5rem;"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> Technology Student Association</span>
       <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
         <a href="#/events">Events</a>
         <a href="#/mine">My signups</a>
@@ -104,7 +103,6 @@ function render() {
     });
   } else {
     navbar.innerHTML = `
-      <span class="brand" style="margin-right:auto;display:flex;align-items:center;gap:0.5rem;"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> Technology Student Association</span>
       <a href="#/judge">Judge Schedule</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
