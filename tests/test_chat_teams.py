@@ -152,7 +152,8 @@ def test_send_webhook_fallback_when_no_team_channel(client: TestClient, super_ad
 
     webhook_calls = [c for c in fake_httpx.calls if c["url"] == "https://example.test/hooks/xyz"]
     assert webhook_calls, "expected a POST to the configured webhook URL"
-    assert webhook_calls[0]["json"] == {"text": "Question via webhook"}
+    assert webhook_calls[0]["json"]["type"] == "message"
+    assert webhook_calls[0]["json"]["attachments"][0]["content"]["body"][0]["text"] == "Question via webhook"
 
 
 def test_send_rejected_when_disabled_or_empty(client: TestClient, super_admin: TestClient) -> None:

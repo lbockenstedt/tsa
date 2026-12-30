@@ -57,6 +57,23 @@ def _post_to_teams(store: JsonStore, cfg: Dict[str, Any], text: str) -> tuple[bo
     webhook_url = str(cfg.get("webhookUrl") or "").strip()
     graph_cfg = _teams_graph_cfg(store) if (team_id and channel_id) else None
     try:
+        if webhook_url:
+            card_payload = {
+                "type": "message",
+                "attachments": [
+                    {
+                        "contentType": "application/vnd.microsoft.card.adaptive",
+                        "content": {
+                            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                            "type": "AdaptiveCard",
+                            "version": "1.2",
+                            "body": [{"type": "TextBlock", "text": text, "wrap": True}],
+                        },
+                    }
+                ],
+            }
+            resp = httpx.post(webhook_url, json=card_payload, timeout=15)
+            return resp.status_code in (200, 201, 202), None
         if graph_cfg is not None:
             token = _graph_access_token(graph_cfg)
             resp = httpx.post(
@@ -69,9 +86,6 @@ def _post_to_teams(store: JsonStore, cfg: Dict[str, Any], text: str) -> tuple[bo
                 message_id = str(resp.json().get("id") or "").strip() or None
                 return True, message_id
             return False, None
-        if webhook_url:
-            resp = httpx.post(webhook_url, json={"text": text}, timeout=15)
-            return resp.status_code in (200, 201, 202), None
     except Exception:
         return False, None
     return False, None
