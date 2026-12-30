@@ -558,7 +558,20 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               }
             }
             const isSelected = selectedSlots.has(slotKey);
-            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}">` +
+            const alreadySignedUpSession = judgeSignups.some(
+              js => Number(js.sessionId) === Number(s.id) && !['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())
+            );
+            const slotStart = Date.parse(sl.startsAt);
+            const slotEnd = Date.parse(sl.endsAt);
+            const hasTimeConflict = !alreadySignedUpSession && judgeSignups.some(js => {
+              if (['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())) return false;
+              if (Number(js.sessionId) === Number(s.id)) return false;
+              const exStart = Date.parse(js.timeSlot?.startsAt);
+              const exEnd = Date.parse(js.timeSlot?.endsAt);
+              return Number.isFinite(slotStart) && Number.isFinite(slotEnd) && Number.isFinite(exStart) && Number.isFinite(exEnd)
+                && slotStart < exEnd && exStart < slotEnd;
+            });
+            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}"${hasTimeConflict ? ' style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
               '<div class="slot-info">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
               `<span>Room: ${esc(sl.room ?? '')}</span>` +
@@ -569,11 +582,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                   ? ' <span class="slot-held-other">Temporarily held by another volunteer</span>'
                   : '')) +
               '</div>';
-            const alreadySignedUpSession = judgeSignups.some(
-              js => Number(js.sessionId) === Number(s.id) && !['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())
-            );
             if (alreadySignedUpSession) {
               sessionHtml += '<div class="slot-action"><span class="badge">Already Signed Up</span></div>';
+            } else if (hasTimeConflict) {
+              sessionHtml += '<div class="slot-action"><span class="badge" style="background:#dc2626;color:#fff;">Time Conflict</span></div>';
             } else if ((sl.judgeRemaining ?? 0) > 0) {
               sessionHtml += '<div class="slot-action">' +
                 `<label class="slot-select-box${isSelected ? ' selected' : ''}">` +
