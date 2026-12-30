@@ -189,7 +189,7 @@ function render() {
           if (!grouped.has(groupName)) grouped.set(groupName, []);
           grouped.get(groupName).push(d);
         }
-        let html = '<strong>Documents</strong>';
+        let html = '<strong>Documents</strong><hr style="border:none;border-top:1px solid #e5e7eb;margin:0.35rem 0;"><strong style="font-size:0.8rem;color:#374151;">Events</strong>';
         for (const [label, list] of [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
           if (!list.length) continue;
           html += `<details style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
