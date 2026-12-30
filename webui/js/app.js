@@ -162,14 +162,16 @@ function render() {
       try {
         const reqs = [
           apiGet('/documents/public').catch(() => ({ documents: [] })),
+          apiGet('/events').catch(() => []),
         ];
         if (currentUser) {
           reqs.push(apiGet('/documents').catch(() => ({ documents: [] })));
           reqs.push(apiGet('/documents/my').catch(() => ({ documents: [] })));
         }
-        const results = await Promise.all(reqs);
+        const [pubRes, eventsList, ...authedResults] = await Promise.all(reqs);
+        const eventsById = new Map((Array.isArray(eventsList) ? eventsList : []).map(e => [Number(e.id), e.name]));
         const byId = new Map();
-        for (const res of results) {
+        for (const res of [pubRes, ...authedResults]) {
           for (const d of (res?.documents || [])) {
             if (d && d.id != null) byId.set(d.id, d);
           }
@@ -179,18 +181,14 @@ function render() {
           docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">No documents available.</span>';
           return;
         }
-        const repoLabels = {
-          GENERAL: 'General',
-          PORTAL: 'Protected',
-        };
-        const grouped = { GENERAL: [], PORTAL: [] };
+        const grouped = new Map();
         for (const d of allDocs) {
-          const r = grouped[d.repo] ? d.repo : 'GENERAL';
-          grouped[r].push(d);
+          const groupName = d.sessionName || d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
+          if (!grouped.has(groupName)) grouped.set(groupName, []);
+          grouped.get(groupName).push(d);
         }
         let html = '<strong>Documents</strong>';
-        for (const [repoKey, label] of Object.entries(repoLabels)) {
-          const list = grouped[repoKey];
+        for (const [label, list] of [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
           if (!list.length) continue;
           html += `<details open style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
           for (const d of list) {
