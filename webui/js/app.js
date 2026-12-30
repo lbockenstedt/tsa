@@ -165,6 +165,7 @@ function render() {
           apiGet('/documents/search-events').catch(() => ({ documents: [] })),
         ];
         if (currentUser) {
+          reqs.push(apiGet('/documents').catch(() => ({ documents: [] })));
           reqs.push(apiGet('/documents/my').catch(() => ({ documents: [] })));
         }
         const results = await Promise.all(reqs);
