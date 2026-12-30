@@ -124,9 +124,9 @@ function render() {
   mainView.id = 'main-view';
   mainView.style.paddingTop = '4.5rem';
   mainView.style.paddingBottom = '5.5rem';
-  mainView.classList.add('has-admin-sidebar');
   mainView.style.maxWidth = 'none';
   mainView.style.width = '100%';
+  mainView.style.margin = '0';
   mainView.style.boxSizing = 'border-box';
   mainView.style.paddingLeft = '210px';
   mainView.style.paddingRight = currentUser ? '240px' : '1.5rem';
