@@ -37,7 +37,6 @@ export async function renderMySignups(container, { user }) {
     }
     html += '</tbody></table>';
   }
-  }
 
   // --- My Competitor Schedule table (hidden for JUDGE accounts) ---
   if (!user || user.role !== 'JUDGE') {
