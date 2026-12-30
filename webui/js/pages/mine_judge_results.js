@@ -252,9 +252,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       }
     }
 
-    if (!judgeAssignments.length) {
-      html += '<h2>My Judge Schedule</h2><p>No judge assignments yet.</p>';
-    } else {
+    if (judgeAssignments.length) {
       html += '<div class="section-header-row"><h2>My Judge Schedule</h2><div class="actions-right"><button type="button" id="print-schedule-btn" class="btn-primary btn-small">Print Schedule</button></div></div>';
       html += '<table class="data-table"><thead><tr>' +
         '<th>Session</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
