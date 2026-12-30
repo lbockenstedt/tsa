@@ -148,7 +148,7 @@ function render() {
   footer.className = 'footer';
   footer.style.cssText = 'position:fixed;bottom:0;left:0;right:0;width:100%;box-sizing:border-box;z-index:100;margin:0;';
   footer.innerHTML = `
-    <div class="container">
+    <div class="container" style="max-width:none;width:100%;padding-left:1rem;padding-right:1rem;box-sizing:border-box;">
       <span class="brand"><img class="brand-logo" src="/img/TSA_logo.png" alt="Technology Student Association" /> Technology Student Association</span>
       <span class="muted">TSA Competition &amp; Interview Platform</span>
     </div>
