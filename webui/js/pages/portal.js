@@ -19,7 +19,7 @@ function formatCountdown(ms) {
  * Render the public Event Portal: public events & session times plus a
  * Protected Documents section gated by a timed release and access password.
  */
-export async function renderPortal(container, { user, navigate } = {}) {
+export async function renderPortal(container, { user, navigate, tab = 'events' } = {}) {
   const overview = await apiGet('/portal/overview');
   const events = overview.events || [];
   const releaseAt = overview.releaseAt || '';
@@ -54,24 +54,32 @@ export async function renderPortal(container, { user, navigate } = {}) {
   const hasCountdown = !Number.isNaN(releaseMs) && releaseMs > Date.now();
 
   container.innerHTML = `
-    <h2>Event Portal</h2>
-
-    <h3>Protected Documents</h3>
-    <div class="card" id="portal-protected-card">
-      ${releaseAt ? `
-        <p class="subtle" style="margin-top:0;">
-          Protected documents unlock at <strong>${esc(fmtDate(releaseAt))}</strong>.
-        </p>
-        <div id="portal-countdown" style="font-size:1.4rem;font-weight:700;letter-spacing:0.05em;margin:0.35rem 0;">
-          ${hasCountdown ? formatCountdown(releaseMs - Date.now()) : 'Release time reached'}
-        </div>
-      ` : '<p class="subtle" style="margin-top:0;">No release time is configured; documents unlock with the correct password.</p>'}
-      <div id="portal-unlock-area"></div>
-      <div id="portal-documents"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+      <h2 style="margin:0;">Event Portal</h2>
+      <div style="display:flex;gap:0.5rem;">
+        <button type="button" class="${tab === 'events' ? '' : 'secondary'}" onclick="location.hash='#/portal'">Events &amp; Times</button>
+        <button type="button" class="${tab === 'docs' ? '' : 'secondary'}" onclick="location.hash='#/portal/docs'">Protected Documents</button>
+      </div>
     </div>
 
-    <h3>Events &amp; Times</h3>
-    ${eventsHtml}
+    ${tab === 'docs' ? `
+      <h3>Protected Documents</h3>
+      <div class="card" id="portal-protected-card">
+        ${releaseAt ? `
+          <p class="subtle" style="margin-top:0;">
+            Protected documents unlock at <strong>${esc(fmtDate(releaseAt))}</strong>.
+          </p>
+          <div id="portal-countdown" style="font-size:1.4rem;font-weight:700;letter-spacing:0.05em;margin:0.35rem 0;">
+            ${hasCountdown ? formatCountdown(releaseMs - Date.now()) : 'Release time reached'}
+          </div>
+        ` : '<p class="subtle" style="margin-top:0;">No release time is configured; documents unlock with the correct password.</p>'}
+        <div id="portal-unlock-area"></div>
+        <div id="portal-documents"></div>
+      </div>
+    ` : `
+      <h3>Events &amp; Times</h3>
+      ${eventsHtml}
+    `}
   `;
 
   // ── Live countdown to the release time ────────────────────────────────────
