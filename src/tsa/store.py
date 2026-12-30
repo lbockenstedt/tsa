@@ -4,15 +4,17 @@ import json
 import fcntl
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from tsa.auth import hash_password
 from tsa.security.crypto import FernetBox, load_fernet_box
 from tsa.security.cloud_vault import CloudVault, vault_from_env
 from tsa.config import get_settings
 
 class JsonStore:
+    MODULE_KEYS = ("membership", "registration", "cms", "judgePro", "answerWrite")
+
     def __init__(self, data_dir: Union[str, Path], fernet_box: FernetBox | None = None, vault: CloudVault | None = None):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -57,7 +59,7 @@ class JsonStore:
     def next_id(self, kind: str) -> int:
         with self.transaction():
             counters_path = self.data_dir / "counters.json"
-            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0})
+            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0, "chapter": 0, "member": 0, "registration": 0})
             counters[kind] = counters.get(kind, 0) + 1
             self._write_json(counters_path, counters)
             return counters[kind]
@@ -487,6 +489,7 @@ class JsonStore:
             "teamId": "",
             "channelId": "",
             "webhookUrl": "",
+            "retentionHours": 168,
             "updatedAt": None,
             "updatedBy": None,
         }
@@ -499,10 +502,20 @@ class JsonStore:
             return defaults
         return {**defaults, **saved}
 
+    @staticmethod
+    def _sanitize_retention_hours(value: Any) -> int:
+        """Coerce a retention value to whole hours; 0 (or anything invalid) means never prune."""
+        try:
+            hours = int(value)
+        except (TypeError, ValueError):
+            return 0
+        return hours if hours > 0 else 0
+
     def save_chat_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
         """Persist the Teams Live Chat configuration."""
         with self.transaction():
             payload = {**self.get_chat_config(), **(cfg or {})}
+            payload["retentionHours"] = self._sanitize_retention_hours(payload.get("retentionHours"))
             payload["updatedAt"] = utc_now_iso()
             payload["updatedBy"] = updated_by
             self._write_json(self.data_dir / "chat_config.json", payload)
@@ -510,18 +523,70 @@ class JsonStore:
 
     # ── Chat Threads (in-app live support ↔ Teams bridge) ──────────────────
 
+    @staticmethod
+    def _parse_iso_timestamp(value: Any) -> Optional[datetime]:
+        """Parse an ISO-8601 timestamp (trailing Z or offset); None when missing/unparseable."""
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+
+    def _prune_expired_chat_messages(self, threads: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
+        """Drop messages older than the configured retention; returns (threads, changed).
+
+        Retention of 0 (or less) disables pruning. Messages with a missing or
+        unparseable createdAt are kept so age-unknown history is never deleted.
+        """
+        retention_hours = self._sanitize_retention_hours(self.get_chat_config().get("retentionHours", 168))
+        if retention_hours <= 0:
+            return threads, False
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=retention_hours)
+        changed = False
+        pruned: Dict[str, Any] = {}
+        for user_id, messages in threads.items():
+            if not isinstance(messages, list) or not messages:
+                pruned[user_id] = messages
+                continue
+            kept: List[Dict[str, Any]] = []
+            for message in messages:
+                created = self._parse_iso_timestamp(message.get("createdAt")) if isinstance(message, dict) else None
+                if created is not None and created < cutoff:
+                    changed = True
+                    continue
+                kept.append(message)
+            if kept or not messages:
+                pruned[user_id] = kept
+            else:
+                changed = True  # every message in this thread expired
+        return pruned, changed
+
+    def _prune_chat_threads_file(self) -> Dict[str, Any]:
+        """Prune expired chat messages on disk; returns the (possibly rewritten) threads map."""
+        with self.transaction():
+            threads_path = self.data_dir / "chat_threads.json"
+            threads = self._read_json(threads_path, {})
+            if not isinstance(threads, dict):
+                return {}
+            pruned, changed = self._prune_expired_chat_messages(threads)
+            if changed:
+                self._write_json(threads_path, pruned)
+            return pruned
+
     def list_chat_messages(self, user_id: Union[int, str]) -> List[Dict[str, Any]]:
-        """Return the persisted chat messages for one user (oldest first)."""
-        threads = self._read_json(self.data_dir / "chat_threads.json", {})
-        if not isinstance(threads, dict):
-            return []
+        """Return the persisted chat messages for one user (oldest first), pruned by retention."""
+        threads = self._prune_chat_threads_file()
         messages = threads.get(str(user_id))
         return messages if isinstance(messages, list) else []
 
     def list_chat_threads(self) -> List[Dict[str, Any]]:
         """Return every user's live chat thread joined with user identity, newest activity first."""
-        threads = self._read_json(self.data_dir / "chat_threads.json", {})
-        if not isinstance(threads, dict):
+        threads = self._prune_chat_threads_file()
+        if not threads:
             return []
         users = {str(u["id"]): u for u in self.list_users(include_super_admins=True)}
         result: List[Dict[str, Any]] = []
@@ -578,6 +643,47 @@ class JsonStore:
             messages[index]["teamsMessageId"] = teams_message_id
             self._write_json(threads_path, threads)
             return True
+
+    def set_chat_thread_meta(self, user_id: Union[int, str], conversation_id: str,
+                             service_url: str) -> None:
+        """Persist the Bot Framework conversation coordinates for one user's chat thread."""
+        with self.transaction():
+            meta_path = self.data_dir / "chat_thread_meta.json"
+            meta = self._read_json(meta_path, {})
+            if not isinstance(meta, dict):
+                meta = {}
+            meta[str(user_id)] = {
+                "teamsConversationId": str(conversation_id or "").strip(),
+                "teamsServiceUrl": str(service_url or "").strip(),
+            }
+            self._write_json(meta_path, meta)
+
+    def get_chat_thread_meta(self, user_id: Union[int, str]) -> Dict[str, Any]:
+        """Return the stored Bot Framework thread meta for one user ({} when absent)."""
+        meta = self._read_json(self.data_dir / "chat_thread_meta.json", {})
+        if not isinstance(meta, dict):
+            return {}
+        stored = meta.get(str(user_id))
+        return stored if isinstance(stored, dict) else {}
+
+    def clear_chat_messages(self, user_id: Union[int, str]) -> bool:
+        """Delete one user's chat messages and Bot Framework thread meta; True when something was removed."""
+        with self.transaction():
+            cleared = False
+            key = str(user_id)
+            threads_path = self.data_dir / "chat_threads.json"
+            threads = self._read_json(threads_path, {})
+            if isinstance(threads, dict) and key in threads:
+                threads.pop(key)
+                self._write_json(threads_path, threads)
+                cleared = True
+            meta_path = self.data_dir / "chat_thread_meta.json"
+            meta = self._read_json(meta_path, {})
+            if isinstance(meta, dict) and key in meta:
+                meta.pop(key)
+                self._write_json(meta_path, meta)
+                cleared = True
+            return cleared
 
     # ── Email Templates & Built-in Judge Signup Rule Sync ─────────────────
 
@@ -996,6 +1102,167 @@ class JsonStore:
                         self._doc_blob_path(doc_id).unlink(missing_ok=True)
                         return True
             return False
+
+    # ── Feature Modules Config ─────────────────────────────────────────────
+
+    def _default_modules_config(self) -> Dict[str, Any]:
+        """All feature modules ship disabled; admins opt in per deployment."""
+        return {key: False for key in self.MODULE_KEYS}
+
+    def get_modules_config(self) -> Dict[str, Any]:
+        """Return the persisted feature-module toggles merged over the all-off defaults."""
+        defaults = self._default_modules_config()
+        saved = self._read_json(self.data_dir / "modules_config.json", {})
+        if not isinstance(saved, dict):
+            return {**defaults, "updatedAt": None, "updatedBy": None}
+        cfg = {key: bool(saved.get(key, defaults[key])) for key in self.MODULE_KEYS}
+        cfg["updatedAt"] = saved.get("updatedAt")
+        cfg["updatedBy"] = saved.get("updatedBy")
+        return cfg
+
+    def save_modules_config(self, cfg: Dict[str, Any], updated_by: str = "admin") -> Dict[str, Any]:
+        """Persist feature-module toggles; unknown keys and non-bool values are ignored."""
+        with self.transaction():
+            current = self.get_modules_config()
+            updates = cfg or {}
+            payload = {
+                key: bool(updates[key]) if isinstance(updates.get(key), bool) else current[key]
+                for key in self.MODULE_KEYS
+            }
+            payload["updatedAt"] = utc_now_iso()
+            payload["updatedBy"] = updated_by
+            self._write_json(self.data_dir / "modules_config.json", payload)
+            return payload
+
+    # ── Chapters / Members / Registrations (Phase 1 feature modules) ───────
+
+    def list_chapters(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        chapters = self._read_json(self.data_dir / "chapters.json", [])
+        if not isinstance(chapters, list):
+            return []
+        if state_id is not None:
+            chapters = [c for c in chapters if c.get("stateId") == state_id]
+        return sorted(chapters, key=lambda c: str(c.get("name") or "").lower())
+
+    def get_chapter(self, chapter_id: int) -> Optional[Dict[str, Any]]:
+        for chapter in self._read_json(self.data_dir / "chapters.json", []):
+            if chapter.get("id") == chapter_id:
+                return chapter
+        return None
+
+    def save_chapter(self, chapter: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not chapter.get("id"):
+                chapter["id"] = self.next_id("chapter")
+            chapters = self._read_json(self.data_dir / "chapters.json", [])
+            if not isinstance(chapters, list):
+                chapters = []
+            chapter["updatedAt"] = utc_now_iso()
+            chapter.setdefault("createdAt", chapter["updatedAt"])
+            chapters = [c for c in chapters if c.get("id") != chapter["id"]]
+            chapters.append(chapter)
+            self._write_json(self.data_dir / "chapters.json", chapters)
+            return chapter
+
+    def delete_chapter(self, chapter_id: int) -> bool:
+        with self.transaction():
+            chapters = self._read_json(self.data_dir / "chapters.json", [])
+            if not isinstance(chapters, list):
+                return False
+            kept = [c for c in chapters if c.get("id") != chapter_id]
+            if len(kept) == len(chapters):
+                return False
+            self._write_json(self.data_dir / "chapters.json", kept)
+            return True
+
+    def list_members(self, state_id: Optional[int] = None, chapter_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        members = self._read_json(self.data_dir / "members.json", [])
+        if not isinstance(members, list):
+            return []
+        if state_id is not None:
+            members = [m for m in members if m.get("stateId") == state_id]
+        if chapter_id is not None:
+            members = [m for m in members if m.get("chapterId") == chapter_id]
+        return sorted(members, key=lambda m: str(m.get("name") or "").lower())
+
+    def get_member(self, member_id: int) -> Optional[Dict[str, Any]]:
+        for member in self._read_json(self.data_dir / "members.json", []):
+            if member.get("id") == member_id:
+                return member
+        return None
+
+    def find_member_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        email_lower = str(email or "").strip().lower()
+        if not email_lower:
+            return None
+        for member in self._read_json(self.data_dir / "members.json", []):
+            if str(member.get("email") or "").strip().lower() == email_lower:
+                return member
+        return None
+
+    def save_member(self, member: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not member.get("id"):
+                member["id"] = self.next_id("member")
+            members = self._read_json(self.data_dir / "members.json", [])
+            if not isinstance(members, list):
+                members = []
+            member["updatedAt"] = utc_now_iso()
+            member.setdefault("createdAt", member["updatedAt"])
+            members = [m for m in members if m.get("id") != member["id"]]
+            members.append(member)
+            self._write_json(self.data_dir / "members.json", members)
+            return member
+
+    def delete_member(self, member_id: int) -> bool:
+        with self.transaction():
+            members = self._read_json(self.data_dir / "members.json", [])
+            if not isinstance(members, list):
+                return False
+            kept = [m for m in members if m.get("id") != member_id]
+            if len(kept) == len(members):
+                return False
+            self._write_json(self.data_dir / "members.json", kept)
+            return True
+
+    def list_registrations(self) -> List[Dict[str, Any]]:
+        registrations = self._read_json(self.data_dir / "registrations.json", [])
+        if not isinstance(registrations, list):
+            return []
+        return sorted(registrations, key=lambda r: int(r.get("id") or 0))
+
+    def get_registration(self, registration_id: int) -> Optional[Dict[str, Any]]:
+        for registration in self._read_json(self.data_dir / "registrations.json", []):
+            if registration.get("id") == registration_id:
+                return registration
+        return None
+
+    def save_registration(self, registration: Dict[str, Any]) -> Dict[str, Any]:
+        with self.transaction():
+            if not registration.get("id"):
+                registration["id"] = self.next_id("registration")
+            if not registration.get("invoiceNumber"):
+                registration["invoiceNumber"] = f"INV-{int(registration['id']):06d}"
+            registrations = self._read_json(self.data_dir / "registrations.json", [])
+            if not isinstance(registrations, list):
+                registrations = []
+            registration["updatedAt"] = utc_now_iso()
+            registration.setdefault("createdAt", registration["updatedAt"])
+            registrations = [r for r in registrations if r.get("id") != registration["id"]]
+            registrations.append(registration)
+            self._write_json(self.data_dir / "registrations.json", registrations)
+            return registration
+
+    def delete_registration(self, registration_id: int) -> bool:
+        with self.transaction():
+            registrations = self._read_json(self.data_dir / "registrations.json", [])
+            if not isinstance(registrations, list):
+                return False
+            kept = [r for r in registrations if r.get("id") != registration_id]
+            if len(kept) == len(registrations):
+                return False
+            self._write_json(self.data_dir / "registrations.json", kept)
+            return True
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

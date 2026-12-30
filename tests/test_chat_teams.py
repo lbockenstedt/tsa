@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -97,6 +98,7 @@ def test_admin_chat_endpoints_are_super_admin_only(client: TestClient) -> None:
     assert defaults["teamId"] == ""
     assert defaults["channelId"] == ""
     assert defaults["webhookUrl"] == ""
+    assert defaults["retentionHours"] == 168
 
     saved = client.put("/api/admin/chat", json={
         "enabled": True,
@@ -131,7 +133,8 @@ def test_send_via_graph_posts_channel_message_and_stores_teams_id(
     channel_calls = [c for c in fake_httpx.calls if "/teams/team-1/channels/chan-1/messages" in c["url"]]
     assert token_calls, "expected an OAuth2 token request"
     assert channel_calls, "expected a Graph channel message POST"
-    assert channel_calls[0]["json"]["message"]["body"]["content"] == "Help with my signup"
+    # chat_send prefixes a sender label; the raw text must survive at the end.
+    assert channel_calls[0]["json"]["message"]["body"]["content"].endswith("Help with my signup")
     assert channel_calls[0]["headers"]["Authorization"] == "Bearer tok-123"
 
     messages = client.get("/api/chat/messages").json()["messages"]
@@ -153,7 +156,8 @@ def test_send_webhook_fallback_when_no_team_channel(client: TestClient, super_ad
     webhook_calls = [c for c in fake_httpx.calls if c["url"] == "https://example.test/hooks/xyz"]
     assert webhook_calls, "expected a POST to the configured webhook URL"
     assert webhook_calls[0]["json"]["type"] == "message"
-    assert webhook_calls[0]["json"]["attachments"][0]["content"]["body"][0]["text"] == "Question via webhook"
+    # chat_send prefixes a sender label; the raw text must survive at the end.
+    assert webhook_calls[0]["json"]["attachments"][0]["content"]["body"][0]["text"].endswith("Question via webhook")
 
 
 def test_send_rejected_when_disabled_or_empty(client: TestClient, super_admin: TestClient) -> None:
@@ -279,7 +283,157 @@ def test_bot_messages_routes_activity_reply_to_matching_thread(
     assert messages[2]["text"] == "Follow-up without a reply id"
 
 
+def test_send_after_bot_message_reuses_teams_conversation_thread(
+    client: TestClient, super_admin: TestClient, fake_httpx: _FakeHttpx
+) -> None:
+    _enable_graph_chat(client)
+    _register(client, "threadstudent@tsa.local")
+    login_as(client, "threadstudent@tsa.local", "password")
+
+    first = client.post("/api/chat/send", json={"text": "first question"})
+    assert first.status_code == 200
+    assert first.json()["delivered"] is True
+    messages = client.get("/api/chat/messages").json()["messages"]
+    assert messages[0]["teamsMessageId"] == "msg-1"
+
+    # The bot reply establishes the Teams conversation for this user's thread.
+    activity = client.post("/api/chat/bot-messages", json={
+        "type": "message",
+        "text": "answer from bot",
+        "from": {"id": "bot-1", "name": "Judge Support Bot"},
+        "conversation": {"id": "conv-42"},
+        "replyToId": "msg-1",
+        "serviceUrl": "https://svc.example.test",
+    })
+    assert activity.status_code == 200
+    assert activity.json() == {"ok": True}
+
+    # A follow-up from the same user must land in the SAME Teams thread via the
+    # Bot Framework conversation API — no Graph channel post, no webhook.
+    fake_httpx.calls.clear()
+    follow_up = client.post("/api/chat/send", json={"text": "follow-up in same thread"})
+    assert follow_up.status_code == 200
+    assert follow_up.json()["delivered"] is True
+
+    token_calls = [c for c in fake_httpx.calls if "login.microsoftonline.com" in c["url"]]
+    conv_calls = [c for c in fake_httpx.calls
+                  if c["url"] == "https://svc.example.test/v3/conversations/conv-42/activities"]
+    graph_calls = [c for c in fake_httpx.calls if "/teams/team-1/channels/chan-1/messages" in c["url"]]
+    webhook_calls = [c for c in fake_httpx.calls if "attachments" in (c.get("json") or {})]
+    assert token_calls, "expected a Bot Framework token request"
+    assert token_calls[0]["data"]["scope"] == "https://api.botframework.com/.default"
+    assert conv_calls, "expected an activity POST to the established Teams conversation"
+    # chat_send prefixes the sender label before delivery; the raw text must survive.
+    assert conv_calls[0]["json"]["type"] == "message"
+    assert conv_calls[0]["json"]["text"].endswith("follow-up in same thread")
+    assert conv_calls[0]["headers"]["Authorization"] == "Bearer tok-123"
+    assert not graph_calls, "thread-aware delivery must not also post to the Graph channel"
+    assert not webhook_calls, "thread-aware delivery must not fall back to the webhook"
+
+    messages = client.get("/api/chat/messages").json()["messages"]
+    assert len(messages) == 3
+    assert messages[2]["text"] == "follow-up in same thread"
+
+
 def test_admin_chat_threads_requires_super_admin(client: TestClient) -> None:
     _register(client, "plainstudent@tsa.local")
     assert client.get("/api/admin/chat/threads").status_code == 403
     assert client.post("/api/admin/chat/threads/1/reply", json={"text": "hi"}).status_code == 403
+    assert client.delete("/api/admin/chat/threads/1").status_code == 403
+
+
+def test_clear_chat_messages_requires_auth(client: TestClient) -> None:
+    assert client.delete("/api/chat/messages").status_code == 401
+
+
+def test_user_and_admin_can_clear_chat_messages(client: TestClient, super_admin: TestClient) -> None:
+    student = _register(client, "clearstudent@tsa.local")  # session switches to the student
+    user_id = student["id"]
+    seeded = client.post("/api/chat/teams-webhook", json={
+        "text": "Question before clear",
+        "from": "clearstudent@tsa.local",
+    })
+    assert seeded.status_code == 200
+    assert len(client.get("/api/chat/messages").json()["messages"]) == 1
+    store = client.app.state.store
+    # Establish thread meta so the clear also removes it.
+    store.set_chat_thread_meta(user_id, "conv-clear", "https://svc.example.test")
+    assert store.get_chat_thread_meta(user_id)["teamsConversationId"] == "conv-clear"
+
+    # The student clears their own thread.
+    cleared = client.delete("/api/chat/messages")
+    assert cleared.status_code == 200
+    assert cleared.json() == {"ok": True}
+    assert client.get("/api/chat/messages").json()["messages"] == []
+    assert store.get_chat_thread_meta(2) == {}
+
+    # Re-seed the thread for the admin-side clear.
+    client.post("/api/chat/teams-webhook", json={"text": "Second question", "from": "clearstudent@tsa.local"})
+    login_as(client, "admin@tsa.local", "password")
+    threads = client.get("/api/admin/chat/threads").json()["threads"]
+    assert len(threads) == 1
+    admin_user_id = threads[0]["userId"]
+
+    admin_clear = client.delete(f"/api/admin/chat/threads/{admin_user_id}")
+    assert admin_clear.status_code == 200
+    assert admin_clear.json() == {"ok": True}
+    assert client.get("/api/admin/chat/threads").json() == {"threads": []}
+
+    # Unknown user is 404.
+    assert client.delete("/api/admin/chat/threads/9999").status_code == 404
+
+
+def test_chat_retention_hours_default_persisted_and_validated(client: TestClient, super_admin: TestClient) -> None:
+    assert client.get("/api/admin/chat").json()["retentionHours"] == 168
+
+    saved = client.put("/api/admin/chat", json={"enabled": True, "retentionHours": 24}).json()
+    assert saved["retentionHours"] == 24
+    assert client.get("/api/admin/chat").json()["retentionHours"] == 24
+
+    never = client.put("/api/admin/chat", json={"enabled": True, "retentionHours": 0}).json()
+    assert never["retentionHours"] == 0
+
+    # Negative retention is rejected by the request model (app maps validation errors to 400).
+    assert client.put("/api/admin/chat", json={"enabled": True, "retentionHours": -1}).status_code == 400
+
+
+def test_expired_chat_messages_are_pruned(client: TestClient, super_admin: TestClient) -> None:
+    store = client.app.state.store
+    now = datetime.now(timezone.utc)
+    old_ts = (now - timedelta(hours=30)).isoformat().replace("+00:00", "Z")
+    fresh_ts = (now - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    store._write_json(store.data_dir / "chat_threads.json", {
+        "7": [
+            {"sender": "user", "text": "old question", "createdAt": old_ts, "teamsMessageId": None},
+            {"sender": "user", "text": "fresh question", "createdAt": fresh_ts, "teamsMessageId": None},
+        ],
+        "8": [
+            {"sender": "user", "text": "ancient thread", "createdAt": old_ts, "teamsMessageId": None},
+        ],
+    })
+
+    # Default retention is one week: nothing is pruned yet.
+    assert store.get_chat_config()["retentionHours"] == 168
+    assert len(store.list_chat_messages(7)) == 2
+    assert len(store.list_chat_threads()) == 2
+
+    # 24-hour retention prunes the 30-hour-old message, in listings and on disk.
+    store.save_chat_config({"retentionHours": 24})
+    assert [m["text"] for m in store.list_chat_messages(7)] == ["fresh question"]
+    stored = store._read_json(store.data_dir / "chat_threads.json", {})
+    assert [m["text"] for m in stored["7"]] == ["fresh question"]
+    assert "8" not in stored  # fully expired thread is dropped
+
+    # The admin inbox listing prunes as well.
+    threads = client.get("/api/admin/chat/threads").json()["threads"]
+    assert len(threads) == 1
+    assert threads[0]["userId"] == "7"
+    assert [m["text"] for m in threads[0]["messages"]] == ["fresh question"]
+
+    # Retention 0 = never: expired messages survive.
+    store.save_chat_config({"retentionHours": 0})
+    store._write_json(store.data_dir / "chat_threads.json", {
+        "7": [{"sender": "user", "text": "old question", "createdAt": old_ts, "teamsMessageId": None}],
+    })
+    assert [m["text"] for m in store.list_chat_messages(7)] == ["old question"]
+    assert len(store.list_chat_threads()) == 1

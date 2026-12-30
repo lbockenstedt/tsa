@@ -1,5 +1,5 @@
 // webui/js/chat_widget.js — In-app Live Support chat bubble bridged to a Teams channel.
-import { apiGet, apiPost, esc, fmtDate } from './api.js';
+import { apiGet, apiPost, apiDelete, esc, fmtDate } from './api.js';
 
 const WIDGET_ID = 'live-support-widget';
 const POLL_MS = 5000;
@@ -46,7 +46,10 @@ function buildWidget() {
   panel.innerHTML = `
     <div style="padding:0.6rem 0.9rem;background:#1d4ed8;color:#fff;font-weight:600;display:flex;justify-content:space-between;align-items:center;">
       <span>Live Support</span>
-      <button type="button" data-chat-close style="background:none;border:none;color:#fff;font-size:1.1rem;cursor:pointer;line-height:1;" aria-label="Close live support chat">×</button>
+      <span style="display:flex;gap:0.5rem;align-items:center;">
+        <button type="button" data-chat-clear style="background:none;border:none;color:#fff;font-size:0.75rem;font-weight:400;cursor:pointer;line-height:1;" aria-label="Clear chat messages">Clear</button>
+        <button type="button" data-chat-close style="background:none;border:none;color:#fff;font-size:1.1rem;cursor:pointer;line-height:1;" aria-label="Close live support chat">×</button>
+      </span>
     </div>
     <div data-chat-messages style="flex:1;overflow-y:auto;padding:0.6rem;display:flex;flex-direction:column;background:#f9fafb;"></div>
     <div data-chat-error style="display:none;color:#dc2626;font-size:0.8rem;padding:0 0.6rem;"></div>
@@ -70,6 +73,7 @@ function buildWidget() {
   const errorEl = panel.querySelector('[data-chat-error]');
   const sendBtn = panel.querySelector('[data-chat-send]');
   const closeBtn = panel.querySelector('[data-chat-close]');
+  const clearBtn = panel.querySelector('[data-chat-clear]');
 
   function showError(msg) {
     errorEl.textContent = msg || '';
@@ -117,7 +121,20 @@ function buildWidget() {
     }
   }
 
+  async function clearChat() {
+    clearBtn.disabled = true;
+    try {
+      await apiDelete('/chat/messages');
+      await refreshMessages();
+    } catch (err) {
+      showError(err && err.message ? err.message : 'Failed to clear chat');
+    } finally {
+      clearBtn.disabled = false;
+    }
+  }
+
   sendBtn.addEventListener('click', send);
+  clearBtn.addEventListener('click', clearChat);
   inputEl.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') {
       ev.preventDefault();

@@ -394,7 +394,8 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
     return;
   }
 
-  const [updateStatus, vaultConfig, tlsStatus, entraConfig, chatConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra'), apiGet('/admin/chat')]);
+  const [updateStatus, vaultConfig, tlsStatus, entraConfig, chatConfig, modulesConfig] = await Promise.all([preloadedStatus || apiGet('/admin/update/status?fetch=true'), apiGet('/admin/vault'), apiGet('/admin/tls'), apiGet('/admin/entra'), apiGet('/admin/chat'), apiGet('/admin/modules')]);
+  const retentionHours = Number(chatConfig.retentionHours ?? 168);
   container.innerHTML = `
     <h2>Admin System</h2>
     <div class="card-grid">
@@ -558,11 +559,38 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
             <label for="chat-webhook-url">Webhook URL:</label>
             <input type="text" id="chat-webhook-url" name="webhookUrl" value="${esc(chatConfig.webhookUrl || '')}" placeholder="https://... (used when Team/Channel ID are not set)">
           </div>
+          <div>
+            <label for="chat-retention-hours">Message Retention:</label>
+            <select id="chat-retention-hours" name="retentionHours">
+              <option value="24" ${retentionHours === 24 ? 'selected' : ''}>24 hours</option>
+              <option value="48" ${retentionHours === 48 ? 'selected' : ''}>48 hours</option>
+              <option value="168" ${retentionHours === 168 ? 'selected' : ''}>1 week (168 hours)</option>
+              <option value="0" ${retentionHours === 0 ? 'selected' : ''}>Never</option>
+            </select>
+          </div>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
           <button type="button" id="btn-save-chat">Save</button>
         </div>
         <p id="chat-config-feedback"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Feature Modules</h3>
+          <span class="badge ${Object.values(modulesConfig).some(Boolean) ? 'ok' : ''}">${Object.values(modulesConfig).some(Boolean) ? 'Modules Enabled' : 'All Off'}</span>
+        </div>
+        <p class="subtle" style="margin-top:0;">Toggle optional feature modules for this deployment. All modules are off by default; nav links and APIs for a module stay hidden/disabled until enabled.</p>
+        <div class="form-grid" style="margin-top:0.65rem;">
+          ${[['membership', 'Membership Management (Chapters &amp; Members)'], ['registration', 'Conference Registration'], ['cms', 'Content Management (CMS)'], ['judgePro', 'Judge Pro'], ['answerWrite', 'Answer Write']].map(([key, label]) => `
+            <div class="span-full">
+              <label><input type="checkbox" id="module-${key}" ${modulesConfig[key] ? 'checked' : ''}> ${label}</label>
+            </div>`).join('')}
+        </div>
+        <div class="actions-right" style="margin-top:0.75rem;">
+          <button type="button" id="btn-save-modules">Save</button>
+        </div>
+        <p id="modules-feedback"></p>
       </div>
     </div>
     <div id="email-services-host"></div>
@@ -825,6 +853,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
         teamId: document.getElementById('chat-team-id').value.trim(),
         channelId: document.getElementById('chat-channel-id').value.trim(),
         webhookUrl: document.getElementById('chat-webhook-url').value.trim(),
+        retentionHours: Number(document.getElementById('chat-retention-hours').value),
       });
       fb.innerText = res.enabled
         ? 'Teams Live Chat saved and enabled.'
@@ -833,6 +862,34 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
       if (badge) {
         badge.className = `badge ${res.enabled ? 'ok' : ''}`;
         badge.textContent = res.enabled ? 'Enabled' : 'Disabled';
+      }
+    } catch (error) {
+      fb.innerText = `Save failed: ${error.message}`;
+    }
+    btn.disabled = false;
+  });
+
+  document.getElementById('btn-save-modules').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-save-modules');
+    const fb = document.getElementById('modules-feedback');
+    btn.disabled = true;
+    fb.innerText = 'Saving feature modules...';
+    try {
+      const res = await apiPut('/admin/modules', {
+        membership: document.getElementById('module-membership').checked,
+        registration: document.getElementById('module-registration').checked,
+        cms: document.getElementById('module-cms').checked,
+        judgePro: document.getElementById('module-judgePro').checked,
+        answerWrite: document.getElementById('module-answerWrite').checked,
+      });
+      const enabled = Object.values(res).filter(Boolean);
+      fb.innerText = enabled.length
+        ? `Feature modules saved. Enabled: ${enabled.join(', ')}.`
+        : 'Feature modules saved (all off).';
+      const badge = btn.closest('.card')?.querySelector('.badge');
+      if (badge) {
+        badge.className = `badge ${enabled.length ? 'ok' : ''}`;
+        badge.textContent = enabled.length ? 'Modules Enabled' : 'All Off';
       }
     } catch (error) {
       fb.innerText = `Save failed: ${error.message}`;

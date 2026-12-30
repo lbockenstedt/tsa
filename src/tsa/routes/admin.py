@@ -1416,3 +1416,39 @@ async def list_o365_users(
         return list_office365_users(cfg)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+# ── Feature Modules ──────────────────────────────────────────────────────────
+
+class ModulesUpdateIn(BaseModel):
+    membership: Optional[bool] = None
+    registration: Optional[bool] = None
+    cms: Optional[bool] = None
+    judgePro: Optional[bool] = None
+    answerWrite: Optional[bool] = None
+
+
+@router.get("/modules", response_model=Dict[str, bool])
+async def get_feature_modules(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Return which feature modules are enabled (admin toggle state)."""
+    store: JsonStore = request.app.state.store
+    cfg = store.get_modules_config()
+    return {key: bool(cfg.get(key, False)) for key in JsonStore.MODULE_KEYS}
+
+
+@router.put("/modules", response_model=Dict[str, bool])
+async def put_feature_modules(
+    request: Request,
+    body: ModulesUpdateIn,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    """Update feature-module toggles; only keys present in the body are changed."""
+    store: JsonStore = request.app.state.store
+    updates = {key: value for key, value in body.model_dump().items() if value is not None}
+    if not updates:
+        raise HTTPException(400, "No module toggles provided")
+    payload = store.save_modules_config(updates, updated_by=admin.get("email") or "admin")
+    return {key: bool(payload.get(key, False)) for key in JsonStore.MODULE_KEYS}

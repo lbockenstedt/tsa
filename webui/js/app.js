@@ -7,12 +7,19 @@ import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrga
 import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 import { renderAdminChat } from './pages/admin_chat.js';
+import { renderMembership, renderRegistrations } from './pages/membership.js';
 import { initChatWidget, destroyChatWidget } from './chat_widget.js';
 
 let currentUser = null;
 let pendingJudgeOpts = null;
+let moduleFlags = { membership: false, registration: false, cms: false, judgePro: false, answerWrite: false };
 
 async function boot() {
+  try {
+    moduleFlags = { ...moduleFlags, ...(await apiGet('/modules/status')) };
+  } catch (_) {
+    // Keep the all-off defaults when the status endpoint is unavailable.
+  }
   try {
     currentUser = await apiGet('/auth/me');
   } catch (_) {
@@ -74,6 +81,8 @@ function render() {
         <a href="#/events">Events</a>
         <a href="#/mine">My signups</a>
         <a href="#/judge">Event Schedule</a>
+        ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
+        ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
       </span>
       <span class="user-info">${esc(currentUser.name)} · ${esc(currentUser.role)} (${esc(currentUser.isSuperAdmin ? 'Global' : currentUser.stateName)})</span>
       <button class="logout-btn">Log out</button>
@@ -124,6 +133,8 @@ function render() {
       <a href="#/admin/orgs">Organizations</a>
       <a href="#/admin/documents">Documents</a>
       <a href="#/admin/email">Email</a>
+      ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
+      ${moduleFlags.registration ? '<a href="#/registrations">Registrations</a>' : ''}
       ${currentUser.isSuperAdmin ? '<a href="#/admin/chat">Live Chat</a><a href="#/admin/system">System</a><a href="#/admin/states">States</a>' : ''}
     `;
     app.appendChild(sidebar);
@@ -181,6 +192,12 @@ function render() {
       break;
     case 'mine':
       run(() => renderMySignups(mainView, { user: currentUser }));
+      break;
+    case 'membership':
+      run(() => renderMembership(mainView, { user: currentUser }));
+      break;
+    case 'registrations':
+      run(() => renderRegistrations(mainView, { user: currentUser }));
       break;
     case 'judge': {
       const opts = pendingJudgeOpts || {};
