@@ -19,11 +19,10 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         container.innerHTML = '';
         const isAdmin = user.role === 'ADMIN';
         const isJudge = user.role === 'JUDGE';
-        const signedUpJudgeSlotIds = new Set(
-            (Array.isArray(mySignups) ? mySignups : [])
-                .filter(s => Number(s.sessionId) === Number(id) && s.role === 'JUDGE' && !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase()))
-                .map(s => Number(s.timeSlotId))
+        const myActiveJudgeSignups = (Array.isArray(mySignups) ? mySignups : []).filter(
+            s => Number(s.sessionId) === Number(id) && s.role === 'JUDGE' && !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase())
         );
+        const alreadySignedUpSession = myActiveJudgeSignups.length > 0;
 
         // ── 1. Session Header Card ──────────────────────────────────────────────
         const headerCard = document.createElement('div');
@@ -201,7 +200,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                 judgeCard.innerHTML = `
                     <h3>Judge Signup</h3>
                     ${judgeSlots.map(sl => {
-                        const alreadySignedUp = signedUpJudgeSlotIds.has(Number(sl.id));
+                        const alreadySignedUp = alreadySignedUpSession;
                         const canSignup = session.status === 'OPEN' && (sl.judgeRemaining ?? 0) > 0 && !alreadySignedUp;
                         return `
                         <div class="judge-slot">
