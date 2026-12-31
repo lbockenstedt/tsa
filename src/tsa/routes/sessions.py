@@ -53,6 +53,7 @@ class SessionUpdateIn(BaseModel):
     maxTeamSize: Optional[int] = Field(default=None, ge=1, le=20)
     status: Optional[Literal["OPEN", "CLOSED", "ASSIGNED"]] = None
     category: Optional[Literal["PUBLIC", "RESTRICTED"]] = None
+    linkedSessionId: Optional[int] = None
 
 
 class JudgeHoldIn(BaseModel):
@@ -597,7 +598,31 @@ async def update_session(session_id: int, body: SessionUpdateIn, request: Reques
 
     updates = body.model_dump(exclude_none=True)
     for key, val in updates.items():
-        session[key] = val
+        if key != "linkedSessionId":
+            session[key] = val
+
+    if "linkedSessionId" in body.model_fields_set:
+        old_linked_id = session.get("linkedSessionId")
+        if old_linked_id is not None and int(old_linked_id) != session_id:
+            old_target = store.get_session(int(old_linked_id))
+            if old_target and old_target.get("linkedSessionId") == session_id:
+                old_target["linkedSessionId"] = None
+                store.save_session(old_target)
+        new_linked_id = body.linkedSessionId
+        if new_linked_id is None:
+            session["linkedSessionId"] = None
+        else:
+            if int(new_linked_id) == session_id:
+                raise HTTPException(status_code=400, detail="Cannot link a session to itself.")
+            target = store.get_session(int(new_linked_id))
+            if not target:
+                raise HTTPException(status_code=404, detail="Linked session not found.")
+            if int(target["stateId"]) != int(session["stateId"]):
+                raise HTTPException(status_code=400, detail="Linked session must be in the same state.")
+            session["linkedSessionId"] = int(new_linked_id)
+            target["linkedSessionId"] = session_id
+            store.save_session(target)
+
     store.save_session(session)
     session["description"] = session.get("description", "")
     session["details"] = session.get("details", "")
