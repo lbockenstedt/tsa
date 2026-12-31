@@ -257,10 +257,10 @@ function render() {
     loadSignupsSidebar();
     window.refreshSignupsSidebar = loadSignupsSidebar;
   }
-  window.refreshSidebars = () => {
-    window.refreshDocsSidebar?.();
-    window.refreshSignupsSidebar?.();
-  };
+  window.refreshSidebars = () => Promise.all([
+    window.refreshDocsSidebar?.(),
+    window.refreshSignupsSidebar?.(),
+  ]);
 
   const footer = document.createElement('footer');
   footer.className = 'footer';
