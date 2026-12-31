@@ -1205,9 +1205,14 @@ button, .btn {
 
 /* ---------- Mobile / Tablet Responsive Layout ---------- */
 @media (max-width: 900px) {
+  body {
+    padding-top: 0 !important;
+  }
+
   #app {
     display: flex;
     flex-direction: column;
+    gap: 0 !important;
   }
 
   .utility-bar {
