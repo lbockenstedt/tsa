@@ -190,7 +190,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         // slots while the session accepts signups.
         const judgeSlots = isAdmin ? allJudgeSlots : (session.status === 'OPEN' ? openJudgeSlots : []);
 
-        if (judgeSlots.length > 0 || session.status === 'OPEN') {
+        if ((!alreadySignedUpSession || isAdmin) && (judgeSlots.length > 0 || session.status === 'OPEN')) {
             const judgeCard = document.createElement('div');
             judgeCard.className = 'card';
 
