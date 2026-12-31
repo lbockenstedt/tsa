@@ -1274,6 +1274,13 @@ button, .btn {
     position: static !important;
     margin-top: 1.5rem;
   }
+
+  #tsa-chat-widget {
+    position: static !important;
+    margin: 0.75rem 1rem !important;
+    align-self: flex-end;
+    order: 3;
+  }
 }
 
 #tsa-chat-widget {
