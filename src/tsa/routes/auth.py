@@ -165,15 +165,6 @@ def _create_entra_user(cfg: dict, email: str, name: str, password: str) -> str:
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, response: Response, body: RegisterIn):
     store: JsonStore = request.app.state.store
-    entra_cfg = store.get_entra_config()
-    entra_oid = ""
-    if entra_cfg.get("enabled"):
-        entra_oid = _create_entra_user(
-            entra_cfg,
-            body.email.strip().lower(),
-            body.name.strip(),
-            body.password,
-        )
     email = body.email.strip().lower()
     with store.transaction():
         existing_user = store.find_user_by_email(email)
