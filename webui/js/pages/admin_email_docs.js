@@ -101,7 +101,7 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
         <div style="min-width:0;">
           <label>Visibility</label>
           <select name="visibility" style="width:100%;box-sizing:border-box;">
-            ${scope === 'SESSION' ? '' : '<option value="PUBLIC">Public (Anyone)</option>'}
+            ${String(formKey).startsWith('session') ? '' : '<option value="PUBLIC">Public (Anyone)</option>'}
             <option value="JUDGE_SIGNED_UP">Private (Signed-up Judges Only)</option>
             <option value="COMPETITOR_SIGNED_UP">Private (Signed-up Competitors Only)</option>
           </select>
