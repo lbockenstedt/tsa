@@ -691,7 +691,6 @@ async def put_entra_config(
     }
 
 
-@router.get("/users", response_model=List[Dict[str, Any]])
 def _sync_entra_group_users(store: JsonStore, cfg: dict) -> None:
     """Pull members from the 3 configured Entra ID groups into the local user store."""
     import urllib.request
@@ -747,6 +746,7 @@ def _sync_entra_group_users(store: JsonStore, cfg: dict) -> None:
             existing_by_email[email] = user_rec
 
 
+@router.get("/users", response_model=List[Dict[str, Any]])
 async def list_users(
     request: Request,
     stateId: Optional[int] = Query(None),
