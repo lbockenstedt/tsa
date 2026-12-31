@@ -1187,6 +1187,21 @@ export async function renderAdminOrganizations(container, { user }) {
     </div>
   `;
 
+  container.querySelectorAll('.card-grid > .card').forEach((card) => {
+    if (card.querySelector(':scope > details')) return;
+    const header = card.querySelector('.card-header-row');
+    if (!header) return;
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.style.cssText = 'cursor:pointer;list-style:none;';
+    summary.appendChild(header);
+    details.appendChild(summary);
+    while (card.firstChild) {
+      details.appendChild(card.firstChild);
+    }
+    card.appendChild(details);
+  });
+
   const stateSelect = document.getElementById('org-state');
   if (stateSelect && stateSelect.tagName === 'SELECT') {
     if (states.length === 0) {
