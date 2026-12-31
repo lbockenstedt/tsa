@@ -175,8 +175,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     html += `<option value="${esc(loc)}">${esc(loc)}</option>`;
   }
   html += '</select></div>';
-  html += '<div class="judge-filter-field"><label for="judge-division-select">Division</label>' +
-    '<select id="judge-division-select"><option value="">All Divisions</option>' +
+  html += '<div class="judge-filter-field"><label for="judge-division-select">Level</label>' +
+    '<select id="judge-division-select"><option value="">All Levels</option>' +
     '<option value="HS">High School (HS)</option>' +
     '<option value="MS">Middle School (MS)</option></select></div>';
   html += '<div class="judge-filter-field"><label for="judge-schedule-date">Schedule Date</label>' +
