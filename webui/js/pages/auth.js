@@ -73,6 +73,12 @@ export function renderRegister(container, { onAuth, navigate }) {
             <label for="lastName">Last Name</label>
             <input type="text" id="lastName" name="lastName" required>
           </div>
+          <div class="form-group">
+            <label for="organizationId">Company (optional)</label>
+            <select id="organizationId" name="organizationId">
+              <option value="">— None —</option>
+            </select>
+          </div>
           <div class="form-group span-full">
             <label for="email">Email</label>
             <input type="email" id="email" name="email" required>
@@ -96,6 +102,12 @@ export function renderRegister(container, { onAuth, navigate }) {
               <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
             </select>
           </div>
+          <div class="form-group">
+            <label for="organizationId">Company (optional)</label>
+            <select id="organizationId" name="organizationId">
+              <option value="">— None —</option>
+            </select>
+          </div>
           <div class="form-group span-full">
             <label for="heardFrom">Where did you hear about us? (optional)</label>
             <input type="text" id="heardFrom" name="heardFrom" placeholder="e.g. Chapter advisor, colleague, website...">
@@ -117,6 +129,19 @@ export function renderRegister(container, { onAuth, navigate }) {
 
   const form = document.getElementById('registerForm');
   const roleSelect = document.getElementById('role');
+  const orgSelect = document.getElementById('organizationId');
+  const orgToken = new URLSearchParams((location.hash.split('?')[1] || '')).get('orgToken')
+    || new URLSearchParams((location.hash.split('?')[1] || '')).get('org')
+    || '';
+  apiGet('/auth/organizations').then((orgs) => {
+    if (!Array.isArray(orgs) || !orgSelect) return;
+    for (const o of orgs) {
+      const opt = document.createElement('option');
+      opt.value = String(o.id);
+      opt.textContent = o.name;
+      orgSelect.appendChild(opt);
+    }
+  }).catch(() => {});
   const judgeNote = document.getElementById('judgeNote');
   const phoneInput = document.getElementById('phone');
 
@@ -157,6 +182,7 @@ export function renderRegister(container, { onAuth, navigate }) {
     }
 
     try {
+      const organizationId = orgSelect && orgSelect.value ? Number(orgSelect.value) : undefined;
       const user = await apiPost('/auth/register', {
         email,
         password,
@@ -165,6 +191,8 @@ export function renderRegister(container, { onAuth, navigate }) {
         chapter: chapter || undefined,
         phone: phoneVal || undefined,
         heardFrom: (document.getElementById('heardFrom')?.value || '').trim() || undefined,
+        organizationId,
+        orgToken: orgToken || undefined,
         returningJudge: role === 'JUDGE' && Boolean(document.getElementById('reg-returning-judge')?.checked),
         hasLaptop: role === 'JUDGE' && Boolean(document.getElementById('reg-has-laptop')?.checked),
       });

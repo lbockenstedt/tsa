@@ -63,6 +63,7 @@ class RegisterIn(BaseModel):
     role: str | None = None
     phone: str | None = None
     orgToken: str | None = None
+    organizationId: int | None = None
     heardFrom: str | None = None
     returningJudge: bool = False
     hasLaptop: bool = False
@@ -95,6 +96,13 @@ class ChangePasswordIn(BaseModel):
     newPassword: str = Field(..., min_length=6)
 
 
+@router.get("/organizations")
+async def list_public_organizations(request: Request):
+    """Return public list of companies/organizations for registration dropdown."""
+    store: JsonStore = request.app.state.store
+    return [{"id": o["id"], "name": o["name"]} for o in store.list_organizations()]
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, response: Response, body: RegisterIn):
     store: JsonStore = request.app.state.store
@@ -106,6 +114,8 @@ async def register(request: Request, response: Response, body: RegisterIn):
         org = None
         if body.orgToken and body.orgToken.strip():
             org = store.find_organization_by_token(body.orgToken.strip())
+        elif body.organizationId is not None:
+            org = next((o for o in store.list_organizations() if int(o["id"]) == int(body.organizationId)), None)
             if not org:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid organization link")
         if body.stateId is not None:
