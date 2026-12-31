@@ -128,17 +128,6 @@ export function renderRegister(container, { onAuth, navigate }) {
   `;
 
   const form = document.getElementById('registerForm');
-  apiGet('/auth/entra/status').then((s) => {
-    if (s && s.enabled && form) {
-      form.innerHTML = `
-        <p class="subtle">Account creation is managed through Microsoft Entra ID.</p>
-        <a class="btn" href="/api/auth/entra/login" style="display:flex;align-items:center;justify-content:center;gap:0.6rem;background:#fff;color:#5e5e5e;border:1px solid #8c8c8c;font-weight:600;margin-top:0.75rem;">
-          Sign up / Sign in with Microsoft
-        </a>
-        <p class="subtle" style="margin-top:0.75rem;"><a href="#/login">Back to Sign In</a></p>
-      `;
-    }
-  }).catch(() => {});
   const roleSelect = document.getElementById('role');
   const orgSelect = document.getElementById('organizationId');
   const orgToken = new URLSearchParams((location.hash.split('?')[1] || '')).get('orgToken')

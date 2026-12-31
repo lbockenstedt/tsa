@@ -103,13 +103,76 @@ async def list_public_organizations(request: Request):
     return [{"id": o["id"], "name": o["name"]} for o in store.list_organizations()]
 
 
+def _create_entra_user(cfg: dict, email: str, name: str, password: str) -> str:
+    """Create a user in Microsoft Entra ID via Graph API and return its object ID."""
+    import urllib.request
+    import urllib.parse
+
+    tenant_id = (cfg.get("tenantId") or "").strip()
+    client_id = (cfg.get("clientId") or "").strip()
+    client_secret = (cfg.get("clientSecret") or "").strip()
+    if not tenant_id or not client_id or not client_secret:
+        raise HTTPException(500, "Entra ID is enabled but tenantId/clientId/clientSecret are not configured.")
+
+    token_url = f"https://login.microsoftonline.com/{urllib.parse.quote(tenant_id)}/oauth2/v2.0/token"
+    token_data = urllib.parse.urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "scope": "https://graph.microsoft.com/.default",
+        "grant_type": "client_credentials",
+    }).encode("utf-8")
+    req = urllib.request.Request(token_url, data=token_data, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            tok = json.loads(resp.read().decode("utf-8")).get("access_token")
+    except Exception as exc:
+        raise HTTPException(502, f"Failed to acquire Microsoft Graph token: {exc}") from exc
+    if not tok:
+        raise HTTPException(502, "Microsoft Graph token response missing access_token")
+
+    nick = "".join(ch for ch in email.split("@")[0] if ch.isalnum())[:32] or "tsauser"
+    payload = json.dumps({
+        "accountEnabled": True,
+        "displayName": name,
+        "mailNickname": nick,
+        "userPrincipalName": email,
+        "mail": email,
+        "passwordProfile": {
+            "forceChangePasswordNextSignIn": False,
+            "password": password,
+        },
+    }).encode("utf-8")
+    g_req = urllib.request.Request(
+        "https://graph.microsoft.com/v1.0/users",
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {tok}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(g_req, timeout=15) as resp:
+            created = json.loads(resp.read().decode("utf-8"))
+            return str(created.get("id") or "")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise HTTPException(502, f"Entra user creation failed (HTTP {exc.code}): {err_body}") from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Entra user creation failed: {exc}") from exc
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, response: Response, body: RegisterIn):
     store: JsonStore = request.app.state.store
-    if store.get_entra_config().get("enabled"):
-        raise HTTPException(
-            status_code=403,
-            detail="Local registration is disabled while Microsoft Entra ID is enabled. Please sign in with Microsoft.",
+    entra_cfg = store.get_entra_config()
+    entra_oid = ""
+    if entra_cfg.get("enabled"):
+        entra_oid = _create_entra_user(
+            entra_cfg,
+            body.email.strip().lower(),
+            body.name.strip(),
+            body.password,
         )
     email = body.email.strip().lower()
     with store.transaction():
