@@ -114,6 +114,12 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
               <label for="ud-chapter">Chapter / School</label>
               <input type="text" id="ud-chapter" value="${esc(current.chapter || '')}" maxlength="200">
             </div>
+            <div>
+              <label for="ud-org">Company</label>
+              <select id="ud-org">
+                <option value="">— None —</option>
+              </select>
+            </div>
           </div>
 
           <h3 style="margin-top:0.9rem;">Judge Checklist</h3>
@@ -152,6 +158,22 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
       if (phoneEl.value !== formatted) phoneEl.value = formatted;
     });
 
+    const orgSel = container.querySelector('#ud-org');
+    if (orgSel) {
+      apiGet('/auth/organizations').then((orgs) => {
+        if (!Array.isArray(orgs)) return;
+        for (const o of orgs) {
+          const opt = document.createElement('option');
+          opt.value = String(o.id);
+          opt.textContent = o.name;
+          if (current.organizationId != null && Number(current.organizationId) === Number(o.id)) {
+            opt.selected = true;
+          }
+          orgSel.appendChild(opt);
+        }
+      }).catch(() => {});
+    }
+
     const readPayload = () => ({
       firstName: container.querySelector('#ud-first-name').value.trim(),
       lastName: container.querySelector('#ud-last-name').value.trim(),
@@ -159,6 +181,7 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
       email: container.querySelector('#ud-email').value.trim(),
       heardFrom: container.querySelector('#ud-heard-from').value.trim(),
       chapter: container.querySelector('#ud-chapter').value.trim(),
+      organizationId: container.querySelector('#ud-org').value ? Number(container.querySelector('#ud-org').value) : null,
       returningJudge: container.querySelector('#ud-returning-judge').checked,
       initialEmailConfirmation: container.querySelector('#ud-initial-email').checked,
       hasLaptop: container.querySelector('#ud-has-laptop').checked,

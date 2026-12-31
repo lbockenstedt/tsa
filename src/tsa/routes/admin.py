@@ -135,6 +135,7 @@ class AdminUpdateUserIn(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=30)
     heardFrom: Optional[str] = Field(default=None, max_length=300)
     chapter: Optional[str] = Field(default=None, max_length=200)
+    organizationId: Optional[int] = None
     returningJudge: Optional[bool] = None
     initialEmailConfirmation: Optional[bool] = None
     hasLaptop: Optional[bool] = None
@@ -903,6 +904,8 @@ async def update_user_detail(
         target["heardFrom"] = str(updates["heardFrom"] or "").strip()
     if "chapter" in updates:
         target["chapter"] = str(updates["chapter"] or "").strip() or None
+    if "organizationId" in updates:
+        target["organizationId"] = int(updates["organizationId"]) if updates["organizationId"] is not None else None
     if "generalNotes" in updates:
         target["generalNotes"] = str(updates["generalNotes"] or "")
 
