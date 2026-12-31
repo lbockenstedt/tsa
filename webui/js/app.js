@@ -1,4 +1,4 @@
-import { apiGet, apiPost, esc } from './api.js';
+import { apiGet, apiPost, esc, fmtDate } from './api.js';
 import { renderLogin, renderRegister } from './pages/auth.js';
 import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/events.js';
 import { renderSessionDetail } from './pages/session_detail.js';
