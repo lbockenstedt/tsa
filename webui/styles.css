@@ -1217,6 +1217,15 @@ button, .btn {
 
   #signups-sidebar {
     order: 2;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  #signups-sidebar a,
+  #docs-sidebar a {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   #main-view {
