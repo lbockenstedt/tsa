@@ -260,18 +260,45 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   }
 
   // --- Submit bar state sync ---
+  function findSelectedOverlap() {
+    const items = [...selectedSlots.values()];
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      const aStart = Date.parse(a.startsAt);
+      const aEnd = Date.parse(a.endsAt);
+      if (!Number.isFinite(aStart) || !Number.isFinite(aEnd)) continue;
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        const bStart = Date.parse(b.startsAt);
+        const bEnd = Date.parse(b.endsAt);
+        if (!Number.isFinite(bStart) || !Number.isFinite(bEnd)) continue;
+        if (aStart < bEnd && bStart < aEnd) return [a, b];
+      }
+    }
+    return null;
+  }
+
   function updateSubmitBars() {
     const count = selectedSlots.size;
+    const overlap = count > 1 ? findSelectedOverlap() : null;
     container.querySelectorAll('[data-selection-summary]').forEach(span => {
-      span.textContent = count === 0
-        ? 'Select one or more judge slots below, then click Submit My Signups.'
-        : `${count} slot(s) selected for signup`;
+      if (overlap) {
+        span.textContent = `Time conflict between selected slots (${overlap[0].sessionName} & ${overlap[1].sessionName}) — deselect one to submit.`;
+        span.style.color = '#991b1b';
+        span.style.fontWeight = '700';
+      } else {
+        span.style.color = '';
+        span.style.fontWeight = '';
+        span.textContent = count === 0
+          ? 'Select one or more judge slots below, then click Submit My Signups.'
+          : `${count} slot(s) selected for signup`;
+      }
     });
     container.querySelectorAll('[data-clear-selection]').forEach(btn => {
       btn.style.display = count > 0 ? 'inline-block' : 'none';
     });
     container.querySelectorAll('[data-submit-signups]').forEach(btn => {
-      btn.disabled = count === 0;
+      btn.disabled = count === 0 || Boolean(overlap);
       btn.textContent = count > 0 ? `Submit My Signups (${count})` : 'Submit My Signups';
     });
   }
@@ -550,6 +577,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                   stateId: String(s.stateId ?? ev.stateId ?? ''),
                   sessionName: String(s.name || ev.name || ''),
                   timeLabel: `${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}`,
+                  startsAt: sl.startsAt,
+                  endsAt: sl.endsAt,
                   room: sl.room ?? '',
                   holdExpiresAt: sl.holdExpiresAt
                 });
@@ -595,6 +624,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 `data-state-id="${esc(String(s.stateId ?? ev.stateId ?? ''))}" ` +
                 `data-session-name="${esc(String(s.name || ev.name || ''))}" ` +
                 `data-time-label="${esc(fmtDate(sl.startsAt) + ' – ' + fmtDate(sl.endsAt))}" ` +
+                `data-starts-at="${esc(sl.startsAt || '')}" ` +
+                `data-ends-at="${esc(sl.endsAt || '')}" ` +
                 `data-room="${esc(sl.room ?? '')}" ` +
                 `${isSelected ? 'checked' : ''}>` +
                 `<span class="slot-select-label">${isSelected ? 'Selected' : 'Sign Up'}</span>` +
@@ -664,6 +695,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 stateId: cb.getAttribute('data-state-id'),
                 sessionName: cb.getAttribute('data-session-name'),
                 timeLabel: cb.getAttribute('data-time-label'),
+                startsAt: cb.getAttribute('data-starts-at'),
+                endsAt: cb.getAttribute('data-ends-at'),
                 room: cb.getAttribute('data-room'),
                 holdExpiresAt: res.locked ? res.expiresAt : null
               });
