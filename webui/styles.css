@@ -1205,6 +1205,28 @@ button, .btn {
 
 /* ---------- Mobile / Tablet Responsive Layout ---------- */
 @media (max-width: 900px) {
+  #app {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #docs-sidebar,
+  .admin-sidebar {
+    order: 1;
+  }
+
+  #signups-sidebar {
+    order: 2;
+  }
+
+  #main-view {
+    order: 3;
+  }
+
+  .footer {
+    order: 4;
+  }
+
   .admin-sidebar,
   #docs-sidebar,
   #signups-sidebar {
