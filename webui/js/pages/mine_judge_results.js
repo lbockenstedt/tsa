@@ -445,12 +445,14 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           ? `${succeededCount} succeeded; Failed: ${failedMessages.join('; ')}`
           : `Signed up & approved for ${succeededCount} slot(s)!`;
         await refreshJudgeSections(notice);
-        if (failedMessages.length) {
-          const m = container.querySelector('#judge-search-msg');
-          if (m) {
+        const m = container.querySelector('#judge-search-msg');
+        if (m) {
+          if (failedMessages.length) {
             m.style.cssText = 'border:2px solid #dc2626;background:#fef2f2;color:#991b1b;font-weight:700;padding:0.9rem 1rem;border-radius:8px;margin:0.75rem 0;';
-            m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            m.style.cssText = 'border:2px solid #16a34a;background:#f0fdf4;color:#166534;font-weight:700;padding:0.9rem 1rem;border-radius:8px;margin:0.75rem 0;';
           }
+          m.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       } catch (err) {
         msgDiv.textContent = 'Submit failed: ' + (err.message || String(err));
