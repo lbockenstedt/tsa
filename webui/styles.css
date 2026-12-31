@@ -1210,6 +1210,12 @@ button, .btn {
     flex-direction: column;
   }
 
+  .utility-bar {
+    position: static !important;
+    order: 0;
+    height: auto !important;
+  }
+
   #docs-sidebar,
   .admin-sidebar {
     order: 1;
