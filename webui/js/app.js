@@ -128,7 +128,7 @@ function render() {
   mainView.style.margin = currentUser ? '0' : '0 auto';
   mainView.style.boxSizing = 'border-box';
   mainView.style.paddingLeft = currentUser ? '210px' : '1.5rem';
-  mainView.style.paddingRight = currentUser ? '240px' : '1.5rem';
+  mainView.style.paddingRight = (currentUser && currentUser.role !== 'ADMIN') ? '240px' : '1.5rem';
   app.appendChild(mainView);
 
   if (currentUser && currentUser.role === 'ADMIN') {
@@ -222,7 +222,7 @@ function render() {
     window.refreshDocsSidebar = loadDocsSidebar;
   }
 
-  if (currentUser) {
+  if (currentUser && currentUser.role !== 'ADMIN') {
     const signupsSidebar = document.createElement('aside');
     signupsSidebar.className = 'admin-sidebar';
     signupsSidebar.id = 'signups-sidebar';
