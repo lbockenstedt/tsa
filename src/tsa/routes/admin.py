@@ -692,6 +692,61 @@ async def put_entra_config(
 
 
 @router.get("/users", response_model=List[Dict[str, Any]])
+def _sync_entra_group_users(store: JsonStore, cfg: dict) -> None:
+    """Pull members from the 3 configured Entra ID groups into the local user store."""
+    import urllib.request
+    import urllib.parse
+
+    tenant_id = str(cfg.get("tenantId") or "").strip()
+    client_id = str(cfg.get("clientId") or "").strip()
+    client_secret = str(cfg.get("clientSecret") or "").strip()
+    if not tenant_id or not client_id or not client_secret:
+        return
+
+    token_url = f"https://login.microsoftonline.com/{urllib.parse.quote(tenant_id)}/oauth2/v2.0/token"
+    token_data = urllib.parse.urlencode({
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "scope": "https://graph.microsoft.com/.default",
+        "grant_type": "client_credentials",
+    }).encode("utf-8")
+    req = urllib.request.Request(token_url, data=token_data, method="POST")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        tok = json.loads(resp.read().decode("utf-8")).get("access_token")
+    if not tok:
+        return
+
+    existing_by_email = {str(u.get("email") or "").lower(): u for u in store.list_users(include_super_admins=True)}
+    default_state_id = (store.list_states() or [{}])[0].get("id")
+    now = datetime.now(timezone.utc).isoformat()
+
+    for gid_key, role in (("adminGroupId", "ADMIN"), ("judgeGroupId", "JUDGE"), ("studentGroupId", "COMPETITOR")):
+        gid = str(cfg.get(gid_key) or "").strip()
+        if not gid:
+            continue
+        url = f"https://graph.microsoft.com/v1.0/groups/{urllib.parse.quote(gid)}/members?$select=id,displayName,mail,userPrincipalName"
+        g_req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"})
+        with urllib.request.urlopen(g_req, timeout=10) as resp:
+            members = json.loads(resp.read().decode("utf-8")).get("value", [])
+        for m in members:
+            email = str(m.get("mail") or m.get("userPrincipalName") or "").strip().lower()
+            if not email or email in existing_by_email:
+                continue
+            name = str(m.get("displayName") or email.split("@")[0]).strip()
+            user_rec = {
+                "id": store.next_id("user"),
+                "email": email,
+                "name": name,
+                "role": role,
+                "stateId": default_state_id,
+                "entraOid": str(m.get("id") or ""),
+                "authProvider": "entra",
+                "createdAt": now,
+            }
+            store.save_user(user_rec)
+            existing_by_email[email] = user_rec
+
+
 async def list_users(
     request: Request,
     stateId: Optional[int] = Query(None),
@@ -699,6 +754,12 @@ async def list_users(
     admin: dict = Depends(require_role("ADMIN")),
 ):
     store: JsonStore = request.app.state.store
+    entra_cfg = store.get_entra_config()
+    if entra_cfg.get("enabled"):
+        try:
+            _sync_entra_group_users(store, entra_cfg)
+        except Exception:
+            pass
     if not is_super_admin(admin):
         if stateId is not None and stateId != admin["stateId"]:
             raise HTTPException(403, "State access denied")
