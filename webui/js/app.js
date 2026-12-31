@@ -183,21 +183,35 @@ function render() {
           docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">No documents available.</span>';
           return;
         }
-        const grouped = new Map();
+        const eventWideGrouped = new Map();
+        const sessionGrouped = new Map();
         for (const d of allDocs) {
-          const groupName = d.sessionName || (d.sessionId ? sessionsById.get(Number(d.sessionId)) : null) || d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
-          if (!grouped.has(groupName)) grouped.set(groupName, []);
-          grouped.get(groupName).push(d);
-        }
-        let html = '<strong>Documents</strong><hr style="border:none;border-top:1px solid #e5e7eb;margin:0.35rem 0;"><strong style="font-size:0.8rem;color:#374151;">Events</strong>';
-        for (const [label, list] of [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-          if (!list.length) continue;
-          html += `<details style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
-          for (const d of list) {
-            const href = d.kind === 'URL' && d.url ? d.url : (d.downloadPath || `/api/documents/${d.id}/download`);
-            html += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="font-size:0.85rem;line-height:1.25;">${esc(d.title || d.fileName || 'Document')}</a>`;
+          if (d.sessionId) {
+            const groupName = d.sessionName || sessionsById.get(Number(d.sessionId)) || `Session #${d.sessionId}`;
+            if (!sessionGrouped.has(groupName)) sessionGrouped.set(groupName, []);
+            sessionGrouped.get(groupName).push(d);
+          } else {
+            const groupName = d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
+            if (!eventWideGrouped.has(groupName)) eventWideGrouped.set(groupName, []);
+            eventWideGrouped.get(groupName).push(d);
           }
-          html += '</div></details>';
+        }
+        const renderGroups = (map) => {
+          let out = '';
+          for (const [label, list] of [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+            if (!list.length) continue;
+            out += `<details style="margin-top:0.35rem;"><summary style="cursor:pointer;font-size:0.75rem;font-weight:700;text-transform:uppercase;color:#6b7280;">${esc(label)} (${list.length})</summary><div style="display:flex;flex-direction:column;gap:0.45rem;margin-top:0.35rem;">`;
+            for (const d of list) {
+              const href = d.kind === 'URL' && d.url ? d.url : (d.downloadPath || `/api/documents/${d.id}/download`);
+              out += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" style="font-size:0.85rem;line-height:1.25;">${esc(d.title || d.fileName || 'Document')}</a>`;
+            }
+            out += '</div></details>';
+          }
+          return out;
+        };
+        let html = '<strong>Documents</strong>' + renderGroups(eventWideGrouped);
+        if (sessionGrouped.size) {
+          html += '<hr style="border:none;border-top:1px solid #e5e7eb;margin:0.35rem 0;"><strong style="font-size:0.8rem;color:#374151;">Events</strong>' + renderGroups(sessionGrouped);
         }
         docsSidebar.innerHTML = html;
       } catch {
