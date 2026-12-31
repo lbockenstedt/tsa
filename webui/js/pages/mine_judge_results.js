@@ -175,6 +175,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     html += `<option value="${esc(loc)}">${esc(loc)}</option>`;
   }
   html += '</select></div>';
+  html += '<div class="judge-filter-field"><label for="judge-division-select">Division</label>' +
+    '<select id="judge-division-select"><option value="">All Divisions</option>' +
+    '<option value="HS">High School (HS)</option>' +
+    '<option value="MS">Middle School (MS)</option></select></div>';
   html += '<div class="judge-filter-field"><label for="judge-schedule-date">Schedule Date</label>' +
     `<input type="date" id="judge-schedule-date" value="${esc(initialDate)}"></div>`;
   html += '<div class="judge-filter-field"><label for="judge-schedule-search">Schedule Search</label>' +
@@ -231,6 +235,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   // --- Declare ALL DOM element refs BEFORE wiring any listeners (fixes TDZ bug) ---
   const searchInput = container.querySelector('#judge-event-search');
   const locationSelect = container.querySelector('#judge-location-select');
+  const divisionSelect = container.querySelector('#judge-division-select');
   const scheduleDate = container.querySelector('#judge-schedule-date');
   const scheduleSearch = container.querySelector('#judge-schedule-search');
   const onlyOpenCheck = container.querySelector('#judge-only-open');
@@ -481,6 +486,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   async function loadJudgeEvents({ keepMsg = false } = {}) {
     const query = searchInput.value.trim();
     const locationFilter = locationSelect.value;
+    const divisionFilter = divisionSelect ? divisionSelect.value : '';
     const dateFilter = scheduleDate.value.trim();
     const scheduleFilter = scheduleSearch.value.trim();
     const onlyOpen = onlyOpenCheck.checked;
@@ -508,6 +514,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       const q = query.toLowerCase();
       const filteredEvents = sortedEvents.filter(ev => {
         if (locationFilter && String(ev.location || '').trim() !== locationFilter) return false;
+        if (divisionFilter && String(ev.division || ev.level || '').toUpperCase() !== divisionFilter) return false;
         const evSessions = sessionsByEvent[String(ev.id)] || [];
         const eventMatches = q && (
           String(ev.name || '').toLowerCase().includes(q) ||
@@ -788,11 +795,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
 
   // --- Immediate change handlers ---
   locationSelect.addEventListener('change', loadJudgeEvents);
+  if (divisionSelect) divisionSelect.addEventListener('change', loadJudgeEvents);
   scheduleDate.addEventListener('change', loadJudgeEvents);
   onlyOpenCheck.addEventListener('change', loadJudgeEvents);
   clearBtn.addEventListener('click', () => {
     searchInput.value = '';
     locationSelect.value = '';
+    if (divisionSelect) divisionSelect.value = '';
     scheduleDate.value = '';
     scheduleSearch.value = '';
     onlyOpenCheck.checked = true;
