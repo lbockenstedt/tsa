@@ -297,7 +297,44 @@ function render() {
     }).catch(() => {});
   }
 
-  const run = (fn) => Promise.resolve().then(fn).catch((err) => {
+  const run = (fn) => {
+    if (currentUser && currentUser.mustChangePassword) {
+      mainView.innerHTML = `
+        <div class="card" style="max-width:460px;margin:2rem auto;">
+          <h2>Password Change Required</h2>
+          <p class="subtle">You signed in with a temporary password. Please set a new password to continue.</p>
+          <form id="force-change-pw-form">
+            <div class="form-group">
+              <label for="fc-cur-pw">Current (Temporary) Password</label>
+              <input type="password" id="fc-cur-pw" required>
+            </div>
+            <div class="form-group">
+              <label for="fc-new-pw">New Password (min 8 characters)</label>
+              <input type="password" id="fc-new-pw" required minlength="8">
+            </div>
+            <div id="fc-msg" class="error" style="display:none;"></div>
+            <button type="submit" class="btn-primary">Update Password</button>
+          </form>
+        </div>
+      `;
+      mainView.querySelector('#force-change-pw-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const msg = mainView.querySelector('#fc-msg');
+        try {
+          await apiPost('/auth/change-password', {
+            currentPassword: mainView.querySelector('#fc-cur-pw').value,
+            newPassword: mainView.querySelector('#fc-new-pw').value,
+          });
+          currentUser.mustChangePassword = false;
+          render();
+        } catch (err) {
+          msg.style.display = 'block';
+          msg.textContent = err.message || 'Failed to update password.';
+        }
+      });
+      return Promise.resolve();
+    }
+    return Promise.resolve().then(fn).catch((err) => {
     mainView.innerHTML = `<div class="alert alert-error">${esc(err && err.message ? err.message : 'Failed to load page')}</div>`;
   });
 

@@ -118,6 +118,8 @@ class AdminCreateUserIn(BaseModel):
     role: Literal["ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"] = "COMPETITOR"
     stateId: Optional[int] = None
     chapter: Optional[str] = None
+    generatePassword: bool = False
+    sendPasswordEmail: bool = False
 
 class RoleIn(BaseModel):
     role: Literal["ADMIN", "JUDGE", "COMPETITOR", "CHECKIN"]
@@ -826,9 +828,86 @@ async def create_user(
             state = store.get_state(body.stateId)
             if not state:
                 raise HTTPException(400, "State does not exist")
+    temp_pw = None
+    if body.generatePassword:
+        import secrets
+        temp_pw = secrets.token_urlsafe(12)
+        user["passwordHash"] = hash_password(temp_pw)
+        user["mustChangePassword"] = True
+
     store.save_user(user)
+
+    email_sent = False
+    email_error = None
+    if temp_pw and body.sendPasswordEmail:
+        try:
+            from ..services.email_service import send_email
+            base_url = str(request.base_url).rstrip("/")
+            send_email(
+                store,
+                to_email=user["email"],
+                subject="Your TSA Account Temporary Password",
+                body_text=(
+                    f"Hello {user['name']},\n\n"
+                    f"An account has been created for you at {base_url}.\n"
+                    f"Email: {user['email']}\n"
+                    f"Temporary Password: {temp_pw}\n\n"
+                    "You will be required to change this password when you first log in.\n"
+                ),
+            )
+            email_sent = True
+        except Exception as exc:
+            email_error = str(exc)
+
     state_map = {s["id"]: s["name"] for s in store.list_states()}
-    return _user_summary(user, state_map)
+    out = _user_summary(user, state_map)
+    if temp_pw:
+        out["generatedPassword"] = temp_pw
+        out["emailSent"] = email_sent
+        if email_error:
+            out["emailError"] = email_error
+    return out
+
+
+@router.post("/users/{user_id}/reset-temp-password", response_model=Dict[str, Any])
+async def reset_temp_password(
+    request: Request,
+    user_id: int,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    import secrets
+    store: JsonStore = request.app.state.store
+    target = store.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if not is_super_admin(admin):
+        assert_state_access(admin, target.get("stateId"))
+    temp_pw = secrets.token_urlsafe(12)
+    target["passwordHash"] = hash_password(temp_pw)
+    target["mustChangePassword"] = True
+    store.save_user(target)
+
+    email_sent = False
+    email_error = None
+    try:
+        from ..services.email_service import send_email
+        base_url = str(request.base_url).rstrip("/")
+        send_email(
+            store,
+            to_email=target["email"],
+            subject="Your TSA Account Temporary Password",
+            body_text=(
+                f"Hello {target.get('name', '')},\n\n"
+                f"Your temporary password for {base_url} has been reset.\n"
+                f"Email: {target['email']}\n"
+                f"Temporary Password: {temp_pw}\n\n"
+                "You will be required to change this password when you next log in.\n"
+            ),
+        )
+        email_sent = True
+    except Exception as exc:
+        email_error = str(exc)
+    return {"ok": True, "generatedPassword": temp_pw, "emailSent": email_sent, "emailError": email_error}
 
 @router.post("/users/{user_id}/approve-judge", response_model=Dict[str, Any])
 async def approve_judge(

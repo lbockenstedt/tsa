@@ -49,7 +49,8 @@ def _public_user(u: dict, state_name: str | None = None) -> dict:
         "chapter": u.get("chapter"),
         "phone": u.get("phone"),
         "organizationId": u.get("organizationId"),
-        "organizationName": u.get("organizationName")
+        "organizationName": u.get("organizationName"),
+        "mustChangePassword": bool(u.get("mustChangePassword", False)),
     }
 
 
@@ -94,6 +95,25 @@ class LoginIn(BaseModel):
 class ChangePasswordIn(BaseModel):
     currentPassword: str
     newPassword: str = Field(..., min_length=6)
+
+
+class ChangePasswordIn(BaseModel):
+    currentPassword: str = Field(..., min_length=1)
+    newPassword: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/change-password")
+async def change_password(request: Request, body: ChangePasswordIn, user: dict = Depends(require_auth)):
+    store: JsonStore = request.app.state.store
+    db_user = store.get_user(user["sub"])
+    if not db_user:
+        raise HTTPException(404, "User not found")
+    if not verify_password(body.currentPassword, db_user.get("passwordHash", "")):
+        raise HTTPException(401, "Current password is incorrect")
+    db_user["passwordHash"] = hash_password(body.newPassword)
+    db_user["mustChangePassword"] = False
+    store.save_user(db_user)
+    return {"ok": True}
 
 
 @router.get("/organizations")

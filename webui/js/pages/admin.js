@@ -110,6 +110,10 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
           <div>
             <label for="user-password">Password:</label>
             <input type="password" id="user-password" name="password" required minlength="8">
+            <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.35rem;font-weight:500;font-size:0.85rem;">
+              <input type="checkbox" id="admin-gen-pw" name="generatePassword">
+              Auto-generate temporary password &amp; email to user
+            </label>
           </div>
           ${user.isSuperAdmin ? `
             <div>
@@ -224,17 +228,31 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     </table>
   `;
 
+  const genPwCb = document.getElementById('admin-gen-pw');
+  const pwInput = document.getElementById('user-password');
+  if (genPwCb && pwInput) {
+    genPwCb.addEventListener('change', () => {
+      pwInput.disabled = genPwCb.checked;
+      pwInput.required = !genPwCb.checked;
+      if (genPwCb.checked) pwInput.value = '';
+    });
+  }
+
   document.getElementById('create-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('user-name').value;
     const email = document.getElementById('user-email').value;
-    const password = document.getElementById('user-password').value;
+    const genPw = Boolean(genPwCb?.checked);
+    const password = pwInput ? pwInput.value : '';
     const role = document.getElementById('user-role').value;
     const stateVal = document.getElementById('user-state').value;
     const chapter = document.getElementById('user-chapter').value;
     const vaultSecretRef = user.isSuperAdmin ? document.getElementById('user-vault-secret').value : null;
     try {
-      await apiPost('/admin/users', { name, email, password: password || null, role, stateId: stateVal ? Number(stateVal) : null, chapter, vaultPasswordSecret: vaultSecretRef });
+      const created = await apiPost('/admin/users', { name, email, password: genPw ? null : (password || null), generatePassword: genPw, sendPasswordEmail: genPw, role, stateId: stateVal ? Number(stateVal) : null, chapter, vaultPasswordSecret: vaultSecretRef });
+      if (created?.generatedPassword && !created.emailSent) {
+        alert(`User created. Email could not be sent (${created.emailError || 'SMTP not configured'}). Temporary password: ${created.generatedPassword}`);
+      }
       renderAdminUsers(container, { user });
     } catch (error) {
       const errorBanner = document.createElement('div');
