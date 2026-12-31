@@ -1247,4 +1247,9 @@ button, .btn {
     flex-wrap: wrap;
     gap: 0.35rem;
   }
+
+  .footer {
+    position: static !important;
+    margin-top: 1.5rem;
+  }
 }
