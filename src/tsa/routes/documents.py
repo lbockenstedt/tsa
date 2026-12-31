@@ -424,6 +424,8 @@ async def create_session_document(
     if not session:
         raise HTTPException(404, "Session not found")
     assert_state_access(admin, session["stateId"])
+    if body.visibility == "PUBLIC":
+        raise HTTPException(400, "Session documents cannot be PUBLIC; choose JUDGE_SIGNED_UP or COMPETITOR_SIGNED_UP")
     doc, raw_bytes = _build_document_record(
         store=store,
         body=body,
