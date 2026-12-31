@@ -443,7 +443,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         const { succeededCount, failedMessages } = await submitSelectedSlots(phoneVal);
         const notice = failedMessages.length
           ? `${succeededCount} succeeded; Failed: ${failedMessages.join('; ')}`
-          : `Signed up & approved for ${succeededCount} slot(s)!`;
+          : `Signed up for ${succeededCount} slot(s)!`;
         await refreshJudgeSections(notice);
         const m = container.querySelector('#judge-search-msg');
         if (m) {
@@ -917,7 +917,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           onAuth(authedUser, {
             rerender: true,
             ...currentFilterState(),
-            initialNotice: `Signed up & approved for ${succeededCount} slot(s)!`
+            initialNotice: `Signed up for ${succeededCount} slot(s)!`
           });
         } else {
           window.refreshSidebars?.();
@@ -925,7 +925,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             user: authedUser,
             onAuth,
             ...currentFilterState(),
-            initialNotice: `Signed up & approved for ${succeededCount} slot(s)!`
+            initialNotice: `Signed up for ${succeededCount} slot(s)!`
           });
         }
       } else {
