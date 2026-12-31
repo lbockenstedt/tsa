@@ -324,7 +324,7 @@ function render() {
       run(() => renderRubricScore(mainView, { user: currentUser }));
       break;
     case 'portal':
-      run(() => renderPortal(mainView, { user: currentUser, navigate, tab: parts[1] === 'docs' ? 'docs' : 'events' }));
+      run(() => renderPortal(mainView, { user: currentUser, navigate, tab: path === 'portal/docs' ? 'docs' : 'events' }));
       break;
     case 'judge': {
       const opts = pendingJudgeOpts || {};
