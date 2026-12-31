@@ -16,7 +16,7 @@ export async function renderMySignups(container, { user }) {
     html += '<p>No signups yet.</p>';
   } else {
     html += '<table class="data-table"><thead><tr>' +
-      '<th>Session</th><th>Event / State</th><th>Role</th><th>Status</th>' +
+      '<th>Session</th><th>Event / State</th><th>Role</th>' +
       '<th>Team / Chapter</th><th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
     for (const s of signups) {
       const timeStart = fmtDate(s.timeSlot?.startsAt);
@@ -25,7 +25,6 @@ export async function renderMySignups(container, { user }) {
         `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
         `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
         `<td>${esc(s.role ?? '')}</td>` +
-        `<td>${s.approved ? 'APPROVED' : 'PENDING'}</td>` +
         `<td>${esc(s.teamName ?? s.chapterName ?? '')}</td>` +
         `<td>${timeStart} – ${timeEnd}</td>` +
         '<td class="actions-col">';
