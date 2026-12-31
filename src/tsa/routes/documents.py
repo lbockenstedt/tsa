@@ -101,6 +101,7 @@ def _user_signed_up_role_ids(
                 signup.get("userId") == user_id
                 and signup.get("role") == role
                 and signup.get("approved") is True
+                and str(signup.get("status", "")).upper() not in ("CANCELLED", "WITHDRAWN")
             ):
                 session_ids.add(int(session["id"]))
                 if session.get("eventId") is not None:
