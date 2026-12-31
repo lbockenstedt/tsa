@@ -106,6 +106,11 @@ async def list_public_organizations(request: Request):
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: Request, response: Response, body: RegisterIn):
     store: JsonStore = request.app.state.store
+    if store.get_entra_config().get("enabled"):
+        raise HTTPException(
+            status_code=403,
+            detail="Local registration is disabled while Microsoft Entra ID is enabled. Please sign in with Microsoft.",
+        )
     email = body.email.strip().lower()
     with store.transaction():
         existing_user = store.find_user_by_email(email)
