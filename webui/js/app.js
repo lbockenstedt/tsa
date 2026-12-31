@@ -243,11 +243,10 @@ function render() {
         let html = '<strong>My Current Signups</strong>';
         for (const s of active) {
           const label = s.session?.name || s.eventName || `Session #${s.sessionId}`;
-          const status = s.approved ? 'APPROVED' : 'PENDING';
           const timeText = s.timeSlot?.startsAt
             ? `${fmtDate(s.timeSlot.startsAt)}${s.timeSlot.endsAt ? ' – ' + fmtDate(s.timeSlot.endsAt) : ''}`
             : '';
-          html += `<a href="#/sessions/${encodeURIComponent(s.sessionId)}" style="font-size:0.85rem;line-height:1.25;">${esc(label)}${timeText ? `<div class="muted" style="font-size:0.72rem;">${esc(timeText)}</div>` : ''}<div class="muted" style="font-size:0.72rem;">${esc(status)}</div></a>`;
+          html += `<a href="#/sessions/${encodeURIComponent(s.sessionId)}" style="font-size:0.85rem;line-height:1.25;">${esc(label)}${timeText ? `<div class="muted" style="font-size:0.72rem;">${esc(timeText)}</div>` : ''}</a>`;
         }
         signupsSidebar.innerHTML = html;
       } catch {
