@@ -1214,6 +1214,7 @@ button, .btn {
     position: static !important;
     order: 0;
     height: auto !important;
+    padding: 0.35rem 0.75rem !important;
   }
 
   #docs-sidebar,
@@ -1255,6 +1256,8 @@ button, .btn {
     border-left: none !important;
     border-right: none !important;
     border-bottom: 1px solid #e5e7eb !important;
+    padding: 0.5rem 0.75rem !important;
+    gap: 0.35rem !important;
     box-sizing: border-box;
   }
 
