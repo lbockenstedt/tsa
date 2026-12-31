@@ -1253,3 +1253,10 @@ button, .btn {
     margin-top: 1.5rem;
   }
 }
+
+#tsa-chat-widget {
+  position: fixed !important;
+  bottom: calc(2.1rem + env(safe-area-inset-bottom, 0px)) !important;
+  right: 1.25rem !important;
+  z-index: 1100 !important;
+}
