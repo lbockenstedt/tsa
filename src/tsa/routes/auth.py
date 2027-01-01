@@ -205,10 +205,21 @@ async def register(request: Request, response: Response, body: RegisterIn):
         name_parts = body.name.strip().split(None, 1)
         first_name = name_parts[0] if name_parts else ""
         last_name = name_parts[1] if len(name_parts) > 1 else ""
+        user_id = store.next_id("user")
+        vault_ref = None
+        vault = getattr(store, "vault", None)
+        if vault is not None and vault.active_provider() != "none":
+            try:
+                secret_name = f"tsa-user-{user_id}-pw"
+                vault.set_secret(secret_name, body.password)
+                vault_ref = f"kv:{secret_name}"
+            except Exception:
+                vault_ref = None
         user = {
-            "id": store.next_id("user"),
+            "id": user_id,
             "email": email,
-            "passwordHash": hash_password(body.password),
+            "passwordHash": None if vault_ref else hash_password(body.password),
+            **({"vaultPasswordSecret": vault_ref} if vault_ref else {}),
             "name": body.name.strip(),
             "firstName": first_name,
             "lastName": last_name,
