@@ -1377,4 +1377,11 @@ button, .btn {
     font-size: 0.75rem !important;
     margin: 0 !important;
   }
+
+  .data-table td:last-child {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.2rem;
+  }
 }
