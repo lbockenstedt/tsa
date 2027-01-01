@@ -294,9 +294,15 @@ td.actions-col {
   .auth-card select {
     padding: 0.4rem 0.55rem;
   }
+  .modal-backdrop {
+    align-items: flex-start;
+    padding: 0.65rem 0.5rem;
+    overflow-y: auto;
+  }
   .modal-card {
     padding: 0.75rem;
-    max-height: 92vh;
+    max-height: 88vh;
+    overflow-y: auto;
   }
   .modal-card h3 {
     margin: 0 0 0.35rem;
