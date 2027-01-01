@@ -1362,11 +1362,11 @@ button, .btn {
 
   .data-table tr {
     border-bottom: 2px solid #e5e7eb;
-    padding: 0.5rem 0;
+    padding: 0.3rem 0;
   }
 
   .data-table td {
     border: none !important;
-    padding: 0.25rem 0 !important;
+    padding: 0.1rem 0 !important;
   }
 }
