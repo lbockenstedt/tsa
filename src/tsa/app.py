@@ -17,7 +17,9 @@ from tsa.services.email_scheduler import email_scheduler_loop
 BOOT_ID = secrets.token_hex(8)
 
 def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI:
+    import logging
     store = JsonStore(data_dir or get_settings().data_dir)
+    logging.getLogger("uvicorn.error").info("TSA_DATA_DIR=%s", store.data_dir)
     if seed:
         store.seed_if_empty()
 
