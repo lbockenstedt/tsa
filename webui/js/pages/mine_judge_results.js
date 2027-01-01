@@ -900,6 +900,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         <div data-panel="register" style="display:none;">
           <form id="judge-modal-register-form">
             <p class="subtle" style="margin-top:0;margin-bottom:0.5rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
+            <div class="form-grid">
             <div class="form-group">
               <label for="modal-reg-first-name" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
               <input type="text" id="modal-reg-first-name" required>
@@ -922,9 +923,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <input type="text" id="modal-reg-chapter" value="${esc(orgInfo ? orgInfo.name : '')}"${orgInfo ? ' readonly' : ''}>
               ${orgInfo ? '<span class="hint">Auto-filled from your organization invite link.</span>' : ''}
             </div>
-            <div class="form-group">
+            <div class="form-group span-full">
               <label for="modal-reg-heard-from">Where did you hear about us? (optional)</label>
               <input type="text" id="modal-reg-heard-from" placeholder="e.g. Chapter advisor, colleague, email...">
+            </div>
             </div>
             <div class="checklist-grid">
             </div>
