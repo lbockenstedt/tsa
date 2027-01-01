@@ -188,6 +188,11 @@ export function renderRegister(container, { onAuth, navigate }) {
       errorDiv.style.display = 'block';
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errorDiv.textContent = 'Please enter a valid email address.';
+      errorDiv.style.display = 'block';
+      return;
+    }
     if (password.length < 8) {
       errorDiv.textContent = 'Password must be at least 8 characters.';
       errorDiv.style.display = 'block';
