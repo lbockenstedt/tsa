@@ -10,7 +10,7 @@ export async function renderEvents(container, { user, navigate }) {
   ]);
 
   const stateOptions = '<option value="">All states</option>' + states.map(state => `<option value="${state.id}">${esc(state.name)}</option>`).join('');
-  const levelOptions = ['All levels', 'HS', 'MS', 'STATE', 'REGIONAL', 'CHAPTER', 'NATIONAL'].map(level => `<option value="${level}">${esc(level)}</option>`).join('');
+  const levelOptions = ['All levels', 'HS', 'MS'].map(level => `<option value="${level}">${esc(level)}</option>`).join('');
   const sessionTypeOptions = ['All types', 'COMPETITION', 'INTERVIEW'].map(type => `<option value="${type}">${esc(type)}</option>`).join('');
 
   const filterBar = `
@@ -336,10 +336,6 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
             <select id="event-level" required>
               <option value="HS">High School (HS)</option>
               <option value="MS">Middle School (MS)</option>
-              <option value="STATE">State Event</option>
-              <option value="REGIONAL">Regional Event</option>
-              <option value="CHAPTER">Chapter Event</option>
-              <option value="NATIONAL">National Event</option>
             </select>
           </div>
           <div>
