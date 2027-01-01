@@ -106,15 +106,6 @@ SAMPLE_USERS = [
         "label": "COMPETITOR"
     },
     {
-        "email": "pending.judge@ks.local",
-        "name": "Pending Judge KS",
-        "role": "COMPETITOR",
-        "stateCode": "KS",
-        "chapter": "Topeka Tech",
-        "judgeRequested": True,
-        "label": "COMPETITOR"
-    },
-    {
         "email": "student1@mo.local",
         "name": "Student 1 MO",
         "role": "COMPETITOR",
@@ -225,16 +216,6 @@ SAMPLE_SESSIONS = [
                 "teamName": "Lawrence Bots",
                 "teamMembers": ["Cara", "Dan"],
                 "chapter": "Lawrence High"
-            },
-            {
-                "email": "pending.judge@ks.local",
-                "role": "JUDGE",
-                "approved": False,
-                "slotIdx": 0,
-                "isTeam": False,
-                "teamName": "",
-                "teamMembers": [],
-                "chapter": "Topeka Tech"
             }
         ]
     },
