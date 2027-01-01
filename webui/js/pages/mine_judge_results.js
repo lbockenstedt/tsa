@@ -558,7 +558,11 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       const q = query.toLowerCase();
       const filteredEvents = sortedEvents.filter(ev => {
         if (locationFilter && String(ev.location || '').trim() !== locationFilter) return false;
-        if (divisionFilter && String(ev.division || ev.level || '').toUpperCase() !== divisionFilter) return false;
+        if (divisionFilter) {
+          const evLvl = String(ev.division || ev.level || '').toUpperCase();
+          const hasSessLvl = (ev.sessions || []).some(s => String(s.level || '').toUpperCase() === divisionFilter);
+          if (evLvl !== divisionFilter && !hasSessLvl) return false;
+        }
         const evSessions = sessionsByEvent[String(ev.id)] || [];
         const eventMatches = q && (
           String(ev.name || '').toLowerCase().includes(q) ||
