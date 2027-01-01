@@ -73,12 +73,6 @@ export function renderRegister(container, { onAuth, navigate }) {
             <label for="lastName">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="lastName" name="lastName" required>
           </div>
-          <div class="form-group">
-            <label for="organizationId">Company (optional)</label>
-            <select id="organizationId" name="organizationId">
-              <option value="">— None —</option>
-            </select>
-          </div>
           <div class="form-group span-full">
             <label for="email">Email <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="email" id="email" name="email" required>
@@ -91,17 +85,17 @@ export function renderRegister(container, { onAuth, navigate }) {
             <label for="phone">Telephone Number <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required>
           </div>
-          <div class="form-group">
-            <label for="chapter">School / Chapter (optional)</label>
-            <input type="text" id="chapter" name="chapter">
-          </div>
-          <div class="form-group">
+          <div class="form-group span-full">
             <label for="role">I want to… <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="role" name="role" required>
               <option value="" selected disabled>— Select one —</option>
               <option value="COMPETITOR">Compete (individual or team captain)</option>
               <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
             </select>
+          </div>
+          <div class="form-group">
+            <label for="chapter">School / Chapter (optional)</label>
+            <input type="text" id="chapter" name="chapter">
           </div>
           <div class="form-group">
             <label for="organizationId">Company (optional)</label>
