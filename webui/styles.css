@@ -1098,9 +1098,34 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
 }
 .judge-capacity-edit {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   font-size: 0.85rem;
+  max-width: 100%;
+}
+@media (max-width: 900px) {
+  .judge-slot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .judge-slot-info {
+    min-width: 0;
+    width: 100%;
+  }
+  .judge-capacity-edit {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+  }
+  .judge-capacity-edit input,
+  .judge-capacity-edit input[type="number"] {
+    width: 100%;
+    box-sizing: border-box;
+  }
 }
 .judge-capacity-edit input[type="number"] {
   width: 4.5rem;
