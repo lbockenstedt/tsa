@@ -176,18 +176,6 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
         <p id="change-password-feedback"></p>
       </form>
     </div>
-    <h3>Pending Judge Approvals</h3>
-    <ul id="pending-judge-approvals">
-      ${users.filter(u => u.judgeRequested).map(u => `
-        <li>
-          <span><a href="#/admin/users/${u.id}"><strong>${esc(u.name)}</strong></a> (${esc(u.email)})</span>
-          <div class="actions-right">
-            <button type="button" class="btn-small" data-approve-user="${u.id}">Approve as Judge</button>
-            <button type="button" class="btn-small danger" data-reject-user="${u.id}">Reject</button>
-          </div>
-        </li>
-      `).join('')}
-    </ul>
     <h3>Users</h3>
     <table id="users-table">
       <thead>
