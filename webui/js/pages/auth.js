@@ -88,11 +88,11 @@ export function renderRegister(container, { onAuth, navigate }) {
             <input type="password" id="password" name="password" minlength="8" required>
           </div>
           <div class="form-group">
-            <label for="phone">Telephone Number</label>
-            <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12">
+            <label for="phone">Telephone Number <span style="color:var(--danger,#c62828);">*</span></label>
+            <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required>
           </div>
           <div class="form-group">
-            <label for="chapter">School / Chapter</label>
+            <label for="chapter">School / Chapter (optional)</label>
             <input type="text" id="chapter" name="chapter">
           </div>
           <div class="form-group">
@@ -186,6 +186,7 @@ export function renderRegister(container, { onAuth, navigate }) {
     if (!lastName) missing.push('Last Name');
     if (!email) missing.push('Email');
     if (!password) missing.push('Password');
+    if (!phoneVal) missing.push('Telephone Number');
     if (!role) missing.push('I want to… (Judge or Compete)');
     if (missing.length) {
       errorDiv.textContent = `Please fill in all required fields: ${missing.join(', ')}.`;
