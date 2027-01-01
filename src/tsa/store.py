@@ -325,14 +325,26 @@ class JsonStore:
             return user
 
     def delete_user(self, user_id: int) -> bool:
-        for user_file in (self.data_dir / "users").glob("*.json"):
-            users = self._read_json(user_file, [])
-            for i, user in enumerate(users):
-                if user["id"] == user_id:
-                    del users[i]
-                    self._write_json(user_file, users)
-                    return True
-        return False
+        with self.transaction():
+            deleted = False
+            for user_file in (self.data_dir / "users").glob("*.json"):
+                users = self._read_json(user_file, [])
+                for i, user in enumerate(users):
+                    if user["id"] == user_id:
+                        del users[i]
+                        self._write_json(user_file, users)
+                        deleted = True
+                        break
+                if deleted:
+                    break
+            if deleted:
+                for session in self.list_sessions():
+                    signups = session.get("signups") or []
+                    filtered = [s for s in signups if s.get("userId") != user_id]
+                    if len(filtered) != len(signups):
+                        session["signups"] = filtered
+                        self.save_session(session)
+            return deleted
 
     def get_admin_emails(self, state_id: Optional[int] = None) -> List[str]:
         emails = [u["email"] for u in self._read_json(self.data_dir / "users/super_admins.json", []) if u.get("email")]
