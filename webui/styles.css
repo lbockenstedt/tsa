@@ -1436,7 +1436,8 @@ button, .btn {
 }
 @media (min-width: 901px) {
   #tsa-chat-widget {
-    bottom: 42px !important;
+    bottom: 58px !important;
+    right: 24px !important;
   }
 }
 
