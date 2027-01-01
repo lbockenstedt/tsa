@@ -1345,3 +1345,28 @@ button, .btn {
 }
 
 
+
+@media (max-width: 900px) and (orientation: portrait) {
+  .data-table,
+  .data-table tbody,
+  .data-table tr,
+  .data-table td {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box;
+  }
+
+  .data-table thead {
+    display: none !important;
+  }
+
+  .data-table tr {
+    border-bottom: 2px solid #e5e7eb;
+    padding: 0.5rem 0;
+  }
+
+  .data-table td {
+    border: none !important;
+    padding: 0.25rem 0 !important;
+  }
+}
