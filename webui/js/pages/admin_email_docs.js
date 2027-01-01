@@ -217,7 +217,7 @@ export function renderDocAttachmentPickerHtml(docs, selectedIds = []) {
     return '<p class="muted">No uploaded file documents are available to attach yet.</p>';
   }
   const selected = new Set((selectedIds || []).map(String));
-  return '<div class="doc-attachment-picker">' + docs.map(doc => {
+  return `<details style="border:1px solid #cbd5e1;border-radius:6px;padding:0.4rem 0.65rem;background:#fff;"><summary style="cursor:pointer;font-weight:600;">Select Document Attachments (${docs.length} available, ${selected.size} selected)</summary><div class="doc-attachment-picker" style="max-height:220px;overflow-y:auto;margin-top:0.5rem;">` + docs.map(doc => {
     const labelParts = [doc.title || doc.fileName || ('Document #' + doc.id), doc.eventName || ''].filter(Boolean);
     return `
       <label class="doc-attachment-option">
@@ -225,7 +225,7 @@ export function renderDocAttachmentPickerHtml(docs, selectedIds = []) {
         ${esc(labelParts.join(' · '))}${doc.fileName ? ` <span class="muted">(${esc(doc.fileName)})</span>` : ''}
       </label>
     `;
-  }).join('') + '</div>';
+  }).join('') + '</div></details>';
 }
 
 // Read the checked attachment document IDs from the email rule form.
