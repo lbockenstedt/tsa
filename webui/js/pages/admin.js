@@ -235,13 +235,27 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     const role = document.getElementById('user-role').value;
     const stateVal = document.getElementById('user-state').value;
     const chapter = document.getElementById('user-chapter').value;
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Creating…';
+    }
     try {
       const created = await apiPost('/admin/users', { name, email, password: genPw ? null : (password || null), generatePassword: genPw, sendPasswordEmail: genPw, role, stateId: stateVal ? Number(stateVal) : null, chapter });
       if (created?.generatedPassword && !created.emailSent) {
         alert(`User created. Email could not be sent (${created.emailError || 'SMTP not configured'}). Temporary password: ${created.generatedPassword}`);
       }
-      renderAdminUsers(container, { user });
+      await renderAdminUsers(container, { user });
+      const okBanner = document.createElement('div');
+      okBanner.className = 'note';
+      okBanner.style.marginBottom = '0.75rem';
+      okBanner.textContent = `User ${created?.email || email} created.${created?.emailSent ? ' Temporary password email sent.' : ''}`;
+      container.insertBefore(okBanner, container.firstChild);
     } catch (error) {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Create User';
+      }
       const errorBanner = document.createElement('div');
       errorBanner.style.color = 'red';
       errorBanner.innerText = `Error: ${esc(error.message)}`;
