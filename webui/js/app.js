@@ -335,8 +335,9 @@ function render() {
       return Promise.resolve();
     }
     return Promise.resolve().then(fn).catch((err) => {
-    mainView.innerHTML = `<div class="alert alert-error">${esc(err && err.message ? err.message : 'Failed to load page')}</div>`;
-  });
+      mainView.innerHTML = `<div class="alert alert-error">${esc(err && err.message ? err.message : 'Failed to load page')}</div>`;
+    });
+  };
 
   switch (path) {
     case 'login':
