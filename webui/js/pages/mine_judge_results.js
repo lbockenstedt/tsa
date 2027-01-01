@@ -616,7 +616,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           }
           if (!openSlots.length) continue;
           eventOpenCount += openSlots.reduce((n, sl) => n + (sl.judgeRemaining ?? 0), 0);
-          sessionHtml += `<div class="search-result-card"><h3>${esc(s.name)}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
+          sessionHtml += `<div class="search-result-card"><h3>${esc(s.name)}${s.level ? ` <span class="badge">${esc(s.level)}</span>` : ''}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
             `<p>Event: ${esc(s.eventName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
           if (s.description) {
             sessionHtml += `<p class="event-short-desc">${esc(s.description)}</p>`;
