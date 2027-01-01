@@ -895,19 +895,24 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         </div>
         <div data-panel="register" style="display:none;">
           <form id="judge-modal-register-form">
+            <p class="subtle" style="margin-top:0;margin-bottom:0.5rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
             <div class="form-group">
-              <label for="modal-reg-name">Name</label>
-              <input type="text" id="modal-reg-name" required>
+              <label for="modal-reg-first-name" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
+              <input type="text" id="modal-reg-first-name" required>
             </div>
             <div class="form-group">
-              <label for="modal-reg-email">Email</label>
+              <label for="modal-reg-last-name" style="display:inline-block;white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
+              <input type="text" id="modal-reg-last-name" required>
+            </div>
+            <div class="form-group">
+              <label for="modal-reg-email" style="display:inline-block;white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
               <input type="email" id="modal-reg-email" required>
             </div>
             <div class="form-group">
-              <label for="modal-reg-password">Password</label>
+              <label for="modal-reg-password" style="display:inline-block;white-space:nowrap;">Password <span style="color:var(--danger,#c62828);">*</span></label>
               <input type="password" id="modal-reg-password" minlength="8" required>
             </div>
-            <div class="form-group"><label for="modal-reg-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
+            <div class="form-group"><label for="modal-reg-phone" style="display:inline-block;white-space:nowrap;">Telephone Number (555-444-1234) <span style="color:var(--danger,#c62828);">*</span></label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
             <div class="form-group">
               <label for="modal-reg-chapter">School / Organization (optional)</label>
               <input type="text" id="modal-reg-chapter" value="${esc(orgInfo ? orgInfo.name : '')}"${orgInfo ? ' readonly' : ''}>
@@ -1029,7 +1034,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       }
       try {
         const authedUser = await apiPost('/auth/register', {
-          name: backdrop.querySelector('#modal-reg-name').value,
+          name: `${backdrop.querySelector('#modal-reg-first-name').value.trim()} ${backdrop.querySelector('#modal-reg-last-name').value.trim()}`.trim(),
           email: backdrop.querySelector('#modal-reg-email').value,
           password: backdrop.querySelector('#modal-reg-password').value,
           role: 'JUDGE',
