@@ -98,6 +98,7 @@ export function renderRegister(container, { onAuth, navigate }) {
           <div class="form-group">
             <label for="role">I want to… <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="role" name="role" required>
+              <option value="" selected disabled>— Select one —</option>
               <option value="COMPETITOR">Compete (individual or team captain)</option>
               <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
             </select>
@@ -185,7 +186,7 @@ export function renderRegister(container, { onAuth, navigate }) {
     if (!lastName) missing.push('Last Name');
     if (!email) missing.push('Email');
     if (!password) missing.push('Password');
-    if (!role) missing.push('Role');
+    if (!role) missing.push('I want to… (Judge or Compete)');
     if (missing.length) {
       errorDiv.textContent = `Please fill in all required fields: ${missing.join(', ')}.`;
       errorDiv.style.display = 'block';
