@@ -112,6 +112,63 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                 "isSample": True,
             })
 
+        # Seed 200 overlapping scale-test sessions (Virtual & In-Person, HS & MS) + random judge assignments
+        scale_events = [ev for ev in event_by_name.values() if ev.get("category", "PUBLIC") == "PUBLIC"] or list(event_by_name.values())
+        judge_emails = [u["email"] for u in SAMPLE_USERS if u.get("role") == "JUDGE" and u["email"] in user_by_email]
+        scale_times = [
+            ("2099-04-10T09:00:00Z", "2099-04-10T12:00:00Z"),
+            ("2099-04-10T09:30:00Z", "2099-04-10T11:30:00Z"),
+            ("2099-04-10T10:00:00Z", "2099-04-10T13:00:00Z"),
+            ("2099-04-10T11:00:00Z", "2099-04-10T14:00:00Z"),
+            ("2099-04-11T09:00:00Z", "2099-04-11T12:00:00Z"),
+            ("2099-04-11T10:00:00Z", "2099-04-11T13:00:00Z"),
+        ]
+        if scale_events:
+            for i in range(1, 201):
+                ev = scale_events[i % len(scale_events)]
+                is_virt = (i % 2 == 0)
+                mode = "Virtual" if is_virt else "In-Person"
+                st, en = scale_times[i % len(scale_times)]
+                sess_id = store.next_id("session")
+                slot_id = store.next_id("slot")
+                room = "Virtual (Zoom)" if is_virt else f"Room {100 + (i % 20)}"
+                signups = []
+                if judge_emails and i <= 28:
+                    j_email = judge_emails[i % len(judge_emails)]
+                    signups.append({
+                        "id": store.next_id("signup"),
+                        "sessionId": sess_id,
+                        "userId": user_by_email[j_email],
+                        "role": "JUDGE",
+                        "approved": True,
+                        "timeSlotId": slot_id,
+                        "isTeam": False,
+                        "teamName": "",
+                        "teamMembers": [],
+                        "chapter": "",
+                        "createdAt": now,
+                    })
+                store.save_session({
+                    "id": sess_id,
+                    "eventId": ev["id"],
+                    "stateId": ev["stateId"],
+                    "name": f"Scale Event {i:03d} ({mode})",
+                    "description": f"Scale test session {i}",
+                    "location": "Virtual" if is_virt else f"Room {100 + (i % 20)}",
+                    "startsAt": st,
+                    "endsAt": en,
+                    "signupClosesAt": "2099-04-09T23:59:00Z",
+                    "sessionType": "INTERVIEW" if i % 5 == 0 else "COMPETITION",
+                    "level": "HS" if is_virt else "MS",
+                    "participationMode": "BOTH",
+                    "maxTeamSize": 4,
+                    "timeSlots": [{"id": slot_id, "room": room, "startsAt": st, "endsAt": en, "capacity": 10, "judgeCapacity": 3}],
+                    "status": "OPEN",
+                    "signups": signups,
+                    "assignments": [],
+                    "isSample": True,
+                })
+
         # Seed sample documents for each event across GENERAL, SEARCH_EVENTS, and PORTAL
         ev_name = ev.get("name", f"Event {ev['id']}")
         slug = ev_name.lower().replace(" ", "-")[:24]
