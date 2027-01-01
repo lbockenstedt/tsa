@@ -325,9 +325,11 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         return !Number.isNaN(sSt) && !Number.isNaN(sEn) && st < sEn && en > sSt;
       });
       let badge = row.querySelector('.sel-conflict-badge');
+      const selBtn = row.querySelector('[data-select-slot]');
       if (conflictsSel) {
         row.style.border = '1px solid #dc2626';
         row.style.background = '#fef2f2';
+        if (selBtn) selBtn.disabled = true;
         if (!badge) {
           badge = document.createElement('span');
           badge.className = 'badge sel-conflict-badge';
@@ -338,6 +340,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         }
       } else {
         if (badge) badge.remove();
+        if (selBtn && !row.hasAttribute('data-assigned-conflict')) selBtn.disabled = false;
         if (!row.hasAttribute('data-assigned-conflict')) {
           row.style.border = '';
           row.style.background = '';
