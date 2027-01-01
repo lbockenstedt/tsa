@@ -110,6 +110,7 @@ function render() {
     });
   } else {
     navbar.innerHTML = `
+      <a href="#/judge">Home</a>
       <a class="user-info" href="#/login">Log in</a>
       <a href="#/register">Register</a>
     `;
