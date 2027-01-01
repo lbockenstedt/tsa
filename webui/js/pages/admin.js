@@ -115,12 +115,6 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
               Auto-generate temporary password &amp; email to user
             </label>
           </div>
-          ${user.isSuperAdmin ? `
-            <div>
-              <label for="user-vault-secret">Vault Secret Ref:</label>
-              <input type="text" id="user-vault-secret" name="vaultSecretRef">
-            </div>
-          ` : ''}
           <div>
             <label for="user-role">Role:</label>
             <select id="user-role" name="role" required>
@@ -247,9 +241,8 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     const role = document.getElementById('user-role').value;
     const stateVal = document.getElementById('user-state').value;
     const chapter = document.getElementById('user-chapter').value;
-    const vaultSecretRef = user.isSuperAdmin ? document.getElementById('user-vault-secret').value : null;
     try {
-      const created = await apiPost('/admin/users', { name, email, password: genPw ? null : (password || null), generatePassword: genPw, sendPasswordEmail: genPw, role, stateId: stateVal ? Number(stateVal) : null, chapter, vaultPasswordSecret: vaultSecretRef });
+      const created = await apiPost('/admin/users', { name, email, password: genPw ? null : (password || null), generatePassword: genPw, sendPasswordEmail: genPw, role, stateId: stateVal ? Number(stateVal) : null, chapter });
       if (created?.generatedPassword && !created.emailSent) {
         alert(`User created. Email could not be sent (${created.emailError || 'SMTP not configured'}). Temporary password: ${created.generatedPassword}`);
       }
