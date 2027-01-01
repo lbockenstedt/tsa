@@ -1314,9 +1314,9 @@ button, .btn {
   }
 
   .data-table {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    display: table !important;
+    width: 100% !important;
+    table-layout: fixed !important;
   }
 
   .data-table td,
