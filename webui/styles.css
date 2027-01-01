@@ -1319,6 +1319,13 @@ button, .btn {
     -webkit-overflow-scrolling: touch;
   }
 
+  .data-table td,
+  .data-table th {
+    white-space: normal !important;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
   .navbar {
     flex-wrap: wrap;
     gap: 0.35rem;
