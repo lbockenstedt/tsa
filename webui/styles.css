@@ -325,6 +325,12 @@ td.actions-col {
     font-size: 0.9rem;
   }
 }
+@media (min-width: 901px) {
+  .modal-card {
+    max-width: 640px;
+    width: 100%;
+  }
+}
 .card-grid {
   display: grid;
   grid-template-columns: 1fr;
