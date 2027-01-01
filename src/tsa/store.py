@@ -774,7 +774,9 @@ class JsonStore:
             sk for sk in states_map
             if not any(r.get("systemKey") == f"judge_signup_state_{sk}" for r in rules)
         ]
-        if has_global and not missing_states:
+        sys_keys = ["new_user_password", "judge_removed", "user_unregistered"]
+        missing_sys = [sk for sk in sys_keys if not any(r.get("systemKey") == sk for r in rules)]
+        if has_global and not missing_states and not missing_sys:
             return next(r for r in rules if r.get("systemKey") == "judge_signup_global")
 
         with self.transaction():
@@ -808,6 +810,55 @@ class JsonStore:
                     "updatedBy": global_tpl.get("updatedBy") or "system",
                 }
                 rules.append(global_rule)
+            for sk, rname, rtrig, rroles, rsubj, rbody in [
+                (
+                    "new_user_password",
+                    "New User Temporary Password",
+                    "ON_NEW_USER_PASSWORD",
+                    ["JUDGE", "COMPETITOR", "ADMIN"],
+                    "Your TSA Account Temporary Password",
+                    "Hello {{name}},\n\nAn account has been created for you at {{base_url}}.\nEmail: {{email}}\nTemporary Password: {{password}}\n\nYou will be required to change this password when you first log in.\n",
+                ),
+                (
+                    "judge_removed",
+                    "Judge Removed from Event",
+                    "ON_JUDGE_REMOVED",
+                    ["JUDGE"],
+                    "Removed from {{session_name}} ({{event_name}})",
+                    "Hello {{name}},\n\nAn administrator has removed you as a judge from {{session_name}} ({{event_name}}).\nIf you have questions, please contact your conference administrator.\n",
+                ),
+                (
+                    "user_unregistered",
+                    "User Unregistered from Event",
+                    "ON_UNREGISTER",
+                    ["JUDGE", "COMPETITOR"],
+                    "Unregistered from {{session_name}} ({{event_name}})",
+                    "Hello {{name}},\n\nYou have been unregistered from {{session_name}} ({{event_name}}).\nIf this was a mistake, you can sign up again at {{base_url}}.\n",
+                ),
+            ]:
+                if not any(r.get("systemKey") == sk for r in rules):
+                    rules.append({
+                        "id": self.next_id("email_rule"),
+                        "systemKey": sk,
+                        "name": rname,
+                        "enabled": True,
+                        "scope": "GLOBAL",
+                        "stateId": None,
+                        "eventId": None,
+                        "recipientRoles": rroles,
+                        "recipientScope": "EVENT_SIGNUPS",
+                        "triggerType": rtrig,
+                        "offsetValue": None,
+                        "offsetUnit": None,
+                        "offsetDirection": None,
+                        "referencePoint": None,
+                        "scheduledAt": None,
+                        "subject": rsubj,
+                        "body": rbody,
+                        "createdAt": now_iso,
+                        "updatedAt": now_iso,
+                        "updatedBy": "system",
+                    })
 
             for sk, st_tpl in states_map.items():
                 sys_key = f"judge_signup_state_{sk}"
