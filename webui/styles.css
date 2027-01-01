@@ -1323,6 +1323,14 @@ button, .btn {
     white-space: normal !important;
     word-break: normal !important;
     overflow-wrap: break-word;
+    font-size: 0.78rem !important;
+    padding: 0.35rem 0.4rem !important;
+  }
+
+  .data-table select {
+    max-width: 110px;
+    font-size: 0.75rem !important;
+    padding: 0.2rem 0.35rem !important;
   }
 
   .navbar {
