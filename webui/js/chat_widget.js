@@ -39,7 +39,9 @@ function renderMessages(listEl, messages) {
 function buildWidget() {
   const root = document.createElement('div');
   root.id = WIDGET_ID;
-  root.style.cssText = 'position:fixed;right:1rem;bottom:3.5rem;z-index:120;font-family:inherit;';
+  root.style.cssText = window.innerWidth <= 900
+    ? 'position:static;margin:0.75rem 1rem;z-index:120;font-family:inherit;display:flex;flex-direction:column;align-items:flex-end;'
+    : 'position:fixed;right:1rem;bottom:3.5rem;z-index:120;font-family:inherit;';
 
   const panel = document.createElement('div');
   panel.style.cssText = 'display:none;flex-direction:column;width:340px;max-width:92vw;height:60vh;' +
