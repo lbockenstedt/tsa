@@ -41,7 +41,7 @@ function buildWidget() {
   root.id = WIDGET_ID;
   root.style.cssText = window.innerWidth <= 900
     ? 'position:relative;order:3;margin:0.75rem 1rem -1.25rem 1rem;z-index:120;font-family:inherit;display:flex;flex-direction:column;align-items:flex-end;'
-    : 'position:fixed;right:1rem;bottom:1.75rem;z-index:120;font-family:inherit;';
+    : 'position:fixed;right:1.5rem;bottom:58px;z-index:120;font-family:inherit;';
 
   const panel = document.createElement('div');
   panel.style.cssText = 'display:none;flex-direction:column;width:340px;max-width:92vw;height:60vh;' +
