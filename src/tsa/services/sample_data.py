@@ -70,7 +70,9 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                 user_by_email[u["email"]] = usr["id"]
 
         for sess in SAMPLE_SESSIONS:
-            ev = event_by_name[sess["eventName"]]
+            ev = event_by_name.get(sess["eventName"])
+            if not ev:
+                continue
             sess_id = store.next_id("session")
             slots = [{"id": store.next_id("slot"), **sl} for sl in sess["slots"]]
             signups = [
