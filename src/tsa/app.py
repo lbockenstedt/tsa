@@ -39,9 +39,16 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
     @app.middleware("http")
     async def disable_webui_cache(request: Request, call_next):
         """Ensure browsers fetch fresh WebUI JS/CSS/HTML after updates."""
+        import logging, time
+        t0 = time.monotonic()
         response = await call_next(request)
         path = request.url.path or ""
-        if not path.startswith("/api/") and not path.startswith("/img/"):
+        if path.startswith("/api/"):
+            ms = int((time.monotonic() - t0) * 1000)
+            logging.getLogger("uvicorn.error").info(
+                "API %s %s -> %s (%dms)", request.method, path, response.status_code, ms
+            )
+        elif not path.startswith("/img/"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
         return response
