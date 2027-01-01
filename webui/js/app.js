@@ -66,7 +66,7 @@ function render() {
   app.innerHTML = '';
 
   if (!currentUser && path !== 'login' && path !== 'register' && path !== 'judge' && path !== 'portal' && !path.startsWith('judge/org/')) {
-    navigate('login');
+    navigate('judge');
     return;
   }
 
@@ -402,7 +402,7 @@ function render() {
         const evId = path.startsWith('admin/documents/') ? path.slice('admin/documents/'.length) : '';
         run(() => renderAdminDocuments(mainView, { user: currentUser, initialEventId: evId }));
       } else {
-        navigate(currentUser ? 'events' : 'login');
+        navigate(currentUser ? 'events' : 'judge');
       }
       break;
   }
