@@ -162,7 +162,7 @@ function render() {
     const loadDocsSidebar = async () => {
       try {
         const reqs = [
-          apiGet('/documents/public').catch(() => ({ documents: [] })),
+          apiGet(currentUser ? '/documents' : '/documents/public').catch(() => ({ documents: [] })),
           apiGet('/events').catch(() => []),
           apiGet('/sessions/public?onlyOpenJudgeSlots=false').catch(() => []),
         ];
