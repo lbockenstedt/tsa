@@ -20,8 +20,8 @@ export function renderLogin(container, { onAuth, navigate }) {
         <div class="actions-right">
           <button type="submit">Log in</button>
         </div>
-        <div id="entra-sso-slot" style="margin-top:0.75rem;"></div>
         <p class="subtle">Don't have an account? <a href="#/register">Create an account</a></p>
+        <div id="entra-sso-slot" style="margin-top:0.75rem;display:flex;justify-content:flex-start;"></div>
       </form>
     </div>
   `;
@@ -33,9 +33,9 @@ export function renderLogin(container, { onAuth, navigate }) {
       const slot = document.getElementById('entra-sso-slot');
       if (!slot) return;
       slot.innerHTML = `
-        <a class="btn" href="/api/auth/entra/login" style="display:flex;align-items:center;justify-content:center;gap:0.6rem;background:#fff;color:#5e5e5e;border:1px solid #8c8c8c;font-weight:600;margin-bottom:0.75rem;">
-          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
-          Sign in with Microsoft
+        <a class="btn" href="/api/auth/entra/login" style="display:inline-flex;align-items:center;gap:0.45rem;background:#fff;color:#5e5e5e;border:1px solid #8c8c8c;font-weight:600;font-size:0.85rem;padding:0.4rem 0.75rem;">
+          <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+          Admin: Sign in with Microsoft
         </a>
       `;
     })
