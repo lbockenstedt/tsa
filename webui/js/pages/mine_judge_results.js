@@ -931,6 +931,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       </div>
     `;
     document.body.appendChild(backdrop);
+    window.scrollTo(0, 0);
 
     const errorBox = backdrop.querySelector('#judge-modal-error');
     let authCompleted = null;
