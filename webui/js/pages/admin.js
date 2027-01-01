@@ -100,8 +100,12 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
       <form id="create-user-form">
         <div class="form-grid">
           <div>
-            <label for="user-name">Name:</label>
-            <input type="text" id="user-name" name="name" required>
+            <label for="user-first-name">First Name:</label>
+            <input type="text" id="user-first-name" name="firstName" required>
+          </div>
+          <div>
+            <label for="user-last-name">Last Name:</label>
+            <input type="text" id="user-last-name" name="lastName" required>
           </div>
           <div>
             <label for="user-email">Email:</label>
@@ -109,9 +113,9 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
           </div>
           <div>
             <label for="user-password">Password:</label>
-            <input type="password" id="user-password" name="password" required minlength="8">
+            <input type="password" id="user-password" name="password" minlength="8" disabled>
             <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.35rem;font-weight:500;font-size:0.85rem;">
-              <input type="checkbox" id="admin-gen-pw" name="generatePassword">
+              <input type="checkbox" id="admin-gen-pw" name="generatePassword" checked>
               Auto-generate temporary password &amp; email to user
             </label>
           </div>
@@ -234,7 +238,9 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
 
   document.getElementById('create-user-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('user-name').value;
+    const firstName = document.getElementById('user-first-name').value.trim();
+    const lastName = document.getElementById('user-last-name').value.trim();
+    const name = `${firstName} ${lastName}`.trim();
     const email = document.getElementById('user-email').value;
     const genPw = Boolean(genPwCb?.checked);
     const password = pwInput ? pwInput.value : '';
