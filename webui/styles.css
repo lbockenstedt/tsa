@@ -1409,3 +1409,40 @@ button, .btn {
     box-sizing: border-box;
   }
 }
+
+@media (max-width: 900px) and (orientation: landscape) {
+  .data-table thead {
+    display: none !important;
+  }
+
+  .data-table,
+  .data-table tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .data-table tr {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    border-bottom: 2px solid #e5e7eb;
+    padding: 0.4rem 0;
+  }
+
+  .data-table td:not(:last-child) {
+    flex: 1 1 auto;
+    border: none !important;
+    padding: 0.15rem 0.25rem !important;
+  }
+
+  .data-table td:last-child {
+    flex: 0 0 100%;
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    justify-content: flex-end;
+    border: none !important;
+    padding: 0.25rem 0.25rem 0 !important;
+  }
+}
