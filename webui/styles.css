@@ -1321,9 +1321,7 @@ button, .btn {
 
   .data-table td,
   .data-table th {
-    white-space: normal !important;
-    word-break: break-word;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
 
   .navbar {
