@@ -67,6 +67,7 @@ export async function renderMySignups(container, { user }) {
   // Wire cancel buttons
   container.querySelectorAll('[data-cancel-signup]').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (!window.confirm('Are you sure you want to remove this signup?')) return;
       const signupId = btn.getAttribute('data-cancel-signup');
       const sessionId = btn.getAttribute('data-session-id');
       await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
@@ -481,6 +482,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   // --- Wire cancel buttons in judge signups section (preserves all filters) ---
   container.querySelectorAll('[data-cancel-signup]').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (!window.confirm('Are you sure you want to remove this signup?')) return;
       const signupId = btn.getAttribute('data-cancel-signup');
       const sessionId = btn.getAttribute('data-session-id');
       await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
