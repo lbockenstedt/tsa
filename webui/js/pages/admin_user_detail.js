@@ -1,4 +1,4 @@
-import { apiGet, apiPatch, esc, fmtDate } from '../api.js';
+import { apiGet, apiPatch, apiDelete, esc, fmtDate } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 
 function formatPhoneValue(raw) {
