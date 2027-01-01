@@ -170,31 +170,32 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                 })
 
         # Seed sample documents for each event across GENERAL, SEARCH_EVENTS, and PORTAL
-        ev_name = ev.get("name", f"Event {ev['id']}")
-        slug = ev_name.lower().replace(" ", "-")[:24]
-        for title, fname, repo, vis, body in [
-            (f"{ev_name} — Rules & Overview", f"{slug}-rules.txt", "GENERAL", "PUBLIC",
-             f"{ev_name}\n\nGeneral rules, check-in, and schedule overview.\n".encode()),
-            (f"{ev_name} — Judge Rubric", f"{slug}-judge-rubric.txt", "GENERAL", "JUDGE_SIGNED_UP",
-             f"{ev_name}\n\nConfidential judge scoring rubric and tie-breaker criteria.\n".encode()),
-            (f"{ev_name} — Protected Prompts", f"{slug}-portal-prompts.txt", "PORTAL", "JUDGE_SIGNED_UP",
-             f"{ev_name}\n\nProtected competition prompts released at portal unlock time.\n".encode()),
-        ]:
-            store.save_document({
-                "scope": "EVENT",
-                "eventId": ev["id"],
-                "sessionId": None,
-                "kind": "FILE",
-                "title": title,
-                "filename": fname,
-                "contentType": "text/plain",
-                "sizeBytes": len(body),
-                "visibility": vis,
-                "repo": repo,
-                "uploadedBy": "sample-data",
-                "createdAt": now,
-                "isSample": True,
-            }, body)
+        for ev in event_by_name.values():
+            ev_name = ev.get("name", f"Event {ev['id']}")
+            slug = ev_name.lower().replace(" ", "-")[:24]
+            for title, fname, repo, vis, body in [
+                (f"{ev_name} — Rules & Overview", f"{slug}-rules.txt", "GENERAL", "PUBLIC",
+                 f"{ev_name}\n\nGeneral rules, check-in, and schedule overview.\n".encode()),
+                (f"{ev_name} — Judge Rubric", f"{slug}-judge-rubric.txt", "GENERAL", "JUDGE_SIGNED_UP",
+                 f"{ev_name}\n\nConfidential judge scoring rubric and tie-breaker criteria.\n".encode()),
+                (f"{ev_name} — Protected Prompts", f"{slug}-portal-prompts.txt", "PORTAL", "JUDGE_SIGNED_UP",
+                 f"{ev_name}\n\nProtected competition prompts released at portal unlock time.\n".encode()),
+            ]:
+                store.save_document({
+                    "scope": "EVENT",
+                    "eventId": ev["id"],
+                    "sessionId": None,
+                    "kind": "FILE",
+                    "title": title,
+                    "filename": fname,
+                    "contentType": "text/plain",
+                    "sizeBytes": len(body),
+                    "visibility": vis,
+                    "repo": repo,
+                    "uploadedBy": "sample-data",
+                    "createdAt": now,
+                    "isSample": True,
+                }, body)
 
     return {"ok": True, "alreadyLoaded": False, **get_sample_data_status(store)}
 
