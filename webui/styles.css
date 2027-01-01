@@ -1361,11 +1361,16 @@ button, .btn {
   }
 
   .data-table tr {
+    display: grid !important;
+    grid-template-columns: 1fr auto;
+    gap: 0.1rem 0.75rem;
+    align-items: start;
     border-bottom: 2px solid #e5e7eb;
-    padding: 0.3rem 0;
+    padding: 0.4rem 0;
   }
 
   .data-table td {
+    grid-column: 1;
     border: none !important;
     padding: 0.1rem 0 !important;
   }
@@ -1379,11 +1384,15 @@ button, .btn {
   }
 
   .data-table td:last-child {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    align-self: center;
     display: flex !important;
     flex-direction: column !important;
     align-items: stretch !important;
     gap: 0.35rem;
-    margin-top: 0.25rem;
+    margin-top: 0;
+    width: auto !important;
   }
 
   .data-table td:last-child a,
