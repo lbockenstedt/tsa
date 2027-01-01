@@ -97,18 +97,19 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     <h2>Admin Users</h2>
     ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
     <div class="card">
-      <form id="create-user-form">
+      <form id="create-user-form" novalidate>
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
         <div class="form-grid">
           <div>
-            <label for="user-first-name">First Name:</label>
+            <label for="user-first-name" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="user-first-name" name="firstName" required>
           </div>
           <div>
-            <label for="user-last-name">Last Name:</label>
+            <label for="user-last-name" style="display:inline-block;white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="user-last-name" name="lastName" required>
           </div>
           <div>
-            <label for="user-email">Email:</label>
+            <label for="user-email" style="display:inline-block;white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="email" id="user-email" name="email" required>
           </div>
           <div>
@@ -120,7 +121,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
             </label>
           </div>
           <div>
-            <label for="user-role">Role:</label>
+            <label for="user-role" style="display:inline-block;white-space:nowrap;">Role <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="user-role" name="role" required>
               ${user.isSuperAdmin ? `
                 <option value="ADMIN">ADMIN</option>
@@ -131,7 +132,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
             </select>
           </div>
           <div>
-            <label for="user-state">State:</label>
+            <label for="user-state" style="display:inline-block;white-space:nowrap;">State <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="user-state" name="state" required>
               ${user.isSuperAdmin ? `
                 <option value="">Global / Super Admin</option>
@@ -142,7 +143,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
             </select>
           </div>
           <div>
-            <label for="user-chapter">Chapter:</label>
+            <label for="user-chapter">Chapter (optional):</label>
             <input type="text" id="user-chapter" name="chapter">
           </div>
         </div>
