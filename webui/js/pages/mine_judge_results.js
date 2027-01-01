@@ -313,12 +313,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         btn.textContent = count > 0 ? `Submit My Signups (${count})` : 'Submit My Signups';
       }
     });
-    const selList = Array.from(selected.values());
+    const selList = Array.from(selectedSlots.values());
     container.querySelectorAll('.slot-row[data-slot-start]').forEach(row => {
       const st = Date.parse(row.getAttribute('data-slot-start') || '');
       const en = Date.parse(row.getAttribute('data-slot-end') || '');
       const key = row.getAttribute('data-slot-key') || '';
-      const isSel = selected.has(key);
+      const isSel = selectedSlots.has(key);
       const conflictsSel = !isSel && !Number.isNaN(st) && !Number.isNaN(en) && selList.some(s => {
         const sSt = Date.parse(s.startsAt || '');
         const sEn = Date.parse(s.endsAt || '');
@@ -648,7 +648,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               return Number.isFinite(slotStart) && Number.isFinite(slotEnd) && Number.isFinite(exStart) && Number.isFinite(exEnd)
                 && slotStart < exEnd && exStart < slotEnd;
             });
-            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${sess.id}:${sl.id}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
+            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${s.id}:${sl.id}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
               '<div class="slot-info">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
               `<span>Room: ${esc(sl.room ?? '')}</span>` +
