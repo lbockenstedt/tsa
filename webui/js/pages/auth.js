@@ -63,14 +63,14 @@ export function renderRegister(container, { onAuth, navigate }) {
   container.innerHTML = `
     <div class="card auth-card">
       <h2>Register</h2>
-      <form id="registerForm">
+      <form id="registerForm" novalidate>
         <div class="form-grid">
           <div class="form-group">
-            <label for="firstName">First Name</label>
+            <label for="firstName">First Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="firstName" name="firstName" required>
           </div>
           <div class="form-group">
-            <label for="lastName">Last Name</label>
+            <label for="lastName">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="lastName" name="lastName" required>
           </div>
           <div class="form-group">
@@ -80,11 +80,11 @@ export function renderRegister(container, { onAuth, navigate }) {
             </select>
           </div>
           <div class="form-group span-full">
-            <label for="email">Email</label>
+            <label for="email">Email <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="email" id="email" name="email" required>
           </div>
           <div class="form-group">
-            <label for="password">Password</label>
+            <label for="password">Password <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="password" id="password" name="password" minlength="8" required>
           </div>
           <div class="form-group">
@@ -96,7 +96,7 @@ export function renderRegister(container, { onAuth, navigate }) {
             <input type="text" id="chapter" name="chapter">
           </div>
           <div class="form-group">
-            <label for="role">I want to…</label>
+            <label for="role">I want to… <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="role" name="role" required>
               <option value="COMPETITOR">Compete (individual or team captain)</option>
               <option value="JUDGE">Volunteer to Judge / Interview (auto-approved)</option>
@@ -165,12 +165,34 @@ export function renderRegister(container, { onAuth, navigate }) {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = `${form.firstName.value.trim()} ${form.lastName.value.trim()}`.trim();
-    const email = form.email.value;
+    const errorDiv = document.getElementById('error');
+    errorDiv.style.display = 'none';
+    const firstName = form.firstName.value.trim();
+    const lastName = form.lastName.value.trim();
+    const email = form.email.value.trim();
     const password = form.password.value;
     const chapter = form.chapter.value;
     const role = roleSelect.value;
     const phoneVal = phoneInput.value.trim();
+
+    const missing = [];
+    if (!firstName) missing.push('First Name');
+    if (!lastName) missing.push('Last Name');
+    if (!email) missing.push('Email');
+    if (!password) missing.push('Password');
+    if (!role) missing.push('Role');
+    if (missing.length) {
+      errorDiv.textContent = `Please fill in all required fields: ${missing.join(', ')}.`;
+      errorDiv.style.display = 'block';
+      return;
+    }
+    if (password.length < 8) {
+      errorDiv.textContent = 'Password must be at least 8 characters.';
+      errorDiv.style.display = 'block';
+      return;
+    }
+
+    const name = `${firstName} ${lastName}`.trim();
 
     if (role === 'JUDGE' || phoneVal !== '') {
       if (!PHONE_REGEX.test(phoneVal)) {
