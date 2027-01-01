@@ -67,27 +67,27 @@ export function renderRegister(container, { onAuth, navigate }) {
       <form id="registerForm" novalidate>
         <div class="form-grid">
           <div class="form-group">
-            <label for="firstName" style="white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="firstName" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="firstName" name="firstName" required>
           </div>
           <div class="form-group">
-            <label for="lastName" style="white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="lastName" style="display:inline-block;white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="lastName" name="lastName" required>
           </div>
           <div class="form-group span-full">
-            <label for="email" style="white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="email" style="display:inline-block;white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="email" id="email" name="email" required>
           </div>
           <div class="form-group">
-            <label for="password" style="white-space:nowrap;">Password <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="password" style="display:inline-block;white-space:nowrap;">Password <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="password" id="password" name="password" minlength="8" required>
           </div>
           <div class="form-group">
-            <label for="phone" style="white-space:nowrap;">Telephone Number <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="phone" style="display:inline-block;white-space:nowrap;">Telephone Number <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="tel" id="phone" name="phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required>
           </div>
           <div class="form-group span-full">
-            <label for="role" style="white-space:nowrap;">I want to… <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="role" style="display:inline-block;white-space:nowrap;">I want to… <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="role" name="role" required>
               <option value="" selected disabled>— Select one —</option>
               <option value="COMPETITOR">Compete (individual or team captain)</option>
