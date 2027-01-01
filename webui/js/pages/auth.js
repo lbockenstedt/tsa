@@ -50,7 +50,7 @@ export function renderLogin(container, { onAuth, navigate }) {
     try {
       const user = await apiPost('/auth/login', { email, password });
       onAuth(user);
-      navigate('/events');
+      navigate(user.role === 'JUDGE' ? '/mine' : '/events');
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';
@@ -228,7 +228,7 @@ export function renderRegister(container, { onAuth, navigate }) {
         hasLaptop: role === 'JUDGE' && Boolean(document.getElementById('reg-has-laptop')?.checked),
       });
       onAuth(user);
-      navigate('/events');
+      navigate(user.role === 'JUDGE' ? '/mine' : '/events');
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';
