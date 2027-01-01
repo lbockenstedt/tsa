@@ -245,19 +245,21 @@ async def list_visible_documents(
         if not is_super_admin(user) and user_state_id is not None and doc.get("stateId") is not None and doc.get("stateId") != user_state_id:
             continue
         vis = _doc_visibility(doc)
-        if vis != "PUBLIC":
-            if not is_admin:
-                ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else signed_event_ids
-                sess_ids = comp_session_ids if vis == "COMPETITOR_SIGNED_UP" else signed_session_ids
-                if doc.get("scope") == "EVENT":
-                    if int(doc.get("eventId") or 0) not in ev_ids:
-                        continue
-                else:
-                    if int(doc.get("sessionId") or 0) not in sess_ids:
-                        continue
-            elif not is_super_admin(user) and doc.get("stateId") != user.get("stateId"):
-                # State admins only see private documents from their own state.
+        if not is_admin:
+            scope = doc.get("scope")
+            if scope == "EVENT":
+                ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_event_ids | comp_event_ids if vis == "PUBLIC" else signed_event_ids)
+                if int(doc.get("eventId") or 0) not in ev_ids:
+                    continue
+            elif scope == "SESSION":
+                sess_ids = comp_session_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_session_ids | comp_session_ids if vis == "PUBLIC" else signed_session_ids)
+                if int(doc.get("sessionId") or 0) not in sess_ids:
+                    continue
+            elif vis != "PUBLIC":
                 continue
+        elif vis != "PUBLIC" and not is_super_admin(user) and doc.get("stateId") != user.get("stateId"):
+            # State admins only see private documents from their own state.
+            continue
         documents.append(_doc_public(doc))
     return {"documents": documents}
 
