@@ -279,6 +279,21 @@ td.actions-col {
   .form-grid > * {
     min-width: 0;
   }
+  .auth-card {
+    padding: 0.85rem;
+    margin: 0.35rem auto;
+  }
+  .auth-card h2 {
+    margin-bottom: 0.4rem;
+    font-size: 1.2rem;
+  }
+  .auth-card .form-group {
+    margin-bottom: 0.45rem;
+  }
+  .auth-card input,
+  .auth-card select {
+    padding: 0.4rem 0.55rem;
+  }
 }
 .card-grid {
   display: grid;
