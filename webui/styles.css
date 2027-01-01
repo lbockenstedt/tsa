@@ -1314,14 +1314,15 @@ button, .btn {
   }
 
   .data-table {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    display: table !important;
+    width: 100% !important;
   }
 
   .data-table td,
   .data-table th {
-    white-space: nowrap;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word;
   }
 
   .navbar {
