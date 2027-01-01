@@ -1369,4 +1369,12 @@ button, .btn {
     border: none !important;
     padding: 0.1rem 0 !important;
   }
+
+  .data-table td select,
+  .data-table td button {
+    min-height: 1.5rem !important;
+    padding: 0.15rem 0.4rem !important;
+    font-size: 0.75rem !important;
+    margin: 0 !important;
+  }
 }
