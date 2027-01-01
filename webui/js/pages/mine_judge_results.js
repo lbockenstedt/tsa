@@ -204,7 +204,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += submitBarHtml('judge-submit-bar-top');
   html += '<div id="judge-search-results"></div>';
   html += submitBarHtml('judge-submit-bar-bottom');
-  html += '<button type="button" id="floatingJudgeSubmitBtn" class="btn-primary judge-submit-btn" data-submit-signups style="display:none;position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;" disabled>Finish Signup</button>';
+  html += '<button type="button" id="floatingJudgeSubmitBtn" class="btn-primary judge-submit-btn" data-submit-signups style="display:none;position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;" disabled>Finish Sign Up</button>';
 
   // --- Section 2: Assigned Schedule (authed only) ---
   if (isAuthed) {
@@ -308,7 +308,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       btn.disabled = count === 0 || Boolean(overlap);
       if (btn.id === 'floatingJudgeSubmitBtn') {
         btn.style.display = count > 0 ? 'inline-block' : 'none';
-        btn.textContent = count > 0 ? `Finish Signup (${count})` : 'Finish Signup';
+        btn.textContent = count > 0 ? `Finish Sign Up (${count})` : 'Finish Sign Up';
       } else {
         btn.textContent = count > 0 ? `Submit My Signups (${count})` : 'Submit My Signups';
       }

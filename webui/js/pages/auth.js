@@ -121,7 +121,7 @@ export function renderRegister(container, { onAuth, navigate }) {
         <p class="subtle"><a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
-    <button type="button" id="floatingFinishSignupBtn" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;">Finish Signup</button>
+    <button type="button" id="floatingFinishSignupBtn" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;">Finish Sign Up</button>
   `;
 
   const form = document.getElementById('registerForm');
