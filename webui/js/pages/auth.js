@@ -210,6 +210,9 @@ export function renderRegister(container, { onAuth, navigate }) {
       }
     }
 
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Creating account…'; }
+    if (floatingFinishBtn) { floatingFinishBtn.disabled = true; floatingFinishBtn.textContent = 'Creating account…'; }
     try {
       const organizationId = orgSelect && orgSelect.value ? Number(orgSelect.value) : undefined;
       const user = await apiPost('/auth/register', {
