@@ -675,4 +675,41 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
   }
 
   await renderRules();
+
+  const sysCard = document.createElement('div');
+  sysCard.className = 'card';
+  sysCard.style.marginTop = '1rem';
+  sysCard.innerHTML = '<h3>System Email Templates</h3><p class="subtle">Customize automated emails for new user passwords, admin judge removals, and user unregistrations.</p><div id="sys-email-templates-list">Loading…</div>';
+  hostEl.appendChild(sysCard);
+  try {
+    const sysRes = await apiGet('/admin/system-email-templates');
+    const tpls = sysRes?.templates || {};
+    const listEl = sysCard.querySelector('#sys-email-templates-list');
+    listEl.innerHTML = Object.values(tpls).map(t => `
+      <form class="sys-tpl-form" data-tpl-key="${esc(t.key)}" style="border-top:1px solid #e2e8f0;padding-top:0.75rem;margin-top:0.75rem;">
+        <h4 style="margin:0 0 0.25rem;">${esc(t.label)}</h4>
+        <p class="muted" style="margin:0 0 0.5rem;font-size:0.8rem;">Placeholders: ${(t.placeholders || []).map(p => `<code>${esc(p)}</code>`).join(', ')}</p>
+        <div class="form-group"><label>Subject</label><input type="text" name="subject" value="${esc(t.subject || '')}" required></div>
+        <div class="form-group"><label>Body</label><textarea name="body" rows="4" required>${esc(t.body || '')}</textarea></div>
+        <div class="actions-right"><span class="sys-tpl-msg muted" style="margin-right:0.75rem;"></span><button type="submit" class="btn-small">Save Template</button></div>
+      </form>
+    `).join('');
+    listEl.querySelectorAll('.sys-tpl-form').forEach(f => {
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const key = f.getAttribute('data-tpl-key');
+        const msg = f.querySelector('.sys-tpl-msg');
+        msg.textContent = 'Saving…';
+        try {
+          await apiPut(`/admin/system-email-templates/${encodeURIComponent(key)}`, {
+            subject: f.subject.value,
+            body: f.body.value,
+          });
+          msg.textContent = 'Saved!';
+        } catch (err) {
+          msg.textContent = 'Error: ' + (err.message || String(err));
+        }
+      });
+    });
+  } catch (_) {}
 }
