@@ -894,7 +894,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <input type="password" id="modal-login-password" required>
             </div>
             <div class="form-group"><label for="modal-login-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-login-phone" placeholder="555-444-1234 (required if not on file)" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12"></div>
-            <button type="submit" class="btn-primary">Log In &amp; Sign Up</button>
+            <div class="actions-right"><button type="submit" class="btn-primary">Log In &amp; Sign Up</button></div>
           </form>
         </div>
         <div data-panel="register" style="display:none;">
