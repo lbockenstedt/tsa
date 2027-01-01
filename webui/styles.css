@@ -1269,6 +1269,7 @@ button, .btn {
   .admin-sidebar a {
     background: #004b93;
     border: 1px solid #004b93;
+    border-left: 4px solid #c41e3a;
     border-radius: 6px;
     padding: 0.3rem 0.6rem;
     font-size: 0.8rem;
