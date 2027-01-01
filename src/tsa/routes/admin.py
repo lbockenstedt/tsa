@@ -1439,6 +1439,16 @@ SYSTEM_EMAIL_TEMPLATE_DEFAULTS: Dict[str, Dict[str, Any]] = {
             "If you have questions, please contact your conference administrator.\n"
         ),
     },
+    "userUnregistered": {
+        "label": "User Unregistered from Event Email",
+        "placeholders": ["{{name}}", "{{email}}", "{{event_name}}", "{{session_name}}", "{{base_url}}"],
+        "subject": "Unregistered from {{session_name}} ({{event_name}})",
+        "body": (
+            "Hello {{name}},\n\n"
+            "You have been unregistered from {{session_name}} ({{event_name}}).\n"
+            "If this was a mistake, you can sign up again at {{base_url}}.\n"
+        ),
+    },
 }
 
 

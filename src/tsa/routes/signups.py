@@ -506,6 +506,28 @@ async def delete_signup(
                 send_mail(to=judge_user["email"], subject=subj, text=body_text, store=store)
         except Exception:
             pass
+    elif signup.get("userId") == user["sub"]:
+        try:
+            target_user = store.get_user(user["sub"])
+            if target_user and target_user.get("email"):
+                from .admin import resolve_system_email_template
+                from ..services.notifications import send_mail
+                event = store.get_event(session["eventId"]) if session.get("eventId") else None
+                base_url = str(request.base_url).rstrip("/")
+                subj, body_text = resolve_system_email_template(
+                    store,
+                    "userUnregistered",
+                    {
+                        "name": target_user.get("name") or target_user["email"],
+                        "email": target_user["email"],
+                        "event_name": (event or {}).get("name") or "",
+                        "session_name": session.get("name") or "",
+                        "base_url": base_url,
+                    },
+                )
+                send_mail(to=target_user["email"], subject=subj, text=body_text, store=store)
+        except Exception:
+            pass
 
 
 @router.post("/{session_id}/signups/{signup_id}/approve", status_code=200)
