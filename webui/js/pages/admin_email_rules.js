@@ -235,6 +235,10 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           </div>
 
           <div class="email-composer-fields">
+            <label for="rule-custom-emails">Custom To Emails (optional)</label>
+            <input type="text" id="rule-custom-emails" value="${esc(editingRule?.customEmails || '')}" placeholder="Comma-separated emails (e.g. admin@example.com, lead@example.com)">
+          </div>
+          <div class="email-composer-fields">
             <label for="rule-cc">CC (optional)</label>
             <input type="text" id="rule-cc" value="${esc(editingRule?.cc || '')}" placeholder="Comma-separated emails">
             <div style="margin-top:4px;">
@@ -558,6 +562,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
               cc: ccEl ? ccEl.value.trim() : '',
+              customEmails: (hostEl.querySelector('#rule-custom-emails')?.value || '').trim(),
               attachmentDocIds: readDocAttachmentPickerIds(formEl),
             }
           : {
@@ -578,6 +583,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
               cc: ccEl ? ccEl.value.trim() : '',
+              customEmails: (hostEl.querySelector('#rule-custom-emails')?.value || '').trim(),
             };
       };
 
