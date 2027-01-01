@@ -841,19 +841,19 @@ async def create_user(
     email_error = None
     if temp_pw and body.sendPasswordEmail:
         try:
-            from ..services.email_service import send_email
+            from ..services.notifications import send_mail
             base_url = str(request.base_url).rstrip("/")
-            send_email(
-                store,
-                to_email=user["email"],
+            send_mail(
+                to=user["email"],
                 subject="Your TSA Account Temporary Password",
-                body_text=(
+                text=(
                     f"Hello {user['name']},\n\n"
                     f"An account has been created for you at {base_url}.\n"
                     f"Email: {user['email']}\n"
                     f"Temporary Password: {temp_pw}\n\n"
                     "You will be required to change this password when you first log in.\n"
                 ),
+                store=store,
             )
             email_sent = True
         except Exception as exc:
@@ -890,19 +890,19 @@ async def reset_temp_password(
     email_sent = False
     email_error = None
     try:
-        from ..services.email_service import send_email
+        from ..services.notifications import send_mail
         base_url = str(request.base_url).rstrip("/")
-        send_email(
-            store,
-            to_email=target["email"],
+        send_mail(
+            to=target["email"],
             subject="Your TSA Account Temporary Password",
-            body_text=(
+            text=(
                 f"Hello {target.get('name', '')},\n\n"
                 f"Your temporary password for {base_url} has been reset.\n"
                 f"Email: {target['email']}\n"
                 f"Temporary Password: {temp_pw}\n\n"
                 "You will be required to change this password when you next log in.\n"
             ),
+            store=store,
         )
         email_sent = True
     except Exception as exc:
