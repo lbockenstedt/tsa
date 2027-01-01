@@ -858,6 +858,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
 
   // --- Frictionless auth modal for logged-out visitors ---
   function openAuthModal(items) {
+    if (window.innerWidth <= 900) {
+      location.hash = '#/register';
+      return;
+    }
     const existing = document.getElementById('judge-auth-modal');
     if (existing) existing.remove();
 
