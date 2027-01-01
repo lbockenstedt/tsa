@@ -177,7 +177,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
       </form>
     </div>
     <h3>Users</h3>
-    <table id="users-table">
+    <table id="users-table" class="data-table">
       <thead>
         <tr>
           <th>Name</th>
