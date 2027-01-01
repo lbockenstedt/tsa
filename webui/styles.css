@@ -1267,14 +1267,14 @@ button, .btn {
   }
 
   .admin-sidebar a {
-    background: #fff;
-    border: 1px solid #d1d5db;
+    background: #004b93;
+    border: 1px solid #004b93;
     border-radius: 6px;
     padding: 0.3rem 0.6rem;
     font-size: 0.8rem;
     text-decoration: none;
-    color: #1e3a8a;
-    font-weight: 500;
+    color: #fff;
+    font-weight: 600;
   }
 
   .admin-sidebar,
