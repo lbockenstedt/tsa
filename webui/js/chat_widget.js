@@ -40,7 +40,7 @@ function buildWidget() {
   const root = document.createElement('div');
   root.id = WIDGET_ID;
   root.style.cssText = window.innerWidth <= 900
-    ? 'position:relative;margin:-1.25rem 1rem 0.75rem 1rem;z-index:120;font-family:inherit;display:flex;flex-direction:column;align-items:flex-end;'
+    ? 'position:relative;margin:0.75rem 1rem -1.25rem 1rem;z-index:120;font-family:inherit;display:flex;flex-direction:column;align-items:flex-end;'
     : 'position:fixed;right:1rem;bottom:3.5rem;z-index:120;font-family:inherit;';
 
   const panel = document.createElement('div');
@@ -69,7 +69,12 @@ function buildWidget() {
 
   root.appendChild(panel);
   root.appendChild(toggle);
-  document.body.appendChild(root);
+  const footer = document.querySelector('.footer');
+  if (window.innerWidth <= 900 && footer && footer.parentNode) {
+    footer.parentNode.insertBefore(root, footer);
+  } else {
+    document.body.appendChild(root);
+  }
 
   const messagesEl = panel.querySelector('[data-chat-messages]');
   const inputEl = panel.querySelector('[data-chat-input]');
