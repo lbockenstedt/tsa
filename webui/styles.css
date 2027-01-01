@@ -272,6 +272,14 @@ td.actions-col {
   width: 100%;
   box-sizing: border-box;
 }
+@media (max-width: 900px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .form-grid > * {
+    min-width: 0;
+  }
+}
 .card-grid {
   display: grid;
   grid-template-columns: 1fr;
