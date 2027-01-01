@@ -1162,8 +1162,10 @@ class JsonStore:
                 meta_path = self._event_docs_path(int(doc["eventId"]))
             elif scope == "SESSION":
                 meta_path = self._session_docs_path(int(doc["sessionId"]))
+            elif scope == "GLOBAL":
+                meta_path = self.data_dir / "documents" / "global.json"
             else:
-                raise ValueError("Document scope must be 'EVENT' or 'SESSION'")
+                raise ValueError("Document scope must be 'EVENT', 'SESSION', or 'GLOBAL'")
             meta_path.parent.mkdir(parents=True, exist_ok=True)
             docs = self._read_json(meta_path, [])
             docs = [d for d in docs if d.get("id") != doc_id]
