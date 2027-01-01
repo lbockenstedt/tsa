@@ -484,6 +484,29 @@ async def delete_signup(
         session["signups"] = [s for s in session["signups"] if s["id"] != signup_id]
         store.save_session(session)
 
+    if user["role"] == "ADMIN" and signup.get("role") == "JUDGE" and signup.get("userId") != user["sub"]:
+        try:
+            judge_user = store.get_user(signup["userId"])
+            if judge_user and judge_user.get("email"):
+                from .admin import resolve_system_email_template
+                from ..services.notifications import send_mail
+                event = store.get_event(session["eventId"]) if session.get("eventId") else None
+                base_url = str(request.base_url).rstrip("/")
+                subj, body_text = resolve_system_email_template(
+                    store,
+                    "judgeRemoved",
+                    {
+                        "name": judge_user.get("name") or judge_user["email"],
+                        "email": judge_user["email"],
+                        "event_name": (event or {}).get("name") or "",
+                        "session_name": session.get("name") or "",
+                        "base_url": base_url,
+                    },
+                )
+                send_mail(to=judge_user["email"], subject=subj, text=body_text, store=store)
+        except Exception:
+            pass
+
 
 @router.post("/{session_id}/signups/{signup_id}/approve", status_code=200)
 @router.patch("/{session_id}/signups/{signup_id}/approve", status_code=200)

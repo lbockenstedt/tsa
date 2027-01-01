@@ -832,13 +832,34 @@ class JsonStore:
 
     def get_email_templates(self) -> Dict[str, Any]:
         """Return persisted email template configuration (global and per-state)."""
-        data = self._read_json(self.data_dir / "email_templates.json", {"global": {}, "states": {}})
+        data = self._read_json(self.data_dir / "email_templates.json", {"global": {}, "states": {}, "systemTemplates": {}})
         if not isinstance(data, dict):
-            return {"global": {}, "states": {}}
+            return {"global": {}, "states": {}, "systemTemplates": {}}
         return {
             "global": data.get("global") if isinstance(data.get("global"), dict) else {},
             "states": data.get("states") if isinstance(data.get("states"), dict) else {},
+            "systemTemplates": data.get("systemTemplates") if isinstance(data.get("systemTemplates"), dict) else {},
         }
+
+    def get_system_email_templates(self) -> Dict[str, Any]:
+        """Return persisted system email templates (e.g. newUserPassword, judgeRemoved)."""
+        return self.get_email_templates().get("systemTemplates", {})
+
+    def save_system_email_template(self, template_key: str, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
+        """Persist a system email template override."""
+        with self.transaction():
+            data = self.get_email_templates()
+            sys_tpls = data.get("systemTemplates") if isinstance(data.get("systemTemplates"), dict) else {}
+            entry = {
+                "subject": subject,
+                "body": body,
+                "updatedAt": utc_now_iso(),
+                "updatedBy": updated_by,
+            }
+            sys_tpls[template_key] = entry
+            data["systemTemplates"] = sys_tpls
+            self._write_json(self.data_dir / "email_templates.json", data)
+            return entry
 
     def save_global_email_template(self, subject: str, body: str, updated_by: str) -> Dict[str, Any]:
         """Persist the global default judge signup email template and sync its automation rule."""

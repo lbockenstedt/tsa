@@ -843,16 +843,20 @@ async def create_user(
         try:
             from ..services.notifications import send_mail
             base_url = str(request.base_url).rstrip("/")
+            subj, body_text = resolve_system_email_template(
+                store,
+                "newUserPassword",
+                {
+                    "name": user["name"],
+                    "email": user["email"],
+                    "password": temp_pw,
+                    "base_url": base_url,
+                },
+            )
             send_mail(
                 to=user["email"],
-                subject="Your TSA Account Temporary Password",
-                text=(
-                    f"Hello {user['name']},\n\n"
-                    f"An account has been created for you at {base_url}.\n"
-                    f"Email: {user['email']}\n"
-                    f"Temporary Password: {temp_pw}\n\n"
-                    "You will be required to change this password when you first log in.\n"
-                ),
+                subject=subj,
+                text=body_text,
                 store=store,
             )
             email_sent = True
@@ -1410,6 +1414,85 @@ async def send_test_judge_signup_email(
         "subject": rendered_subject,
         "body": rendered_body,
     }
+
+
+SYSTEM_EMAIL_TEMPLATE_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "newUserPassword": {
+        "label": "New User Temporary Password Email",
+        "placeholders": ["{{name}}", "{{email}}", "{{password}}", "{{base_url}}"],
+        "subject": "Your TSA Account Temporary Password",
+        "body": (
+            "Hello {{name}},\n\n"
+            "An account has been created for you at {{base_url}}.\n"
+            "Email: {{email}}\n"
+            "Temporary Password: {{password}}\n\n"
+            "You will be required to change this password when you first log in.\n"
+        ),
+    },
+    "judgeRemoved": {
+        "label": "Judge Removed from Event Email",
+        "placeholders": ["{{name}}", "{{email}}", "{{event_name}}", "{{session_name}}", "{{base_url}}"],
+        "subject": "Removed from {{session_name}} ({{event_name}})",
+        "body": (
+            "Hello {{name}},\n\n"
+            "An administrator has removed you as a judge from {{session_name}} ({{event_name}}).\n"
+            "If you have questions, please contact your conference administrator.\n"
+        ),
+    },
+}
+
+
+def resolve_system_email_template(store: JsonStore, template_key: str, context: Dict[str, str]) -> tuple[str, str]:
+    """Return rendered (subject, body) for a system email template using saved overrides or defaults."""
+    meta = SYSTEM_EMAIL_TEMPLATE_DEFAULTS[template_key]
+    saved = store.get_system_email_templates().get(template_key) or {}
+    subj = str(saved.get("subject") or meta["subject"])
+    body = str(saved.get("body") or meta["body"])
+    for k, v in context.items():
+        token = "{{" + k + "}}"
+        subj = subj.replace(token, str(v or ""))
+        body = body.replace(token, str(v or ""))
+    return subj, body
+
+
+@router.get("/system-email-templates", response_model=Dict[str, Any])
+async def get_system_email_templates_endpoint(
+    request: Request,
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    store: JsonStore = request.app.state.store
+    saved_all = store.get_system_email_templates()
+    items = {}
+    for key, meta in SYSTEM_EMAIL_TEMPLATE_DEFAULTS.items():
+        saved = saved_all.get(key) or {}
+        items[key] = {
+            "key": key,
+            "label": meta["label"],
+            "placeholders": meta["placeholders"],
+            "subject": saved.get("subject") or meta["subject"],
+            "body": saved.get("body") or meta["body"],
+            "updatedAt": saved.get("updatedAt"),
+            "updatedBy": saved.get("updatedBy"),
+        }
+    return {"templates": items}
+
+
+@router.put("/system-email-templates/{template_key}", response_model=Dict[str, Any])
+async def update_system_email_template_endpoint(
+    request: Request,
+    template_key: str,
+    body: Dict[str, Any],
+    admin: dict = Depends(require_role("ADMIN")),
+):
+    if template_key not in SYSTEM_EMAIL_TEMPLATE_DEFAULTS:
+        raise HTTPException(404, "Unknown system email template")
+    subject = str(body.get("subject") or "").strip()
+    body_text = str(body.get("body") or "").strip()
+    if not subject or not body_text:
+        raise HTTPException(400, "Subject and body are required")
+    store: JsonStore = request.app.state.store
+    entry = store.save_system_email_template(template_key, subject, body_text, updated_by=admin.get("email", "admin"))
+    return {"ok": True, "template": entry}
 
 
 def _merge_service_password(incoming_pw: Optional[str], clear_pw: bool, stored_pw: str) -> str:
