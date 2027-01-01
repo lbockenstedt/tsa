@@ -177,14 +177,14 @@ SAMPLE_SESSIONS = [
         "sessionType": "COMPETITION",
         "participationMode": "TEAM",
         "maxTeamSize": 4,
-        "startsAt": "2099-04-11T09:00:00Z",
-        "endsAt": "2099-04-11T16:00:00Z",
-        "signupClosesAt": "2099-04-10T23:59:00Z",
+        "startsAt": "2099-04-10T10:00:00Z",
+        "endsAt": "2099-04-10T16:00:00Z",
+        "signupClosesAt": "2099-04-09T23:59:00Z",
         "slots": [
             {
                 "room": "Arena A (In-Person)",
-                "startsAt": "2099-04-11T09:00:00Z",
-                "endsAt": "2099-04-11T12:00:00Z",
+                "startsAt": "2099-04-10T10:00:00Z",
+                "endsAt": "2099-04-10T13:00:00Z",
                 "capacity": 8,
                 "judgeCapacity": 3
             },
@@ -227,14 +227,14 @@ SAMPLE_SESSIONS = [
         "sessionType": "INTERVIEW",
         "participationMode": "BOTH",
         "maxTeamSize": 4,
-        "startsAt": "2099-04-12T09:00:00Z",
-        "endsAt": "2099-04-12T10:00:00Z",
-        "signupClosesAt": "2099-04-11T23:59:00Z",
+        "startsAt": "2099-04-10T09:30:00Z",
+        "endsAt": "2099-04-10T10:30:00Z",
+        "signupClosesAt": "2099-04-09T23:59:00Z",
         "slots": [
             {
                 "room": "Interview Room",
-                "startsAt": "2099-04-12T09:00:00Z",
-                "endsAt": "2099-04-12T09:15:00Z",
+                "startsAt": "2099-04-10T09:30:00Z",
+                "endsAt": "2099-04-10T09:45:00Z",
                 "capacity": 1,
                 "judgeCapacity": 2
             },
