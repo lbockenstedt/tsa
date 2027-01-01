@@ -197,7 +197,6 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     '<button type="button" class="secondary btn-small judge-clear-selection" data-clear-selection style="display:none;">Clear Selection</button>' +
     '<span class="judge-hold-timer" data-hold-banner style="display:none;"></span>' +
     '</div>' +
-    (isAuthed ? `<label class="judge-phone-inline"><span>Phone</span><input type="tel" data-judge-phone placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" value="${esc(user?.phone || '')}"></label>` : '') +
     '<button type="button" class="btn-primary judge-submit-btn" data-submit-signups disabled>Submit My Signups</button>' +
     '</div>'
   );
