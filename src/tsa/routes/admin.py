@@ -785,7 +785,7 @@ async def create_user(
     admin: dict = Depends(require_role("ADMIN")),
 ):
     store: JsonStore = request.app.state.store
-    if not body.password and not (body.vaultPasswordSecret and body.vaultPasswordSecret.startswith("kv:")):
+    if not body.generatePassword and not body.password and not (body.vaultPasswordSecret and body.vaultPasswordSecret.startswith("kv:")):
         raise HTTPException(400, "Either password or vaultPasswordSecret must be provided")
     if body.password and len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters long")
