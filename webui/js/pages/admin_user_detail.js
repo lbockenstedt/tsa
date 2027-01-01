@@ -82,6 +82,7 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
         <div class="actions-right">
           <a class="btn btn-small secondary" href="#/admin/users">Back to Users</a>
           <button type="button" id="ud-header-save" class="btn-small">Save Changes</button>
+          <button type="button" id="ud-delete-user" class="btn-small btn-danger">Delete User</button>
         </div>
       </div>
 
@@ -242,6 +243,15 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
       await saveProfile({ fromAutosave: false });
     });
 
+    container.querySelector('#ud-delete-user')?.addEventListener('click', async () => {
+      if (!confirm(`Delete user ${current.name || current.email}? This cannot be undone.`)) return;
+      try {
+        await apiDelete(`/admin/users/${encodeURIComponent(id)}`);
+        location.hash = '#/admin/users';
+      } catch (err) {
+        alert(err.message || 'Failed to delete user.');
+      }
+    });
     container.querySelector('#ud-header-save').addEventListener('click', async () => {
       await saveProfile({ fromAutosave: false });
     });
