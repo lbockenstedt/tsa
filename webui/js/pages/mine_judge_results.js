@@ -648,7 +648,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               return Number.isFinite(slotStart) && Number.isFinite(slotEnd) && Number.isFinite(exStart) && Number.isFinite(exEnd)
                 && slotStart < exEnd && exStart < slotEnd;
             });
-            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${esc(key)}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
+            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${sess.id}:${sl.id}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
               '<div class="slot-info">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
               `<span>Room: ${esc(sl.room ?? '')}</span>` +
