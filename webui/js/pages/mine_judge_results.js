@@ -325,22 +325,24 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         return !Number.isNaN(sSt) && !Number.isNaN(sEn) && st < sEn && en > sSt;
       });
       let badge = row.querySelector('.sel-conflict-badge');
-      const selBtn = row.querySelector('[data-select-slot]');
+      const cb = row.querySelector('input[type="checkbox"]');
+      const actionEl = row.querySelector('.slot-action');
       if (conflictsSel) {
         row.style.border = '1px solid #dc2626';
         row.style.background = '#fef2f2';
-        if (selBtn) selBtn.disabled = true;
+        if (cb) cb.disabled = true;
+        if (actionEl) { actionEl.style.opacity = '0.5'; actionEl.style.pointerEvents = 'none'; }
         if (!badge) {
           badge = document.createElement('span');
           badge.className = 'badge sel-conflict-badge';
           badge.style.cssText = 'background:#dc2626;color:#fff;margin-left:0.5rem;';
           badge.textContent = 'Time Conflict';
-          const action = row.querySelector('.slot-action');
-          if (action) action.appendChild(badge);
+          if (actionEl) actionEl.appendChild(badge);
         }
       } else {
         if (badge) badge.remove();
-        if (selBtn && !row.hasAttribute('data-assigned-conflict')) selBtn.disabled = false;
+        if (cb && !row.hasAttribute('data-assigned-conflict')) cb.disabled = false;
+        if (actionEl && !row.hasAttribute('data-assigned-conflict')) { actionEl.style.opacity = ''; actionEl.style.pointerEvents = ''; }
         if (!row.hasAttribute('data-assigned-conflict')) {
           row.style.border = '';
           row.style.background = '';
