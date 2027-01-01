@@ -919,7 +919,6 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             </div>
             <div class="checklist-grid">
             </div>
-            <p class="subtle">Judges are automatically approved. An admin can review the schedule and deny approval if needed.</p>
             <div class="actions-right"><button type="submit" class="btn-primary">Create Account &amp; Sign Up</button></div>
           </form>
         </div>

@@ -112,7 +112,6 @@ export function renderRegister(container, { onAuth, navigate }) {
         <div id="judgeNote" class="note" style="display: none;">
           <div class="checklist-grid">
           </div>
-          <p class="subtle" style="margin:0.25rem 0 0;">Judge accounts are automatically approved. Admins can review the schedule and update approvals if needed.</p>
         </div>
         <div id="error" class="error" style="display:none;"></div>
         <div class="actions-right">
