@@ -58,43 +58,45 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     <input type="text" id="inline-event-location" value="${esc(event.location || '')}">
                   </div>
                   <div>
-                    <label for="inline-event-type">Event Type:</label>
-                    <select id="inline-event-type">
+                    <label for="inline-event-max-team">Max Team Size:</label>
+                    <input type="number" id="inline-event-max-team" min="1" max="20" value="${Number(event.maxTeamSize || 4)}">
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.75rem;margin-top:0.75rem;">
+                  <div style="min-width:0;">
+                    <label for="inline-event-type" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Type:</label>
+                    <select id="inline-event-type" style="width:100%;max-width:100%;box-sizing:border-box;">
                       <option value="COMPETITION" ${event.eventType === 'COMPETITION' ? 'selected' : ''}>Competition</option>
                       <option value="INTERVIEW" ${event.eventType === 'INTERVIEW' ? 'selected' : ''}>Interview</option>
                       <option value="VIRTUAL" ${event.eventType === 'VIRTUAL' ? 'selected' : ''}>Virtual</option>
                     </select>
                   </div>
-                  <div>
-                    <label for="inline-event-level">Level:</label>
-                    <select id="inline-event-level">
+                  <div style="min-width:0;">
+                    <label for="inline-event-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level:</label>
+                    <select id="inline-event-level" style="width:100%;max-width:100%;box-sizing:border-box;">
                       <option value="HS" ${(event.level || 'HS') === 'HS' ? 'selected' : ''}>High School (HS)</option>
                       <option value="MS" ${event.level === 'MS' ? 'selected' : ''}>Middle School (MS)</option>
                     </select>
                   </div>
-                  <div>
-                    <label for="inline-event-mode">Participation Mode:</label>
-                    <select id="inline-event-mode">
+                  <div style="min-width:0;">
+                    <label for="inline-event-mode" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Participation Mode:</label>
+                    <select id="inline-event-mode" style="width:100%;max-width:100%;box-sizing:border-box;">
                       <option value="INDIVIDUAL" ${event.participationMode === 'INDIVIDUAL' ? 'selected' : ''}>Individual</option>
                       <option value="TEAM" ${event.participationMode === 'TEAM' ? 'selected' : ''}>Team</option>
                       <option value="BOTH" ${!event.participationMode || event.participationMode === 'BOTH' ? 'selected' : ''}>Both</option>
                     </select>
                   </div>
-                  <div>
-                    <label for="inline-event-max-team">Max Team Size:</label>
-                    <input type="number" id="inline-event-max-team" min="1" max="20" value="${Number(event.maxTeamSize || 4)}">
-                  </div>
-                  <div>
-                    <label for="inline-event-status">Status:</label>
-                    <select id="inline-event-status">
+                  <div style="min-width:0;">
+                    <label for="inline-event-status" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Status:</label>
+                    <select id="inline-event-status" style="width:100%;max-width:100%;box-sizing:border-box;">
                       <option value="OPEN" ${event.status === 'OPEN' ? 'selected' : ''}>OPEN</option>
                       <option value="CLOSED" ${event.status === 'CLOSED' ? 'selected' : ''}>CLOSED</option>
                       <option value="ASSIGNED" ${event.status === 'ASSIGNED' ? 'selected' : ''}>ASSIGNED</option>
                     </select>
                   </div>
-                  <div>
-                    <label for="inline-event-category">Category:</label>
-                    <select id="inline-event-category">
+                  <div style="min-width:0;">
+                    <label for="inline-event-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Category:</label>
+                    <select id="inline-event-category" style="width:100%;max-width:100%;box-sizing:border-box;">
                       <option value="PUBLIC" ${(event.category || 'PUBLIC') === 'PUBLIC' ? 'selected' : ''}>PUBLIC</option>
                       <option value="RESTRICTED" ${event.category === 'RESTRICTED' ? 'selected' : ''}>RESTRICTED</option>
                     </select>
