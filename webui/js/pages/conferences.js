@@ -584,7 +584,6 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     }
   });
 
-  document.getElementById('event-type').addEventListener('change', () => updateSessionType());
   document.getElementById('participation-mode').addEventListener('change', () => updateParticipationMode());
 
   document.getElementById('add-time-slot').addEventListener('click', () => addTimeSlot());
