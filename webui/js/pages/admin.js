@@ -144,9 +144,9 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
               `).join('')}
             </select>
           </div>
-          <label style="display:flex;align-items:center;gap:0.45rem;font-weight:500;font-size:0.85rem;margin:0;padding-bottom:0.45rem;white-space:nowrap;">
-            <input type="checkbox" id="admin-gen-pw" name="generatePassword" checked style="width:auto;margin:0;">
-            Auto-generate temporary password &amp; email to user
+          <label style="display:flex !important;flex-direction:row !important;align-items:center;gap:0.45rem;font-weight:500;font-size:0.85rem;margin:0;padding-bottom:0.45rem;white-space:nowrap;">
+            <input type="checkbox" id="admin-gen-pw" name="generatePassword" checked style="width:auto;margin:0;flex-shrink:0;">
+            <span>Generate Password</span>
           </label>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
