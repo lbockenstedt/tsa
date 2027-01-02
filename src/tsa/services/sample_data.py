@@ -126,12 +126,9 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
         if scale_conferences:
             for i in range(1, 201):
                 ev = scale_conferences[i % len(scale_conferences)]
-                is_virt = (i % 2 == 0)
-                mode = "Virtual" if is_virt else "In-Person"
-                st, en = scale_times[i % len(scale_times)]
                 sess_id = store.next_id("event")
                 slot_id = store.next_id("slot")
-                room = "Virtual (Zoom)" if is_virt else f"Room {100 + (i % 20)}"
+                room = f"Room {100 + (i % 20)}"
                 signups = []
                 if judge_emails and i <= 28:
                     j_email = judge_emails[i % len(judge_emails)]
@@ -174,12 +171,12 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                     "stateId": ev["stateId"],
                     "name": real_name,
                     "description": f"Competitive judging and rubric evaluation for {real_name}.",
-                    "location": "Virtual" if is_virt else f"Room {100 + (i % 20)}",
+                    "location": room,
                     "startsAt": st,
                     "endsAt": en,
                     "signupClosesAt": "2099-04-09T23:59:00Z",
                     "eventType": "VIRTUAL" if i % 3 == 0 else ("INTERVIEW" if i % 5 == 0 else "COMPETITION"),
-                    "level": "HS" if is_virt else "MS",
+                    "level": "HS" if i % 2 == 0 else "MS",
                     "participationMode": "BOTH",
                     "maxTeamSize": 4,
                     "timeSlots": [
