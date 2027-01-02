@@ -11,7 +11,11 @@ function toLocalDatetimeInput(iso) {
 }
 
 function formatTriggerSummary(rule) {
-  if (rule.triggerType === 'ON_SIGNUP') {
+  if (rule.triggerType === 'ON_SIGNUP') return 'Immediate: Sign Up for Event';
+  if (rule.triggerType === 'ON_UNREGISTER') return 'Immediate: Drop / Unregister Event';
+  if (rule.triggerType === 'ON_JUDGE_REMOVED') return 'Immediate: Judge Removed by Admin';
+  if (rule.triggerType === 'ON_NEW_USER_PASSWORD') return 'Immediate: New User Temporary Password';
+  if (false) {
     return 'On Signup (Immediate)';
   }
   if (rule.triggerType === 'SPECIFIC_DATE') {
@@ -183,7 +187,10 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               <select id="rule-trigger-type" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 <option value="RELATIVE_TO_EVENT" ${defaultTrigger === 'RELATIVE_TO_EVENT' ? 'selected' : ''}>Relative to Event Start / End</option>
                 <option value="SPECIFIC_DATE" ${defaultTrigger === 'SPECIFIC_DATE' ? 'selected' : ''}>Specific Date &amp; Time</option>
-                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Triggered at Signup</option>
+                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Immediate: Sign Up for Event</option>
+                <option value="ON_UNREGISTER" ${defaultTrigger === 'ON_UNREGISTER' ? 'selected' : ''}>Immediate: Drop / Unregister Event</option>
+                <option value="ON_JUDGE_REMOVED" ${defaultTrigger === 'ON_JUDGE_REMOVED' ? 'selected' : ''}>Immediate: Judge Removed by Admin</option>
+                <option value="ON_NEW_USER_PASSWORD" ${defaultTrigger === 'ON_NEW_USER_PASSWORD' ? 'selected' : ''}>Immediate: New User Temporary Password</option>
               </select>
             </div>
             <div>
@@ -493,7 +500,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
         const tr = triggerEl.value;
         relWrap.style.display = tr === 'RELATIVE_TO_EVENT' ? 'grid' : 'none';
         specWrap.style.display = tr === 'SPECIFIC_DATE' ? 'block' : 'none';
-        signupHint.style.display = tr === 'ON_SIGNUP' ? 'block' : 'none';
+        signupHint.style.display = tr.startsWith('ON_') ? 'block' : 'none';
       };
       syncFormVisibility();
       scopeEl.addEventListener('change', syncFormVisibility);
