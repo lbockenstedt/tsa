@@ -158,7 +158,7 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                     "startsAt": st,
                     "endsAt": en,
                     "signupClosesAt": "2099-04-09T23:59:00Z",
-                    "eventType": "INTERVIEW" if i % 5 == 0 else "COMPETITION",
+                    "eventType": "VIRTUAL" if i % 3 == 0 else ("INTERVIEW" if i % 5 == 0 else "COMPETITION"),
                     "level": "HS" if is_virt else "MS",
                     "participationMode": "BOTH",
                     "maxTeamSize": 4,
