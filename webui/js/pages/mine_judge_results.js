@@ -902,25 +902,25 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         </div>
         <div data-panel="register" style="display:none;">
           <form id="judge-modal-register-form">
-            <p class="subtle" style="margin-top:0;margin-bottom:0.5rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
+            <p class="subtle" style="margin-top:0;margin-bottom:0.5rem;"><b style="color:var(--danger,#c62828);">*</b> is required</p>
             <div class="form-grid" style="grid-template-columns:1fr 1fr;">
             <div class="form-group">
-              <label for="modal-reg-first-name" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
+              <label for="modal-reg-first-name" style="display:inline-block;white-space:nowrap;">First Name <b style="color:var(--danger,#c62828);">*</b></label>
               <input type="text" id="modal-reg-first-name" required>
             </div>
             <div class="form-group">
-              <label for="modal-reg-last-name" style="display:inline-block;white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
+              <label for="modal-reg-last-name" style="display:inline-block;white-space:nowrap;">Last Name <b style="color:var(--danger,#c62828);">*</b></label>
               <input type="text" id="modal-reg-last-name" required>
             </div>
             <div class="form-group">
-              <label for="modal-reg-email" style="display:inline-block;white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
+              <label for="modal-reg-email" style="display:inline-block;white-space:nowrap;">Email <b style="color:var(--danger,#c62828);">*</b></label>
               <input type="email" id="modal-reg-email" required>
             </div>
             <div class="form-group">
-              <label for="modal-reg-password" style="display:inline-block;white-space:nowrap;">Password <span style="color:var(--danger,#c62828);">*</span></label>
+              <label for="modal-reg-password" style="display:inline-block;white-space:nowrap;">Password <b style="color:var(--danger,#c62828);">*</b></label>
               <input type="password" id="modal-reg-password" minlength="8" required>
             </div>
-            <div class="form-group"><label for="modal-reg-phone" style="display:inline-block;white-space:nowrap;">Telephone <span style="color:var(--danger,#c62828);">*</span></label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
+            <div class="form-group"><label for="modal-reg-phone" style="display:inline-block;white-space:nowrap;">Telephone <b style="color:var(--danger,#c62828);">*</b></label><input type="tel" id="modal-reg-phone" placeholder="555-444-1234" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12" required></div>
             <div class="form-group">
               <label for="modal-reg-chapter">School / Organization (optional)</label>
               <input type="text" id="modal-reg-chapter" value="${esc(orgInfo ? orgInfo.name : '')}"${orgInfo ? ' readonly' : ''}>

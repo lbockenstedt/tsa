@@ -417,7 +417,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     <h2>Create Competition / Interview Event</h2>
     <div class="card">
       <form id="event-create-form">
-        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><b style="color:var(--danger,#c62828);">*</b> Required field</p>
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><b style="color:var(--danger,#c62828);">*</b> is required</p>
         <div class="form-grid">
           <div>
             <label for="event-name" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Name <b style="color:var(--danger,#c62828);">*</b></label>

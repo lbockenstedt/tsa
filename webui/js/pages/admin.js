@@ -98,18 +98,18 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
     ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
     <div class="card">
       <form id="create-user-form" novalidate>
-        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><b style="color:var(--danger,#c62828);">*</b> is required</p>
         <div class="form-grid">
           <div>
-            <label for="user-first-name" style="display:inline-block;white-space:nowrap;">First Name <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="user-first-name" style="display:inline-block;white-space:nowrap;">First Name <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="user-first-name" name="firstName" required>
           </div>
           <div>
-            <label for="user-last-name" style="display:inline-block;white-space:nowrap;">Last Name <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="user-last-name" style="display:inline-block;white-space:nowrap;">Last Name <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="user-last-name" name="lastName" required>
           </div>
           <div>
-            <label for="user-email" style="display:inline-block;white-space:nowrap;">Email <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="user-email" style="display:inline-block;white-space:nowrap;">Email <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="email" id="user-email" name="email" required>
           </div>
           <div>
@@ -123,7 +123,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">
           <div style="min-width:180px;">
-            <label for="user-role" style="display:inline-block;white-space:nowrap;">Role <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="user-role" style="display:inline-block;white-space:nowrap;">Role <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="user-role" name="role" required>
               ${user.isSuperAdmin ? `
                 <option value="ADMIN">ADMIN</option>
@@ -134,7 +134,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
             </select>
           </div>
           <div style="min-width:180px;">
-            <label for="user-state" style="display:inline-block;white-space:nowrap;">State <span style="color:var(--danger,#c62828);">*</span></label>
+            <label for="user-state" style="display:inline-block;white-space:nowrap;">State <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="user-state" name="state" required>
               ${user.isSuperAdmin ? `
                 <option value="">Global / Super Admin</option>
