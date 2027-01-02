@@ -1371,7 +1371,8 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
   const allowedSessSet = org?.allowedSessionIds != null ? new Set(org.allowedSessionIds.map(Number)) : null;
 
   function renderChecklist(stateId) {
-    const stateEvents = stateId ? events.filter(e => Number(e.stateId) === Number(stateId)) : events;
+    const filtered = stateId ? events.filter(e => Number(e.stateId) === Number(stateId)) : events;
+    const stateEvents = filtered.length ? filtered : events;
     if (!stateEvents.length) return '<p class="subtle">No events in this state yet.</p>';
     return stateEvents.map(ev => {
       const evSess = sessions.filter(s => Number(s.eventId) === Number(ev.id));
