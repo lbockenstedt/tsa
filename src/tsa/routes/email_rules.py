@@ -32,7 +32,7 @@ class EmailRuleCreateIn(BaseModel):
     eventId: Optional[int] = None
     recipientRoles: List[Literal["JUDGE", "STUDENT", "ADMIN"]] = Field(..., min_length=1)
     recipientScope: Literal["EVENT_SIGNUPS", "STATE_USERS"] = "EVENT_SIGNUPS"
-    triggerType: Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP"] = "RELATIVE_TO_EVENT"
+    triggerType: Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"] = "RELATIVE_TO_EVENT"
     offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
     offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
     offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
@@ -52,7 +52,7 @@ class EmailRuleUpdateIn(BaseModel):
     eventId: Optional[int] = None
     recipientRoles: Optional[List[Literal["JUDGE", "STUDENT", "ADMIN"]]] = Field(default=None, min_length=1)
     recipientScope: Optional[Literal["EVENT_SIGNUPS", "STATE_USERS"]] = None
-    triggerType: Optional[Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP"]] = None
+    triggerType: Optional[Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"]] = None
     offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
     offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
     offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
@@ -178,7 +178,7 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
         data["offsetUnit"] = None
         data["offsetDirection"] = None
         data["referencePoint"] = None
-    elif trigger == "ON_SIGNUP":
+    elif trigger in ("ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"):
         data["offsetValue"] = None
         data["offsetUnit"] = None
         data["offsetDirection"] = None
