@@ -53,6 +53,7 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
         elif not path.startswith("/img/"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
         return response
 
     @app.exception_handler(StarletteHTTPException)
