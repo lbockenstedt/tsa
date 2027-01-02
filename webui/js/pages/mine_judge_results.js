@@ -161,7 +161,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   let html = '';
 
   // --- Section 1: Find & Signup for an Conference ---
-  html += '<h2>Find &amp; Signup for an Conference</h2>';
+  html += '<h2>Find &amp; Signup for a Conference Event</h2>';
   if (orgInfo) {
     html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing conferences available for this organization.</div>`;
   }
