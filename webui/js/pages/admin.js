@@ -1190,7 +1190,7 @@ export async function renderAdminOrganizations(container, { user }) {
               <span class="badge">${esc(org.stateName || '')}</span>
             </div>
             <div class="actions-right">
-              <button type="button" class="btn-small" data-edit-org="${org.id}">Edit</button>
+              <a class="btn btn-small" href="#/admin/organizations/${org.id}">Edit</a>
               <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
             </div>
           </div>
@@ -1380,5 +1380,100 @@ export async function renderAdminOrganizations(container, { user }) {
         button.textContent = `Failed: ${error.message}`;
       }
     });
+  });
+}
+
+export async function renderAdminOrganizationEdit(container, { user, orgId = null, navigate }) {
+  const [orgs, states, events, sessions] = await Promise.all([
+    apiGet('/organizations'),
+    apiGet('/states'),
+    apiGet('/events'),
+    apiGet('/sessions'),
+  ]);
+  const org = orgId ? orgs.find(o => Number(o.id) === Number(orgId)) : null;
+  const currentStateId = org ? org.stateId : (user.stateId || states[0]?.id);
+  const allowedEvSet = new Set((org?.allowedEventIds || []).map(Number));
+  const allowedSessSet = org?.allowedSessionIds != null ? new Set(org.allowedSessionIds.map(Number)) : null;
+
+  function renderChecklist(stateId) {
+    const stateEvents = events.filter(e => Number(e.stateId) === Number(stateId));
+    if (!stateEvents.length) return '<p class="subtle">No events in this state yet.</p>';
+    return stateEvents.map(ev => {
+      const evSess = sessions.filter(s => Number(s.eventId) === Number(ev.id));
+      const evChecked = allowedEvSet.has(Number(ev.id));
+      return `
+        <div class="org-ev-group" style="margin-bottom:0.75rem;padding-bottom:0.5rem;border-bottom:1px solid #e2e8f0;">
+          <label class="org-ev-label" style="font-weight:600;">
+            <input type="checkbox" data-ev-cb value="${ev.id}" ${evChecked ? 'checked' : ''}>
+            ${esc(ev.name)}
+          </label>
+          ${evSess.length ? `<div class="org-sess-list" style="margin-left:1.5rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0.25rem 0.75rem;">${evSess.map(s => {
+            const sChecked = allowedSessSet ? allowedSessSet.has(Number(s.id)) : evChecked;
+            return `<label class="org-sess-label"><input type="checkbox" data-sess-cb data-parent-ev="${ev.id}" value="${s.id}" ${sChecked ? 'checked' : ''}> ${esc(s.name)}</label>`;
+          }).join('')}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header-row">
+        <h2>${org ? `Edit Organization: ${esc(org.name)}` : 'Create Organization'}</h2>
+        <a class="btn secondary btn-small" href="#/admin/organizations">Back to Organizations</a>
+      </div>
+      <form id="org-edit-page-form">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="org-edit-name">Organization Name</label>
+            <input type="text" id="org-edit-name" value="${esc(org?.name || '')}" required placeholder="e.g. Boeing Volunteers">
+          </div>
+          <div class="form-group">
+            <label for="org-edit-state">State</label>
+            <select id="org-edit-state" ${org ? 'disabled' : ''} required>
+              ${states.map(s => `<option value="${s.id}" ${Number(currentStateId) === Number(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Allowed Events &amp; Sessions</label>
+          <div id="org-edit-checklist">${renderChecklist(currentStateId)}</div>
+        </div>
+        <div id="org-edit-msg" class="error" style="display:none;"></div>
+        <div class="actions-right" style="gap:0.5rem;">
+          <a class="btn secondary" href="#/admin/organizations">Cancel</a>
+          <button type="submit" class="btn-primary">${org ? 'Save Changes' : 'Create Organization'}</button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  const stateSel = container.querySelector('#org-edit-state');
+  const checklistEl = container.querySelector('#org-edit-checklist');
+  if (stateSel && !org) {
+    stateSel.addEventListener('change', () => {
+      checklistEl.innerHTML = renderChecklist(stateSel.value);
+    });
+  }
+
+  container.querySelector('#org-edit-page-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = container.querySelector('#org-edit-name').value.trim();
+    const stateId = Number(stateSel.value);
+    const allowedEventIds = [...checklistEl.querySelectorAll('[data-ev-cb]:checked')].map(cb => Number(cb.value));
+    const allowedSessionIds = [...checklistEl.querySelectorAll('[data-sess-cb]:checked')].map(cb => Number(cb.value));
+    const msgEl = container.querySelector('#org-edit-msg');
+    msgEl.style.display = 'none';
+    try {
+      if (org) {
+        await apiPatch(`/organizations/${org.id}`, { name, allowedEventIds, allowedSessionIds });
+      } else {
+        await apiPost('/organizations', { name, stateId, allowedEventIds, allowedSessionIds });
+      }
+      navigate('admin/organizations');
+    } catch (err) {
+      msgEl.textContent = err.message || 'Save failed';
+      msgEl.style.display = 'block';
+    }
   });
 }
