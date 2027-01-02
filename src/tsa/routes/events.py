@@ -124,6 +124,7 @@ def _enrich_summary(event: dict, conferences: list, states: list, hold_token: Op
     return {
         **event,
         "conferenceName": ev.get("name", ""),
+        "level": event.get("level", "HS"),
         "conferenceLevel": ev.get("level", ""),
         "conferenceCategory": ev.get("category") or "PUBLIC",
         "category": event.get("category") or "PUBLIC",
@@ -533,6 +534,7 @@ async def get_event(event_id: int, request: Request, user: dict = Depends(requir
         "signups": enriched_signups,
         "assignments": enriched_assignments,
         "conferenceName": ev.get("name", ""),
+        "level": event.get("level", "HS"),
         "conferenceLevel": ev.get("level", ""),
         "stateName": st.get("name", ""),
         "description": event.get("description", ""),
