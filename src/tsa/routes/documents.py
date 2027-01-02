@@ -248,9 +248,10 @@ async def list_visible_documents(
         if not is_admin:
             scope = doc.get("scope")
             if scope == "EVENT":
-                ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_event_ids | comp_event_ids if vis == "PUBLIC" else signed_event_ids)
-                if int(doc.get("eventId") or 0) not in ev_ids:
-                    continue
+                if vis != "PUBLIC":
+                    ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else signed_event_ids
+                    if int(doc.get("eventId") or 0) not in ev_ids:
+                        continue
             elif scope == "SESSION":
                 sess_ids = comp_session_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_session_ids | comp_session_ids if vis == "PUBLIC" else signed_session_ids)
                 if int(doc.get("sessionId") or 0) not in sess_ids:
