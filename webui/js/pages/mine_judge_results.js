@@ -168,7 +168,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '<div class="judge-filter-bar"><div class="judge-filter-grid">';
   html += '<div class="judge-filter-field"><label for="judge-event-search">Event Search</label>' +
     `<input type="search" id="judge-event-search" placeholder="Search by event name, level, session, or location..." value="${esc(initialQuery)}"></div>`;
-  html += '<div class="judge-filter-field"><label for="judge-location-select">Location</label>' +
+  html += '<div class="judge-filter-field"><label for="judge-schedule-date">Schedule Date</label>' +
+    `<input type="date" id="judge-schedule-date" value="${esc(initialDate)}"></div>`;
+  html += '<div class="judge-filter-field"><label for="judge-schedule-search">Schedule Search</label>' +
+    `<input type="search" id="judge-schedule-search" placeholder="Search schedule (date, time, or room)..." value="${esc(initialSchedule)}"></div>`;
+  html += '</div><div class="judge-filter-actions" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">';
+  html += '<div class="judge-filter-field" style="min-width:180px;"><label for="judge-location-select">Location</label>' +
     '<select id="judge-location-select"><option value="">All Locations</option>';
   const sortedEvents = [...events].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   const uniqueLocations = [...new Set(events.map(ev => String(ev.location || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -176,16 +181,11 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     html += `<option value="${esc(loc)}">${esc(loc)}</option>`;
   }
   html += '</select></div>';
-  html += '<div class="judge-filter-field"><label for="judge-division-select">Level</label>' +
+  html += '<div class="judge-filter-field" style="min-width:180px;"><label for="judge-division-select">Level</label>' +
     '<select id="judge-division-select"><option value="">All Levels</option>' +
     '<option value="HS">High School (HS)</option>' +
     '<option value="MS">Middle School (MS)</option></select></div>';
-  html += '<div class="judge-filter-field"><label for="judge-schedule-date">Schedule Date</label>' +
-    `<input type="date" id="judge-schedule-date" value="${esc(initialDate)}"></div>`;
-  html += '<div class="judge-filter-field"><label for="judge-schedule-search">Schedule Search</label>' +
-    `<input type="search" id="judge-schedule-search" placeholder="Search schedule (date, time, or room)..." value="${esc(initialSchedule)}"></div>`;
-  html += '</div><div class="judge-filter-actions">';
-  html += '<label class="judge-only-open-label"><input type="checkbox" id="judge-only-open" checked> Only events with open judge slots</label>';
+  html += '<label class="judge-only-open-label" style="margin-left:auto;display:flex;align-items:center;gap:0.45rem;white-space:nowrap;"><input type="checkbox" id="judge-only-open" checked style="width:auto;margin:0;"> Only events with open judge slots</label>';
   html += '<button id="judge-clear-filters" class="secondary">Clear Filters</button>';
   html += '</div></div>';
   html += '<div id="judge-results-summary" class="judge-results-summary"></div>';
