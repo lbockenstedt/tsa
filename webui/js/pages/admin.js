@@ -1455,6 +1455,14 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
       checklistEl.innerHTML = renderChecklist(stateSel.value);
     });
   }
+  checklistEl.addEventListener('change', (e) => {
+    const evCb = e.target.closest('[data-ev-cb]');
+    if (evCb) {
+      checklistEl.querySelectorAll(`[data-sess-cb][data-parent-ev="${evCb.value}"]`).forEach(scb => {
+        scb.checked = evCb.checked;
+      });
+    }
+  });
 
   container.querySelector('#org-edit-page-form').addEventListener('submit', async (e) => {
     e.preventDefault();
