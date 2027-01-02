@@ -347,13 +347,6 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
             <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'} style="width:100%;max-width:100%;box-sizing:border-box;">${stateOptions}</select>
           </div>
           <div style="min-width:0;">
-            <label for="conference-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="conference-level" required style="width:100%;max-width:100%;box-sizing:border-box;">
-              <option value="HS">High School (HS)</option>
-              <option value="MS">Middle School (MS)</option>
-            </select>
-          </div>
-          <div style="min-width:0;">
             <label for="conference-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Conference Category <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="conference-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
@@ -385,7 +378,7 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
     e.preventDefault();
     const stateId = document.getElementById('state-id').value;
     const name = document.getElementById('conference-name').value;
-    const level = document.getElementById('conference-level').value;
+    const level = '';
     const category = document.getElementById('conference-category').value;
     const location = document.getElementById('conference-location').value;
     const description = document.getElementById('conference-description').value.trim();
