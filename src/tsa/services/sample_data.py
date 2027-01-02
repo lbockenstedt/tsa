@@ -103,7 +103,7 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                 "endsAt": sess["endsAt"],
                 "signupClosesAt": sess["signupClosesAt"],
                 "eventType": sess["eventType"],
-                "level": sess.get("level", "HS" if len(event_ids) % 2 == 0 else "MS"),
+                "level": sess.get("level", "HS" if sess_id % 2 == 0 else "MS"),
                 "participationMode": sess["participationMode"],
                 "maxTeamSize": sess["maxTeamSize"],
                 "timeSlots": slots,
