@@ -161,7 +161,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   let html = '';
 
   // --- Section 1: Find & Sign Up to Judge an Event ---
-  html += '<h2>Find &amp; Sign Up to Judge an Event</h2>';
+  html += '<h2>Find &amp; Signup to Judge an Event</h2>';
   if (orgInfo) {
     html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing events available for this organization.</div>`;
   }
@@ -203,7 +203,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += submitBarHtml('judge-submit-bar-top');
   html += '<div id="judge-search-results"></div>';
   html += submitBarHtml('judge-submit-bar-bottom');
-  html += '<button type="button" id="floatingJudgeSubmitBtn" class="btn-primary judge-submit-btn" data-submit-signups style="display:none;position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;" disabled>Finish Sign Up</button>';
+  html += '<button type="button" id="floatingJudgeSubmitBtn" class="btn-primary judge-submit-btn" data-submit-signups style="display:none;position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;" disabled>Finish Signup</button>';
 
   // --- Section 2: Assigned Schedule (authed only) ---
   if (isAuthed) {
@@ -307,7 +307,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       btn.disabled = count === 0 || Boolean(overlap);
       if (btn.id === 'floatingJudgeSubmitBtn') {
         btn.style.display = count > 0 ? 'inline-block' : 'none';
-        btn.textContent = count > 0 ? `Finish Sign Up (${count})` : 'Finish Sign Up';
+        btn.textContent = count > 0 ? `Finish Signup (${count})` : 'Finish Signup';
       } else {
         btn.textContent = count > 0 ? `Submit My Signups (${count})` : 'Submit My Signups';
       }
@@ -455,7 +455,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         if (box) {
           box.classList.remove('selected');
           const label = box.querySelector('.slot-select-label');
-          if (label) label.textContent = 'Sign Up';
+          if (label) label.textContent = 'Signup';
         }
         const row = cb.closest('.slot-row');
         if (row) {
@@ -684,7 +684,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 `data-ends-at="${esc(sl.endsAt || '')}" ` +
                 `data-room="${esc(sl.room ?? '')}" ` +
                 `${isSelected ? 'checked' : ''}>` +
-                `<span class="slot-select-label">${isSelected ? 'Selected' : 'Sign Up'}</span>` +
+                `<span class="slot-select-label">${isSelected ? 'Selected' : 'Signup'}</span>` +
                 '</label></div>';
             }
             sessionHtml += '</div>';
@@ -793,7 +793,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             if (box) {
               box.classList.remove('selected');
               const label = box.querySelector('.slot-select-label');
-              if (label) label.textContent = 'Sign Up';
+              if (label) label.textContent = 'Signup';
             }
             const row = cb.closest('.slot-row');
             if (row) {
@@ -877,7 +877,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     backdrop.innerHTML = `
       <div class="judge-modal" role="dialog" aria-modal="true" aria-labelledby="judge-modal-title">
         <div class="judge-modal-header">
-          <h3 id="judge-modal-title">Sign Up to Judge</h3>
+          <h3 id="judge-modal-title">Signup to Judge</h3>
           <button type="button" class="judge-modal-close" aria-label="Close">&times;</button>
         </div>
         <p class="judge-modal-context">Selected ${count} judge slot(s): ${esc(items.map(i => i.sessionName).join(', '))}</p>
@@ -897,7 +897,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
               <input type="password" id="modal-login-password" required>
             </div>
             <div class="form-group"><label for="modal-login-phone">Telephone Number (555-444-1234)</label><input type="tel" id="modal-login-phone" placeholder="555-444-1234 (required if not on file)" pattern="^\\d{3}-\\d{3}-\\d{4}$" maxlength="12"></div>
-            <div class="actions-right"><button type="submit" class="btn-primary">Log In &amp; Sign Up</button></div>
+            <div class="actions-right"><button type="submit" class="btn-primary">Log In &amp; Signup</button></div>
           </form>
         </div>
         <div data-panel="register" style="display:none;">
@@ -933,7 +933,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             </div>
             <div class="checklist-grid">
             </div>
-            <div class="actions-right"><button type="submit" class="btn-primary">Create Account &amp; Sign Up</button></div>
+            <div class="actions-right"><button type="submit" class="btn-primary">Create Account &amp; Signup</button></div>
           </form>
         </div>
         <div id="judge-modal-error" class="error" style="display:none;"></div>

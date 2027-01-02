@@ -62,7 +62,7 @@ export function renderLogin(container, { onAuth, navigate }) {
 export function renderRegister(container, { onAuth, navigate }) {
   container.innerHTML = `
     <div class="card auth-card">
-      <h2>Sign Up</h2>
+      <h2>Signup</h2>
       <p class="subtle" style="margin-top:-0.25rem;margin-bottom:0.75rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
       <form id="registerForm" novalidate>
         <div class="form-grid">
@@ -115,12 +115,12 @@ export function renderRegister(container, { onAuth, navigate }) {
         </div>
         <div id="error" class="error" style="display:none;"></div>
         <div class="actions-right">
-          <button type="submit">Sign Up</button>
+          <button type="submit">Signup</button>
         </div>
         <p class="subtle"><a href="#/judge">Browse Judge Schedule without logging in</a></p>
       </form>
     </div>
-    <button type="button" id="floatingFinishSignupBtn" style="position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;">Finish Sign Up</button>
+    <button type="button" id="floatingFinishSignupBtn" style="position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:900;box-shadow:0 4px 14px rgba(0,0,0,0.25);padding:0.75rem 1.5rem;font-weight:700;border-radius:999px;">Finish Signup</button>
   `;
 
   const form = document.getElementById('registerForm');

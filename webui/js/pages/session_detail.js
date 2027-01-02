@@ -157,7 +157,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                             <div><label for="chapter">Chapter:</label><input type="text" name="chapter"></div>
                         </div>
                         <div class="actions-right" style="margin-top:0.65rem;">
-                            <button type="submit">Sign Up</button>
+                            <button type="submit">Signup</button>
                         </div>
                     </form>
                 `;
@@ -229,7 +229,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                                 </div>
                             ` : canSignup ? `
                                 <div class="actions-right">
-                                    <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Sign Up to Judge</button>
+                                    <button type="button" class="btn btn-small" data-judge-slot="${sl.id}">Signup to Judge</button>
                                 </div>
                             ` : ''}
                         </div>`;

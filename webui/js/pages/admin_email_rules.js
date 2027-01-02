@@ -11,7 +11,7 @@ function toLocalDatetimeInput(iso) {
 }
 
 function formatTriggerSummary(rule) {
-  if (rule.triggerType === 'ON_SIGNUP') return 'Immediate: Sign Up for Event';
+  if (rule.triggerType === 'ON_SIGNUP') return 'Immediate: Signup for Event';
   if (rule.triggerType === 'ON_UNREGISTER') return 'Immediate: Drop / Unregister Event';
   if (rule.triggerType === 'ON_JUDGE_REMOVED') return 'Immediate: Judge Removed by Admin';
   if (rule.triggerType === 'ON_NEW_USER_PASSWORD') return 'Immediate: New User Temporary Password';
@@ -187,7 +187,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               <select id="rule-trigger-type" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
                 <option value="RELATIVE_TO_EVENT" ${defaultTrigger === 'RELATIVE_TO_EVENT' ? 'selected' : ''}>Relative to Event Start / End</option>
                 <option value="SPECIFIC_DATE" ${defaultTrigger === 'SPECIFIC_DATE' ? 'selected' : ''}>Specific Date &amp; Time</option>
-                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Immediate: Sign Up for Event</option>
+                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Immediate: Signup for Event</option>
                 <option value="ON_UNREGISTER" ${defaultTrigger === 'ON_UNREGISTER' ? 'selected' : ''}>Immediate: Drop / Unregister Event</option>
                 <option value="ON_JUDGE_REMOVED" ${defaultTrigger === 'ON_JUDGE_REMOVED' ? 'selected' : ''}>Immediate: Judge Removed by Admin</option>
                 <option value="ON_NEW_USER_PASSWORD" ${defaultTrigger === 'ON_NEW_USER_PASSWORD' ? 'selected' : ''}>Immediate: New User Temporary Password</option>
