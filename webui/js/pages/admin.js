@@ -1168,7 +1168,7 @@ export async function renderAdminOrganizations(container, { user }) {
   container.innerHTML = `
     <div class="card-header-row" style="margin-bottom:1rem;">
       <h2 style="margin:0;">Organizations &amp; Filtered Conference Links</h2>
-      <a class="btn btn-primary" href="#/admin/orgs/new">Create Organization</a>
+      <a class="btn-primary" href="#/admin/orgs/new" style="text-decoration:none;">Create Organization</a>
     </div>
     <div id="org-list">
       ${orgs.map(org => `
