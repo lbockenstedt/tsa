@@ -526,6 +526,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const li = document.createElement('li');
     li.className = 'slot-row slot-row-item';
     li.innerHTML = `
+      <div><label>Part <select class="slot-part"><option value="COMPETITION">Competition</option><option value="INTERVIEW">Interview</option><option value="VIRTUAL">Virtual</option></select></label></div>
       <div><label>Room <input type="text" class="slot-room" placeholder="Room" value="${esc(room)}" required></label></div>
       <div><label>Start <input type="datetime-local" class="slot-start" value="${esc(startsAt)}" required></label></div>
       <div><label>End <input type="datetime-local" class="slot-end" value="${esc(endsAt)}" required></label></div>
@@ -554,6 +555,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const maxTeamSize = parseInt(document.getElementById('max-team-size').value, 10) || 4;
 
     const timeSlots = Array.from(document.querySelectorAll('#time-slots-list li.slot-row')).map((li) => ({
+      part: li.querySelector('.slot-part')?.value || 'COMPETITION',
       room: li.querySelector('.slot-room').value.trim() || 'Main',
       startsAt: toIsoLocal(li.querySelector('.slot-start').value),
       endsAt: toIsoLocal(li.querySelector('.slot-end').value),

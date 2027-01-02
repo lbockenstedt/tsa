@@ -22,6 +22,7 @@ class TimeSlotIn(BaseModel):
     capacity: int = Field(default=1, ge=1)
     room: str = "Main"
     judgeCapacity: int = Field(default=2, ge=0)
+    part: Literal["COMPETITION", "INTERVIEW", "VIRTUAL"] = "COMPETITION"
 
 
 class EventCreateIn(BaseModel):

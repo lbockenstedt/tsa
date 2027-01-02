@@ -166,7 +166,11 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                     "level": "HS" if is_virt else "MS",
                     "participationMode": "BOTH",
                     "maxTeamSize": 4,
-                    "timeSlots": [{"id": slot_id, "room": room, "startsAt": st, "endsAt": en, "capacity": 25, "judgeCapacity": 4}],
+                    "timeSlots": [
+                        {"id": slot_id, "part": "COMPETITION", "room": room, "startsAt": st, "endsAt": en, "capacity": 25, "judgeCapacity": 4},
+                        {"id": store.next_id("slots"), "part": "INTERVIEW", "room": f"{room}B", "startsAt": st, "endsAt": en, "capacity": 15, "judgeCapacity": 3},
+                        {"id": store.next_id("slots"), "part": "VIRTUAL", "room": "Virtual", "startsAt": st, "endsAt": en, "capacity": 30, "judgeCapacity": 3},
+                    ],
                     "status": "OPEN",
                     "signups": signups,
                     "assignments": [],
