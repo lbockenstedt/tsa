@@ -30,7 +30,7 @@ export async function renderEvents(container, { user, navigate }) {
         <div class="actions-right">
           <button type="button" id="new-conference-btn">+ New Conference (State/Regional)</button>
           <button type="button" id="new-event-btn">+ New Competition / Interview Event</button>
-          <a class="btn btn-small secondary" href="/api/conferences/export.csv">Export CSV</a>
+          <button type="button" class="btn-small secondary" onclick="window.location.href='/api/conferences/export.csv'">Export CSV</button>
           <button type="button" class="btn btn-small secondary" id="import-csv-btn">Import CSV</button>
           <input type="file" id="import-csv-file" accept=".csv" style="display:none;">
         </div>
