@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal, showConfirmModal } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal, showConfirmModal, formatEventName } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleBanner } from '../sample_panel.js';
 
@@ -84,7 +84,7 @@ export async function renderEvents(container, { user, navigate }) {
           .join('');
         return `
           <li>
-            <a href="#/events/${event.id}">${esc(event.name)} (${eventType})</a>
+            <a href="#/events/${event.id}">${esc(formatEventName(event))} (${eventType}${event.level ? ` · ${esc(event.level)}` : ''})</a>
             ${(event.category || 'PUBLIC') === 'RESTRICTED' ? '<span class="badge restricted">Restricted (Admin Only)</span>' : ''}
             <span class="badge">${esc(participationMode)}</span>
             <span class="badge">${esc(status)}</span>
