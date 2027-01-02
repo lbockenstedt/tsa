@@ -417,40 +417,40 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     <h2>Create Competition / Interview Event</h2>
     <div class="card">
       <form id="event-create-form">
-        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><span style="display:inline !important;color:var(--danger,#c62828);">*</span> Required field</p>
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><b style="color:var(--danger,#c62828);">*</b> Required field</p>
         <div class="form-grid">
           <div>
-            <label for="event-name" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Event Name <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-name" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Name <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="event-name" required>
           </div>
           <div>
-            <label for="event-location" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Location <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-location" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Location <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="event-location" required>
           </div>
           <div>
-            <label for="event-starts" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Starts <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-starts" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Starts <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="datetime-local" id="event-starts" required>
           </div>
           <div>
-            <label for="event-ends" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Ends <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-ends" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Ends <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="datetime-local" id="event-ends" required>
           </div>
           <div>
-            <label for="event-signups-close" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Signups Close <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-signups-close" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Signups Close <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="datetime-local" id="event-signups-close" required>
           </div>
           <div>
-            <label for="max-team-size" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Max Team Size <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="max-team-size" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Max Team Size <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="number" id="max-team-size" min="1" value="4" required>
           </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">
           <div style="min-width:180px;flex:1;">
-            <label for="parent-conference" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Parent Conference <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="parent-conference" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Parent Conference <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="parent-conference" required>${conferenceOptions}</select>
           </div>
           <div style="min-width:160px;flex:1;">
-            <label for="event-type" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Event Type <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-type" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Type <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="event-type" required>
               <option value="COMPETITION">Competition</option>
               <option value="INTERVIEW">Interview</option>
@@ -458,14 +458,14 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
             </select>
           </div>
           <div style="min-width:180px;flex:1;">
-            <label for="event-category" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Category <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="event-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Category <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="event-category" required>
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
               <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
             </select>
           </div>
           <div style="min-width:160px;flex:1;">
-            <label for="participation-mode" style="display:inline-flex;align-items:center;gap:0.25rem;white-space:nowrap;">Participation Mode <span style="display:inline !important;color:var(--danger,#c62828);">*</span></label>
+            <label for="participation-mode" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Participation Mode <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="participation-mode" required>
               <option value="BOTH">Individual/Team</option>
               <option value="INDIVIDUAL">Individual</option>
