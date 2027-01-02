@@ -557,12 +557,12 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       const q = query.toLowerCase();
       const filteredEvents = sortedEvents.filter(ev => {
         if (locationFilter && String(ev.location || '').trim() !== locationFilter) return false;
+        const evSessions = eventsByEvent[String(ev.id)] || [];
         if (divisionFilter) {
           const evLvl = String(ev.division || ev.level || '').toUpperCase();
-          const hasSessLvl = (ev.events || []).some(s => String(s.level || '').toUpperCase() === divisionFilter);
+          const hasSessLvl = evSessions.some(s => String(s.level || '').toUpperCase() === divisionFilter);
           if (evLvl !== divisionFilter && !hasSessLvl) return false;
         }
-        const evSessions = eventsByEvent[String(ev.id)] || [];
         const conferenceMatches = q && (
           String(ev.name || '').toLowerCase().includes(q) ||
           String(ev.level || '').toLowerCase().includes(q) ||
@@ -572,6 +572,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           String(ev.details || '').toLowerCase().includes(q) ||
           evSessions.some(s =>
             String(s.name || '').toLowerCase().includes(q) ||
+            String(s.level || '').toLowerCase().includes(q) ||
             String(s.location || '').toLowerCase().includes(q) ||
             String(s.eventType || '').toLowerCase().includes(q) ||
             String(s.description || '').toLowerCase().includes(q) ||
