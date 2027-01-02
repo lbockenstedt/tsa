@@ -1179,7 +1179,7 @@ export async function renderAdminOrganizations(container, { user }) {
               <span class="badge">${esc(org.stateName || '')}</span>
             </div>
             <div class="actions-right">
-              <a class="btn btn-small" href="#/admin/organizations/${org.id}">Edit</a>
+              <button type="button" class="btn-small secondary" onclick="window.location.hash='#/admin/organizations/${org.id}'">Edit</button>
               <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
             </div>
           </div>
