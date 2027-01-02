@@ -22,8 +22,8 @@ from tsa.services.notifications import (
 
 SAMPLE_SLOTS: list[dict[str, Any]] = [
     {
-        "eventName": "Kansas State Conference",
-        "sessionName": "Software Development",
+        "conferenceName": "Kansas State Conference",
+        "eventName": "Software Development",
         "startsAt": "2027-04-15T09:00:00Z",
         "endsAt": "2027-04-15T11:30:00Z",
         "room": "Room 204",
@@ -31,8 +31,8 @@ SAMPLE_SLOTS: list[dict[str, Any]] = [
         "stateName": "Kansas",
     },
     {
-        "eventName": "Kansas Regional Showcase",
-        "sessionName": "Cybersecurity",
+        "conferenceName": "Kansas Regional Showcase",
+        "eventName": "Cybersecurity",
         "startsAt": "2027-04-16T13:00:00Z",
         "endsAt": "2027-04-16T15:00:00Z",
         "room": "Room 102",
@@ -63,7 +63,7 @@ def test_judge_signup_template_vars() -> None:
     )
     assert subject == "Confirm Dana Judge (dana@example.org) — Kansas"
     assert "<table" in body
-    for column in ("Event", "Room", "Day", "Time"):
+    for column in ("Conference", "Room", "Day", "Time"):
         assert f"<th>{column}</th>" in body
     assert "Kansas State Conference" in body
     assert "Room 204" in body
@@ -119,8 +119,8 @@ def test_format_readable_dt() -> None:
 def test_schedule_table_escapes_html() -> None:
     out = render_schedule_table_html([
         {
-            "eventName": "<script>alert(1)</script>",
-            "sessionName": "X",
+            "conferenceName": "<script>alert(1)</script>",
+            "eventName": "X",
             "startsAt": "",
             "endsAt": "",
             "room": "R & B <main>",
@@ -134,7 +134,7 @@ def test_schedule_table_escapes_html() -> None:
 
 
 def test_schedule_table_empty() -> None:
-    assert render_schedule_table_html([]) == "<p>(No scheduled sessions)</p>"
+    assert render_schedule_table_html([]) == "<p>(No scheduled events)</p>"
 
 
 # ── HTML body detection & conversion ────────────────────────────────────────
@@ -245,9 +245,9 @@ def _future_iso(days: int, hours: int = 0) -> str:
     return now.isoformat().replace("+00:00", "Z")
 
 
-def _create_event(client: TestClient, state_id: int) -> dict[str, Any]:
+def _create_conference(client: TestClient, state_id: int) -> dict[str, Any]:
     r = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": "Attachment Conference",
@@ -264,11 +264,11 @@ def _create_event(client: TestClient, state_id: int) -> dict[str, Any]:
 def test_email_rule_attachment_doc_ids_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     login_as(client, "admin@tsa.local", "password")
     st_id = client.post("/api/states", json={"name": "Attachment State", "code": "AS"}).json()["id"]
-    ev = _create_event(client, st_id)
+    ev = _create_conference(client, st_id)
 
     pdf = b"%PDF-1.4 attach test"
     r_doc = client.post(
-        f"/api/documents/events/{ev['id']}",
+        f"/api/documents/conferences/{ev['id']}",
         json={
             "kind": "FILE",
             "title": "Judge Rubric",
@@ -281,7 +281,7 @@ def test_email_rule_attachment_doc_ids_api(client: TestClient, monkeypatch: pyte
     doc_id = r_doc.json()["id"]
 
     r_link = client.post(
-        f"/api/documents/events/{ev['id']}",
+        f"/api/documents/conferences/{ev['id']}",
         json={"kind": "LINK", "title": "Portal", "url": "https://example.org/portal"},
     )
     assert r_link.status_code == 201, r_link.text
@@ -296,15 +296,15 @@ def test_email_rule_attachment_doc_ids_api(client: TestClient, monkeypatch: pyte
 
     rule_payload = {
         "name": "Rubric Reminder",
-        "scope": "EVENT",
-        "eventId": ev["id"],
+        "scope": "CONFERENCE",
+        "conferenceId": ev["id"],
         "recipientRoles": ["JUDGE"],
-        "recipientScope": "EVENT_SIGNUPS",
-        "triggerType": "RELATIVE_TO_EVENT",
+        "recipientScope": "CONFERENCE_SIGNUPS",
+        "triggerType": "RELATIVE_TO_CONFERENCE",
         "offsetValue": 1,
         "offsetUnit": "DAYS",
         "offsetDirection": "BEFORE",
-        "referencePoint": "EVENT_START",
+        "referencePoint": "CONFERENCE_START",
         "subject": "Rubric for {{judge_name}}",
         "body": "See attached.\n{{schedule_table}}",
         "attachmentDocIds": [doc_id],

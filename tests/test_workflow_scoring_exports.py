@@ -26,28 +26,28 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     assert r.status_code == 201, f"Create state failed: {r.text}"
     state_id = r.json()["id"]
 
-    # --- Step 3: Create event ---
+    # --- Step 3: Create conference ---
     r = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": state_id,
-            "name": "Kansas State Event",
+            "name": "Kansas State Conference",
             "level": "STATE",
             "location": "Wichita",
             "startsAt": start_iso,
             "endsAt": end_iso,
         },
     )
-    assert r.status_code == 201, f"Create event failed: {r.text}"
-    event_id = r.json()["id"]
+    assert r.status_code == 201, f"Create conference failed: {r.text}"
+    conference_id = r.json()["id"]
 
-    # --- Step 4: Create session with time slots ---
+    # --- Step 4: Create event with time slots ---
     r = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": event_id,
+            "conferenceId": conference_id,
             "name": "Robotics Challenge",
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "TEAM",
             "maxTeamSize": 3,
             "startsAt": start_iso,
@@ -59,10 +59,10 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
             ],
         },
     )
-    assert r.status_code == 201, f"Create session failed: {r.text}"
-    session_data = r.json()
-    session_id = session_data["id"]
-    slots = session_data.get("timeSlots", [])
+    assert r.status_code == 201, f"Create event failed: {r.text}"
+    event_data = r.json()
+    event_id = event_data["id"]
+    slots = event_data.get("timeSlots", [])
     slot1_id = slots[0]["id"]
     slot2_id = slots[1]["id"]
 
@@ -94,16 +94,16 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     # --- Step 6: Captain attempts team signup ---
     login_as(client, "captain@ks.local", "password123")
 
-    # Individual signup on a TEAM session should fail
+    # Individual signup on a TEAM event should fail
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={"isTeam": False, "timeSlotId": slot1_id},
     )
-    assert r.status_code == 400, f"Individual signup on team session should be rejected: {r.text}"
+    assert r.status_code == 400, f"Individual signup on team event should be rejected: {r.text}"
 
     # Team missing teamName should fail
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={
             "isTeam": True,
             "teamMembers": ["Alice", "Bob"],
@@ -115,7 +115,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
 
     # Team with too many members (maxTeamSize=3) should fail
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={
             "isTeam": True,
             "teamName": "Overflow Crew",
@@ -128,7 +128,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
 
     # Valid team signup
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={
             "isTeam": True,
             "teamName": "=Cyber Hawks",
@@ -143,7 +143,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     login_as(client, "volunteer@ks.local", "password123")
 
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={"role": "JUDGE", "timeSlotId": slot1_id},
     )
     assert r.status_code == 201, f"Judge signup failed: {r.text}"
@@ -159,25 +159,25 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     login_as(client, "admin@tsa.local", "password")
 
     # Admin denies the approved judge signup
-    r = client.post(f"/api/sessions/{session_id}/signups/{judge_signup_id}/reject")
+    r = client.post(f"/api/events/{event_id}/signups/{judge_signup_id}/reject")
     assert r.status_code == 204, f"Reject judge signup failed: {r.text}"
 
     # Admin closes signups
-    r = client.patch(f"/api/sessions/{session_id}/close")
+    r = client.patch(f"/api/events/{event_id}/close")
     assert r.status_code == 200, f"Close signups failed: {r.text}"
 
     # Run assignments -> should fail (no approved judge remains)
-    r = client.post(f"/api/sessions/{session_id}/assignments/run")
+    r = client.post(f"/api/events/{event_id}/assignments/run")
     assert r.status_code == 400, f"Assignment run without approved judge should fail: {r.text}"
 
     # Admin re-opens signups
-    r = client.patch(f"/api/sessions/{session_id}", json={"status": "OPEN"})
+    r = client.patch(f"/api/events/{event_id}", json={"status": "OPEN"})
     assert r.status_code == 200, f"Re-open signups failed: {r.text}"
 
     # Volunteer logs in again and signs up
     login_as(client, "volunteer@ks.local", "password123")
     r = client.post(
-        f"/api/sessions/{session_id}/signups",
+        f"/api/events/{event_id}/signups",
         json={"role": "JUDGE", "timeSlotId": slot1_id},
     )
     assert r.status_code == 201, f"Judge re-signup failed: {r.text}"
@@ -185,25 +185,25 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
 
     # Admin logs in, closes signups, runs assignments
     login_as(client, "admin@tsa.local", "password")
-    r = client.patch(f"/api/sessions/{session_id}/close")
+    r = client.patch(f"/api/events/{event_id}/close")
     assert r.status_code == 200, f"Close signups failed: {r.text}"
 
-    r = client.post(f"/api/sessions/{session_id}/assignments/run")
+    r = client.post(f"/api/events/{event_id}/assignments/run")
     assert r.status_code == 200, f"Assignment run failed: {r.text}"
     assign_data = r.json()
     assert assign_data.get("count") == 1, f"Expected 1 assignment, got {assign_data}"
     assert assign_data.get("status") == "ASSIGNED", f"Expected ASSIGNED status, got {assign_data}"
 
-    # Fetch session to get the assignment id
-    r = client.get(f"/api/sessions/{session_id}")
-    assert r.status_code == 200, f"Get session failed: {r.text}"
+    # Fetch event to get the assignment id
+    r = client.get(f"/api/events/{event_id}")
+    assert r.status_code == 200, f"Get event failed: {r.text}"
     assignments = r.json().get("assignments", [])
     assert len(assignments) >= 1, "Expected at least one assignment"
     assignment_id = assignments[0]["id"]
 
     # Reassign to Room B (slot2)
     r = client.patch(
-        f"/api/sessions/{session_id}/assignments/{assignment_id}",
+        f"/api/events/{event_id}/assignments/{assignment_id}",
         json={"timeSlotId": slot2_id},
     )
     assert r.status_code == 200, f"Reassign assignment failed: {r.text}"
@@ -218,7 +218,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     me_data = r.json()
     assert me_data.get("role") == "JUDGE", f"Expected JUDGE role, got {me_data}"
 
-    r = client.get("/api/sessions/me/assignments")
+    r = client.get("/api/events/me/assignments")
     assert r.status_code == 200, f"Judge assignments failed: {r.text}"
     assignments_data = r.json()
     assert len(assignments_data.get("asJudge", [])) == 1, "Expected 1 assignment as judge"
@@ -227,7 +227,7 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     login_as(client, "admin@tsa.local", "password")
 
     # Export signups CSV
-    r = client.get(f"/api/sessions/{session_id}/signups/export.csv")
+    r = client.get(f"/api/events/{event_id}/signups/export.csv")
     assert r.status_code == 200, f"Signups export failed: {r.text}"
     assert "text/csv" in r.headers.get("content-type", ""), (
         f"Expected text/csv for signups export, got {r.headers.get('content-type')}"
@@ -236,15 +236,15 @@ def test_team_signup_pending_judge_auth_and_csv(client: TestClient) -> None:
     assert "'=Cyber Hawks" in csv_text, f"Expected team name in CSV output, got: {csv_text[:500]}"
 
     # Export assignments CSV
-    r = client.get(f"/api/sessions/{session_id}/assignments/export.csv")
+    r = client.get(f"/api/events/{event_id}/assignments/export.csv")
     assert r.status_code == 200, f"Assignments export failed: {r.text}"
     assert "text/csv" in r.headers.get("content-type", ""), (
         f"Expected text/csv for assignments export, got {r.headers.get('content-type')}"
     )
 
     # Verify removed scoring/results endpoints return 404
-    r = client.get(f"/api/sessions/{session_id}/scores")
+    r = client.get(f"/api/events/{event_id}/scores")
     assert r.status_code == 404, f"Scores endpoint should return 404, got {r.status_code}"
 
-    r = client.get(f"/api/sessions/{session_id}/results")
+    r = client.get(f"/api/events/{event_id}/results")
     assert r.status_code == 404, f"Results endpoint should return 404, got {r.status_code}"

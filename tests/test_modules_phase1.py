@@ -12,8 +12,8 @@ def _create_state(client: TestClient, name: str, code: str) -> int:
     return response.json()["id"]
 
 
-def _create_event(client: TestClient, state_id: int, name: str) -> dict:
-    response = client.post("/api/events", json={
+def _create_conference(client: TestClient, state_id: int, name: str) -> dict:
+    response = client.post("/api/conferences", json={
         "stateId": state_id,
         "name": name,
         "startsAt": "2099-06-01T09:00:00Z",
@@ -143,11 +143,11 @@ def test_registration_crud_with_fee_and_invoice(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     client.put("/api/admin/modules", json={"membership": True, "registration": True})
     state_id = _create_state(client, "Texas", "TX")
-    event = _create_event(client, state_id, "Texas State Conference")
+    conference = _create_conference(client, state_id, "Texas State Conference")
 
     # Plain registration: default base fee, no discount.
     created = client.post("/api/registrations", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "name": "Taylor Competitor",
         "email": "taylor@example.local",
     })
@@ -163,7 +163,7 @@ def test_registration_crud_with_fee_and_invoice(client: TestClient):
     # Chapter member registration: 10% discount off the base fee.
     client.post("/api/members", json={"name": "Jordan Member", "email": "jordan@example.local", "stateId": state_id})
     member_reg = client.post("/api/registrations", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "name": "Jordan Member",
         "email": "jordan@example.local",
     })
@@ -175,7 +175,7 @@ def test_registration_crud_with_fee_and_invoice(client: TestClient):
     assert member_fees["chapterMemberDiscount"] is True
 
     # Unknown conference is rejected.
-    missing = client.post("/api/registrations", json={"eventId": 999999, "name": "X", "email": "x@example.local"})
+    missing = client.post("/api/registrations", json={"conferenceId": 999999, "name": "X", "email": "x@example.local"})
     assert missing.status_code == 404
 
     # Admin listing works; deleting works.

@@ -43,9 +43,9 @@ def _create_state_and_users(client: TestClient, name: str, code: str) -> dict:
     }
 
 
-def _create_event_with_session(client: TestClient, state_id: int, start_dt: datetime, end_dt: datetime, name: str = "State Conference") -> tuple[int, int, int]:
+def _create_conference_with_event(client: TestClient, state_id: int, start_dt: datetime, end_dt: datetime, name: str = "State Conference") -> tuple[int, int, int]:
     ev_res = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": name,
@@ -61,9 +61,9 @@ def _create_event_with_session(client: TestClient, state_id: int, start_dt: date
     ev_id = ev_res.json()["id"]
 
     sess_res = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev_id,
+            "conferenceId": ev_id,
             "name": "Robotics Challenge",
             "description": "Build and compete",
             "details": "Bring safety glasses.",
@@ -71,7 +71,7 @@ def _create_event_with_session(client: TestClient, state_id: int, start_dt: date
             "startsAt": start_dt.isoformat().replace("+00:00", "Z"),
             "endsAt": end_dt.isoformat().replace("+00:00", "Z"),
             "signupClosesAt": (start_dt - timedelta(days=1)).isoformat().replace("+00:00", "Z"),
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "BOTH",
             "timeSlots": [
                 {
@@ -94,23 +94,23 @@ def test_email_rules_crud_and_state_rbac(client: TestClient):
     ks = _create_state_and_users(client, "Kansas", "KS")
     mo = _create_state_and_users(client, "Missouri", "MO")
     now = datetime.now(timezone.utc)
-    ks_ev_id, _, _ = _create_event_with_session(client, ks["stateId"], now + timedelta(days=10), now + timedelta(days=10, hours=4), "KS State")
-    mo_ev_id, _, _ = _create_event_with_session(client, mo["stateId"], now + timedelta(days=12), now + timedelta(days=12, hours=4), "MO State")
+    ks_ev_id, _, _ = _create_conference_with_event(client, ks["stateId"], now + timedelta(days=10), now + timedelta(days=10, hours=4), "KS State")
+    mo_ev_id, _, _ = _create_conference_with_event(client, mo["stateId"], now + timedelta(days=12), now + timedelta(days=12, hours=4), "MO State")
 
-    # Super admin creates GLOBAL, STATE, and EVENT rules
+    # Super admin creates GLOBAL, STATE, and CONFERENCE rules
     r_global = client.post(
         "/api/admin/email-rules",
         json={
-            "name": "Global Pre-Event Reminder",
+            "name": "Global Pre-Conference Reminder",
             "scope": "GLOBAL",
             "recipientRoles": ["JUDGE"],
-            "triggerType": "RELATIVE_TO_EVENT",
+            "triggerType": "RELATIVE_TO_CONFERENCE",
             "offsetValue": 3,
             "offsetUnit": "DAYS",
             "offsetDirection": "BEFORE",
-            "referencePoint": "EVENT_START",
-            "subject": "Reminder: {event_name}",
-            "body": "Hello {recipient_name}, {event_name} starts soon!",
+            "referencePoint": "CONFERENCE_START",
+            "subject": "Reminder: {conference_name}",
+            "body": "Hello {recipient_name}, {conference_name} starts soon!",
         },
     )
     assert r_global.status_code == 201
@@ -119,12 +119,12 @@ def test_email_rules_crud_and_state_rbac(client: TestClient):
     r_mo = client.post(
         "/api/admin/email-rules",
         json={
-            "name": "MO Event Rule",
-            "scope": "EVENT",
-            "eventId": mo_ev_id,
+            "name": "MO Conference Rule",
+            "scope": "CONFERENCE",
+            "conferenceId": mo_ev_id,
             "recipientRoles": ["STUDENT"],
             "triggerType": "ON_SIGNUP",
-            "subject": "Welcome to {event_name}",
+            "subject": "Welcome to {conference_name}",
             "body": "Hi {recipient_name}",
         },
     )
@@ -136,10 +136,10 @@ def test_email_rules_crud_and_state_rbac(client: TestClient):
         "/api/admin/email-rules",
         json={
             "name": "Bad Relative",
-            "scope": "EVENT",
-            "eventId": ks_ev_id,
+            "scope": "CONFERENCE",
+            "conferenceId": ks_ev_id,
             "recipientRoles": ["JUDGE"],
-            "triggerType": "RELATIVE_TO_EVENT",
+            "triggerType": "RELATIVE_TO_CONFERENCE",
             "subject": "Hi",
             "body": "Body",
         },
@@ -171,7 +171,7 @@ def test_email_rules_crud_and_state_rbac(client: TestClient):
     ).status_code == 403
     assert client.post(
         "/api/admin/email-rules",
-        json={"name": "Try MO", "scope": "EVENT", "eventId": mo_ev_id, "recipientRoles": ["JUDGE"], "triggerType": "ON_SIGNUP", "subject": "S", "body": "B"},
+        json={"name": "Try MO", "scope": "CONFERENCE", "conferenceId": mo_ev_id, "recipientRoles": ["JUDGE"], "triggerType": "ON_SIGNUP", "subject": "S", "body": "B"},
     ).status_code == 403
     assert client.patch(f"/api/admin/email-rules/{global_id}", json={"enabled": False}).status_code == 403
     assert client.patch(f"/api/admin/email-rules/{mo_rule_id}", json={"enabled": False}).status_code == 403
@@ -188,7 +188,7 @@ def test_email_rules_crud_and_state_rbac(client: TestClient):
     assert client.get("/api/admin/email-rules").status_code == 403
 
 
-def test_relative_before_and_after_event_scheduler_and_dedupe(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_relative_before_and_after_conference_scheduler_and_dedupe(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     sent: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         "tsa.services.email_scheduler.send_mail",
@@ -199,59 +199,59 @@ def test_relative_before_and_after_event_scheduler_and_dedupe(client: TestClient
     ks = _create_state_and_users(client, "Kansas", "KS")
     start_dt = datetime(2027, 5, 20, 14, 0, 0, tzinfo=timezone.utc)
     end_dt = datetime(2027, 5, 20, 18, 0, 0, tzinfo=timezone.utc)
-    ev_id, sess_id, slot_id = _create_event_with_session(client, ks["stateId"], start_dt, end_dt, "KS Spring Expo")
+    ev_id, sess_id, slot_id = _create_conference_with_event(client, ks["stateId"], start_dt, end_dt, "KS Spring Expo")
 
     # Sign up judge1 and student1 (judge2 stays unsigned-up)
     client.post("/api/auth/logout")
     login_as(client, ks["judge1Email"], "password123")
-    assert client.post(f"/api/sessions/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-111-2222"}).status_code == 201
+    assert client.post(f"/api/events/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-111-2222"}).status_code == 201
 
     client.post("/api/auth/logout")
     login_as(client, ks["student1Email"], "password123")
-    assert client.post(f"/api/sessions/{sess_id}/signups", json={"role": "COMPETITOR", "timeSlotId": slot_id}).status_code == 201
+    assert client.post(f"/api/events/{sess_id}/signups", json={"role": "COMPETITOR", "timeSlotId": slot_id}).status_code == 201
 
     login_as(client, ks["adminEmail"], "password123")
-    # Rule 1: 3 days BEFORE event start -> signed-up JUDGE
+    # Rule 1: 3 days BEFORE conference start -> signed-up JUDGE
     r1 = client.post(
         "/api/admin/email-rules",
         json={
             "name": "3-Day Judge Thank You Reminder",
-            "scope": "EVENT",
-            "eventId": ev_id,
+            "scope": "CONFERENCE",
+            "conferenceId": ev_id,
             "recipientRoles": ["JUDGE"],
-            "recipientScope": "EVENT_SIGNUPS",
-            "triggerType": "RELATIVE_TO_EVENT",
+            "recipientScope": "CONFERENCE_SIGNUPS",
+            "triggerType": "RELATIVE_TO_CONFERENCE",
             "offsetValue": 3,
             "offsetUnit": "DAYS",
             "offsetDirection": "BEFORE",
-            "referencePoint": "EVENT_START",
-            "subject": "Thank you reminder: {event_name}",
-            "body": "Hi {recipient_name}, {event_description} | {event_details}",
+            "referencePoint": "CONFERENCE_START",
+            "subject": "Thank you reminder: {conference_name}",
+            "body": "Hi {recipient_name}, {conference_description} | {conference_details}",
         },
     )
     assert r1.status_code == 201
 
-    # Rule 2: 2 hours AFTER event end -> signed-up STUDENT
+    # Rule 2: 2 hours AFTER conference end -> signed-up STUDENT
     r2 = client.post(
         "/api/admin/email-rules",
         json={
-            "name": "Post-Event Student Follow-up",
-            "scope": "EVENT",
-            "eventId": ev_id,
+            "name": "Post-Conference Student Follow-up",
+            "scope": "CONFERENCE",
+            "conferenceId": ev_id,
             "recipientRoles": ["STUDENT"],
-            "recipientScope": "EVENT_SIGNUPS",
-            "triggerType": "RELATIVE_TO_EVENT",
+            "recipientScope": "CONFERENCE_SIGNUPS",
+            "triggerType": "RELATIVE_TO_CONFERENCE",
             "offsetValue": 2,
             "offsetUnit": "HOURS",
             "offsetDirection": "AFTER",
-            "referencePoint": "EVENT_END",
-            "subject": "Thanks for competing in {event_name}",
+            "referencePoint": "CONFERENCE_END",
+            "subject": "Thanks for competing in {conference_name}",
             "body": "Great job {recipient_name}!",
         },
     )
     assert r2.status_code == 201
 
-    # Rule 3: 1 day BEFORE event start (STATE reusable) -> ADMIN
+    # Rule 3: 1 day BEFORE conference start (STATE reusable) -> ADMIN
     r3 = client.post(
         "/api/admin/email-rules",
         json={
@@ -260,13 +260,13 @@ def test_relative_before_and_after_event_scheduler_and_dedupe(client: TestClient
             "stateId": ks["stateId"],
             "recipientRoles": ["ADMIN"],
             "recipientScope": "STATE_USERS",
-            "triggerType": "RELATIVE_TO_EVENT",
+            "triggerType": "RELATIVE_TO_CONFERENCE",
             "offsetValue": 1,
             "offsetUnit": "DAYS",
             "offsetDirection": "BEFORE",
-            "referencePoint": "EVENT_START",
-            "subject": "Admin checklist for {event_name}",
-            "body": "Ready for {event_name}, {recipient_name}",
+            "referencePoint": "CONFERENCE_START",
+            "subject": "Admin checklist for {conference_name}",
+            "body": "Ready for {conference_name}, {recipient_name}",
         },
     )
     assert r3.status_code == 201
@@ -299,7 +299,7 @@ def test_relative_before_and_after_event_scheduler_and_dedupe(client: TestClient
     assert res_1d["sentCount"] == 2
     assert {m[0] for m in sent} == {ks["adminEmail"], "admin@tsa.local"}
 
-    # 2 hours after event end -> Rule 2 fires to student1
+    # 2 hours after conference end -> Rule 2 fires to student1
     sent.clear()
     res_after = process_due_email_rules(store, now=end_dt + timedelta(hours=2, minutes=1))
     assert res_after["sentCount"] == 1
@@ -337,7 +337,7 @@ def test_specific_date_state_users_and_manual_send_now_preview_test(client: Test
     # Preview
     prev = client.post(
         "/api/admin/email-rules/preview",
-        json={"subject": "Hi {recipient_name}", "body": "Event: {event_name} ({event_details})", "stateId": ks["stateId"]},
+        json={"subject": "Hi {recipient_name}", "body": "Conference: {conference_name} ({conference_details})", "stateId": ks["stateId"]},
     )
     assert prev.status_code == 200
     assert "Kansas State Conference" in prev.json()["body"]
@@ -376,7 +376,7 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
     ks = _create_state_and_users(client, "Kansas", "KS")
     start_dt = datetime.now(timezone.utc) + timedelta(days=7)
     end_dt = start_dt + timedelta(hours=3)
-    ev_id, sess_id, slot_id = _create_event_with_session(client, ks["stateId"], start_dt, end_dt, "KS Nationals Prep")
+    ev_id, sess_id, slot_id = _create_conference_with_event(client, ks["stateId"], start_dt, end_dt, "KS Nationals Prep")
 
     # Rule 1: ON_SIGNUP for STUDENT + ADMIN
     assert client.post(
@@ -387,7 +387,7 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
             "stateId": ks["stateId"],
             "recipientRoles": ["STUDENT", "ADMIN"],
             "triggerType": "ON_SIGNUP",
-            "subject": "Signup Notice: {event_name}",
+            "subject": "Signup Notice: {conference_name}",
             "body": "Hi {recipient_name}, {signup_user_name} ({signup_user_email}) signed up as {signup_role}.",
         },
     ).status_code == 201
@@ -397,8 +397,8 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
         "/api/admin/email-rules",
         json={
             "name": "Judge Custom Welcome",
-            "scope": "EVENT",
-            "eventId": ev_id,
+            "scope": "CONFERENCE",
+            "conferenceId": ev_id,
             "recipientRoles": ["JUDGE"],
             "triggerType": "ON_SIGNUP",
             "subject": "Welcome Judge {recipient_name}",
@@ -410,7 +410,7 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
     # Student signup triggers Rule 1 for student1 + admins
     client.post("/api/auth/logout")
     login_as(client, ks["student1Email"], "password123")
-    assert client.post(f"/api/sessions/{sess_id}/signups", json={"role": "COMPETITOR", "timeSlotId": slot_id}).status_code == 201
+    assert client.post(f"/api/events/{sess_id}/signups", json={"role": "COMPETITOR", "timeSlotId": slot_id}).status_code == 201
 
     recipients_after_student = {m[0] for m in sent_rules}
     assert recipients_after_student == {ks["student1Email"], ks["adminEmail"], "admin@tsa.local"}
@@ -421,8 +421,8 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
     client.post("/api/auth/logout")
     login_as(client, ks["judge1Email"], "password123")
     batch = client.post(
-        "/api/sessions/judge-signups/batch",
-        json={"items": [{"sessionId": sess_id, "timeSlotId": slot_id}], "phone": "555-333-4444"},
+        "/api/events/judge-signups/batch",
+        json={"items": [{"eventId": sess_id, "timeSlotId": slot_id}], "phone": "555-333-4444"},
     )
     assert batch.status_code == 201
     assert any(m[0] == ks["judge1Email"] and "Welcome Judge" in m[1] for m in sent_rules)
@@ -432,22 +432,22 @@ def test_on_signup_rules_for_judge_student_and_admin(client: TestClient, monkeyp
     assert any(d["triggerType"] == "ON_SIGNUP" for d in deliveries)
 
 
-def test_cleanup_on_event_and_state_delete(client: TestClient):
+def test_cleanup_on_conference_and_state_delete(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks = _create_state_and_users(client, "Kansas", "KS")
     now = datetime.now(timezone.utc)
-    ev_id, _, _ = _create_event_with_session(client, ks["stateId"], now + timedelta(days=5), now + timedelta(days=5, hours=2), "Temp Event")
+    ev_id, _, _ = _create_conference_with_event(client, ks["stateId"], now + timedelta(days=5), now + timedelta(days=5, hours=2), "Temp Conference")
 
     ev_rule = client.post(
         "/api/admin/email-rules",
-        json={"name": "Event Rule", "scope": "EVENT", "eventId": ev_id, "recipientRoles": ["JUDGE"], "triggerType": "ON_SIGNUP", "subject": "S", "body": "B"},
+        json={"name": "Conference Rule", "scope": "CONFERENCE", "conferenceId": ev_id, "recipientRoles": ["JUDGE"], "triggerType": "ON_SIGNUP", "subject": "S", "body": "B"},
     ).json()
     st_rule = client.post(
         "/api/admin/email-rules",
         json={"name": "State Rule", "scope": "STATE", "stateId": ks["stateId"], "recipientRoles": ["ADMIN"], "triggerType": "ON_SIGNUP", "subject": "S", "body": "B"},
     ).json()
 
-    assert client.delete(f"/api/events/{ev_id}").status_code == 204
+    assert client.delete(f"/api/conferences/{ev_id}").status_code == 204
     rules_after_ev = client.get("/api/admin/email-rules").json()["rules"]
     assert all(r["id"] != ev_rule["id"] for r in rules_after_ev)
     assert any(r["id"] == st_rule["id"] for r in rules_after_ev)
@@ -467,7 +467,7 @@ def test_unified_judge_signup_rule_sync_pause_and_delivery_log(client: TestClien
     login_as(client, "admin@tsa.local", "password")
     ks = _create_state_and_users(client, "Kansas", "KS")
     start_dt = datetime.now(timezone.utc) + timedelta(days=6)
-    ev_id, sess_id, slot_id = _create_event_with_session(client, ks["stateId"], start_dt, start_dt + timedelta(hours=3), "KS Unified Conf")
+    ev_id, sess_id, slot_id = _create_conference_with_event(client, ks["stateId"], start_dt, start_dt + timedelta(hours=3), "KS Unified Conf")
 
     # Built-in Global Judge Signup Confirmation appears automatically and cannot be deleted
     super_rules = client.get("/api/admin/email-rules").json()["rules"]
@@ -493,7 +493,7 @@ def test_unified_judge_signup_rule_sync_pause_and_delivery_log(client: TestClien
 
     upd = client.patch(
         f"/api/admin/email-rules/{ks_rule_id}",
-        json={"subject": "Unified KS Welcome: {event_name}", "body": "Unified Body {judge_name} for {event_name}"},
+        json={"subject": "Unified KS Welcome: {conference_name}", "body": "Unified Body {judge_name} for {conference_name}"},
     )
     assert upd.status_code == 200
 
@@ -501,7 +501,7 @@ def test_unified_judge_signup_rule_sync_pause_and_delivery_log(client: TestClien
     sent.clear()
     client.post("/api/auth/logout")
     login_as(client, ks["judge1Email"], "password123")
-    assert client.post(f"/api/sessions/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-8888"}).status_code == 201
+    assert client.post(f"/api/events/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-8888"}).status_code == 201
     assert len(sent) == 1
     assert sent[0][1] == "Unified KS Welcome: KS Unified Conf"
     assert "Unified Body KS Judge One" in sent[0][2]
@@ -516,7 +516,7 @@ def test_unified_judge_signup_rule_sync_pause_and_delivery_log(client: TestClien
     sent.clear()
     client.post("/api/auth/logout")
     login_as(client, ks["judge2Email"], "password123")
-    res_j2 = client.post(f"/api/sessions/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-9999"})
+    res_j2 = client.post(f"/api/events/{sess_id}/signups", json={"role": "JUDGE", "timeSlotId": slot_id, "phone": "555-777-9999"})
     assert res_j2.status_code == 201
     assert len(sent) == 0
 

@@ -26,14 +26,14 @@ async def list_states(request: Request, user: dict = Depends(require_auth)):
     if is_super_admin(user) or user.get("stateId") is None:
         states = store.list_states()
         for s in states:
-            s["eventCount"] = len(store.list_events(state_id=s["id"]))
+            s["conferenceCount"] = len(store.list_conferences(state_id=s["id"]))
         return states
     else:
         state_id = user.get("stateId")
         if state_id:
             state = store.get_state(state_id)
             if state:
-                state["eventCount"] = len(store.list_events(state_id=state_id))
+                state["conferenceCount"] = len(store.list_conferences(state_id=state_id))
                 return [state]
         return []
 

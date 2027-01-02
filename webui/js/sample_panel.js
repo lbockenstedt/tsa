@@ -36,7 +36,7 @@ export async function mountSampleDataCard(hostEl, { onChange } = {}) {
     btnPurgeSample.textContent = 'Purge Sample Data';
     btnPurgeSample.disabled = !status.loaded;
     btnPurgeSample.addEventListener('click', async () => {
-        if (confirm('Purge all sample data? Any real states, events, sessions, or users you created will be kept.')) {
+        if (confirm('Purge all sample data? Any real states, conferences, events, or users you created will be kept.')) {
             await apiPost('/admin/sample-data/purge');
             mountSampleDataCard(hostEl, { onChange });
             if (onChange) onChange();
@@ -48,7 +48,7 @@ export async function mountSampleDataCard(hostEl, { onChange } = {}) {
 
     const statusText = document.createElement('p');
     if (status.loaded) {
-        statusText.textContent = `Sample data loaded: ${status.counts.states} states, ${status.counts.events} events, ${status.counts.sessions} sessions, ${status.counts.users} users`;
+        statusText.textContent = `Sample data loaded: ${status.counts.states} states, ${status.counts.conferences} conferences, ${status.counts.events} events, ${status.counts.users} users`;
     } else {
         statusText.textContent = 'No sample data currently loaded';
     }
@@ -101,7 +101,7 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
 
     if (!status.loaded) {
         const msg = document.createElement('p');
-        msg.textContent = 'Want to preview TSA with Kansas & Missouri events, competitions, interviews, and judge slots?';
+        msg.textContent = 'Want to preview TSA with Kansas & Missouri conferences, competitions, interviews, and judge slots?';
         banner.appendChild(msg);
 
         const actions = document.createElement('div');
@@ -119,7 +119,7 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
         banner.appendChild(actions);
     } else {
         const msg = document.createElement('p');
-        msg.textContent = `Sample data is currently loaded (${status.counts.states} states, ${status.counts.events} events, ${status.counts.sessions} sessions).`;
+        msg.textContent = `Sample data is currently loaded (${status.counts.states} states, ${status.counts.conferences} conferences, ${status.counts.events} events).`;
         banner.appendChild(msg);
 
         const actions = document.createElement('div');
@@ -131,7 +131,7 @@ export async function mountSampleBanner(hostEl, { user, onChange } = {}) {
         btnQuickPurgeSample.className = 'secondary';
         btnQuickPurgeSample.textContent = 'Purge Sample Data';
         btnQuickPurgeSample.addEventListener('click', async () => {
-            if (confirm('Purge all sample data? Any real states, events, sessions, or users you created will be kept.')) {
+            if (confirm('Purge all sample data? Any real states, conferences, events, or users you created will be kept.')) {
                 await apiPost('/admin/sample-data/purge');
                 if (onChange) onChange();
             }

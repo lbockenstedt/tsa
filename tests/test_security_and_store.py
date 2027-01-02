@@ -16,8 +16,8 @@ def login_as(client, email, password="password"):
 def test_login_required_for_everything(client: TestClient) -> None:
     endpoints = [
         "/api/states",
+        "/api/conferences",
         "/api/events",
-        "/api/sessions",
         "/api/admin/users",
         "/api/admin/vault",
         "/api/admin/update/status",
@@ -45,28 +45,28 @@ def test_no_preseeded_states_and_fernet_pii_encryption_on_disk(
     assert response.status_code == 201
     state_id = response.json()["id"]
 
-    event_data = {
+    conference_data = {
         "stateId": state_id,
-        "name": "Kansas State Event",
+        "name": "Kansas State Conference",
         "level": "STATE",
         "startsAt": "2099-04-10T08:00:00Z",
         "endsAt": "2099-04-11T17:00:00Z"
     }
-    response = client.post("/api/events", json=event_data)
+    response = client.post("/api/conferences", json=conference_data)
     assert response.status_code == 201
-    event_id = response.json()["id"]
+    conference_id = response.json()["id"]
 
-    session_data = {
-        "eventId": event_id,
+    event_data = {
+        "conferenceId": conference_id,
         "name": "Robotics",
-        "sessionType": "COMPETITION",
+        "eventType": "COMPETITION",
         "participationMode": "BOTH",
         "startsAt": "2099-04-10T09:00:00Z",
         "endsAt": "2099-04-10T12:00:00Z",
         "signupClosesAt": "2099-04-09T23:59:00Z",
         "timeSlots": [{"startsAt": "2099-04-10T09:00:00Z", "endsAt": "2099-04-10T10:00:00Z", "capacity": 4, "room": "Room 101"}],
     }
-    response = client.post("/api/sessions", json=session_data)
+    response = client.post("/api/events", json=event_data)
     assert response.status_code == 201
 
     data_dir = tmp_path / "data"
@@ -266,8 +266,8 @@ def test_sample_data_load_and_selective_purge(client: TestClient, tmp_path: Path
     sample_data = response.json()
     assert sample_data["loaded"]
     assert sample_data["counts"]["states"] == 2
-    assert sample_data["counts"]["events"] == 4
-    assert sample_data["counts"]["sessions"] == 6
+    assert sample_data["counts"]["conferences"] == 4
+    assert sample_data["counts"]["events"] == 6
     assert sample_data["counts"]["users"] == 9
 
     response = client.post("/api/admin/sample-data/load")
@@ -283,10 +283,10 @@ def test_sample_data_load_and_selective_purge(client: TestClient, tmp_path: Path
     assert any(state["name"] == "Kansas" for state in states)
     assert any(state["name"] == "Missouri" for state in states)
 
-    response = client.get("/api/sessions?q=Graphics+Design&onlyOpenJudgeSlots=true")
+    response = client.get("/api/events?q=Graphics+Design&onlyOpenJudgeSlots=true")
     assert response.status_code == 200
-    sessions = response.json()
-    assert any(session["name"] == "Graphics Design" for session in sessions)
+    events = response.json()
+    assert any(event["name"] == "Graphics Design" for event in events)
 
     data_dir = tmp_path / "data"
     for root, _, files in os.walk(data_dir):
@@ -308,11 +308,11 @@ def test_sample_data_load_and_selective_purge(client: TestClient, tmp_path: Path
     assert len(states) == 1
     assert states[0]["name"] == "Nebraska"
 
-    response = client.get("/api/events")
+    response = client.get("/api/conferences")
     assert response.status_code == 200
     assert response.json() == []
 
-    response = client.get("/api/sessions")
+    response = client.get("/api/events")
     assert response.status_code == 200
     assert response.json() == []
 

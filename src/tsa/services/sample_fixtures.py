@@ -2,7 +2,7 @@ from __future__ import annotations
 
 SAMPLE_STATES = [{"name": "Kansas", "code": "KS"}, {"name": "Missouri", "code": "MO"}]
 
-SAMPLE_EVENTS = [
+SAMPLE_CONFERENCES = [
     {
         "stateCode": "KS",
         "name": "Kansas State Conference",
@@ -118,13 +118,13 @@ SAMPLE_USERS = [
 
 SAMPLE_LOGINS = [{"email": u["email"], "password": "password", "role": u["label"]} for u in SAMPLE_USERS]
 
-SAMPLE_SESSIONS = [
+SAMPLE_EVENTS = [
     {
-        "eventName": "Kansas State Conference",
+        "conferenceName": "Kansas State Conference",
         "name": "Graphics Design",
         "description": "Design and create graphics.",
         "location": "Lab 204",
-        "sessionType": "COMPETITION",
+        "eventType": "COMPETITION",
         "participationMode": "BOTH",
         "maxTeamSize": 3,
         "startsAt": "2099-04-10T09:00:00Z",
@@ -170,11 +170,11 @@ SAMPLE_SESSIONS = [
         ]
     },
     {
-        "eventName": "Kansas State Conference",
+        "conferenceName": "Kansas State Conference",
         "name": "Robotics Challenge",
         "description": "Build and program robots.",
         "location": "Arena A",
-        "sessionType": "COMPETITION",
+        "eventType": "COMPETITION",
         "participationMode": "TEAM",
         "maxTeamSize": 4,
         "startsAt": "2099-04-10T10:00:00Z",
@@ -220,11 +220,11 @@ SAMPLE_SESSIONS = [
         ]
     },
     {
-        "eventName": "Kansas State Conference",
+        "conferenceName": "Kansas State Conference",
         "name": "Leadership Interviews",
         "description": "One-on-one leadership interviews.",
         "location": "Interview Room",
-        "sessionType": "INTERVIEW",
+        "eventType": "INTERVIEW",
         "participationMode": "BOTH",
         "maxTeamSize": 4,
         "startsAt": "2099-04-10T09:30:00Z",
@@ -274,11 +274,11 @@ SAMPLE_SESSIONS = [
         ]
     },
     {
-        "eventName": "Kansas Regional Qualifier",
+        "conferenceName": "Kansas Regional Qualifier",
         "name": "Webmaster Showcase",
         "description": "Showcase web development projects.",
         "location": "Media Lab",
-        "sessionType": "COMPETITION",
+        "eventType": "COMPETITION",
         "participationMode": "TEAM",
         "maxTeamSize": 4,
         "startsAt": "2099-03-16T09:00:00Z",
@@ -296,11 +296,11 @@ SAMPLE_SESSIONS = [
         "signups": []
     },
     {
-        "eventName": "Missouri State Conference",
+        "conferenceName": "Missouri State Conference",
         "name": "Engineering Design",
         "description": "Design and build engineering projects.",
         "location": "Design Studio",
-        "sessionType": "COMPETITION",
+        "eventType": "COMPETITION",
         "participationMode": "BOTH",
         "maxTeamSize": 4,
         "startsAt": "2099-04-06T09:00:00Z",
@@ -329,11 +329,11 @@ SAMPLE_SESSIONS = [
         ]
     },
     {
-        "eventName": "Missouri Regional Qualifier",
+        "conferenceName": "Missouri Regional Qualifier",
         "name": "Chapter Interviews",
         "description": "One-on-one chapter interviews.",
         "location": "Interview Room",
-        "sessionType": "INTERVIEW",
+        "eventType": "INTERVIEW",
         "participationMode": "BOTH",
         "maxTeamSize": 4,
         "startsAt": "2099-03-21T09:00:00Z",

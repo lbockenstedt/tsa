@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from tsa.config import get_settings, Settings
 
-SESSION_COOKIE = "tsa_session"
+EVENT_COOKIE = "tsa_event"
 
 
 def hash_password(password: str) -> str:
@@ -45,12 +45,12 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def sign_session(payload: dict, secret: Optional[str] = None, ttl_seconds: Optional[int] = None) -> str:
+def sign_event(payload: dict, secret: Optional[str] = None, ttl_seconds: Optional[int] = None) -> str:
     settings = get_settings()
     if secret is None:
-        secret = settings.session_secret
+        secret = settings.event_secret
     if ttl_seconds is None:
-        ttl_seconds = settings.session_ttl_seconds
+        ttl_seconds = settings.event_ttl_seconds
     payload = {**payload, "exp": int(time.time()) + ttl_seconds}
     b64_payload = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).rstrip(b"=").decode("ascii")
     b64_sig = base64.urlsafe_b64encode(
@@ -59,10 +59,10 @@ def sign_session(payload: dict, secret: Optional[str] = None, ttl_seconds: Optio
     return f"{b64_payload}.{b64_sig}"
 
 
-def verify_session(token: str, secret: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def verify_event(token: str, secret: Optional[str] = None) -> Optional[Dict[str, Any]]:
     settings = get_settings()
     if secret is None:
-        secret = settings.session_secret
+        secret = settings.event_secret
     try:
         b64_payload, b64_sig = token.split(".", 1)
         pad_p = b64_payload + "=" * (-len(b64_payload) % 4)
@@ -80,7 +80,7 @@ def verify_session(token: str, secret: Optional[str] = None) -> Optional[Dict[st
     return None
 
 
-def set_session_cookie(response: Response, user: dict) -> str:
+def set_event_cookie(response: Response, user: dict) -> str:
     settings = get_settings()
     payload = {
         "sub": user["id"],
@@ -92,14 +92,14 @@ def set_session_cookie(response: Response, user: dict) -> str:
         "organizationId": user.get("organizationId"),
         "organizationName": user.get("organizationName")
     }
-    token = sign_session(payload)
+    token = sign_event(payload)
     response.set_cookie(
-        SESSION_COOKIE,
+        EVENT_COOKIE,
         token,
         httponly=True,
         samesite="lax",
         secure=settings.cookie_secure,
-        max_age=settings.session_ttl_seconds,
+        max_age=settings.event_ttl_seconds,
         path="/"
     )
     return token
@@ -107,9 +107,9 @@ def set_session_cookie(response: Response, user: dict) -> str:
 
 async def get_current_user(request: Request) -> Optional[Dict[str, Any]]:
     settings = get_settings()
-    token = request.cookies.get(SESSION_COOKIE)
+    token = request.cookies.get(EVENT_COOKIE)
     if token:
-        return verify_session(token, settings.session_secret)
+        return verify_event(token, settings.event_secret)
     return None
 
 

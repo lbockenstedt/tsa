@@ -20,10 +20,10 @@ class JsonStore:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "users").mkdir(exist_ok=True)
         (self.data_dir / "states").mkdir(exist_ok=True)
+        (self.data_dir / "conferences").mkdir(exist_ok=True)
         (self.data_dir / "events").mkdir(exist_ok=True)
-        (self.data_dir / "sessions").mkdir(exist_ok=True)
+        (self.data_dir / "documents" / "conferences").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "documents" / "events").mkdir(parents=True, exist_ok=True)
-        (self.data_dir / "documents" / "sessions").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "documents" / "blobs").mkdir(parents=True, exist_ok=True)
         self.lock_file = self.data_dir / ".store.lock"
         self.lock_file.touch(exist_ok=True)
@@ -59,7 +59,7 @@ class JsonStore:
     def next_id(self, kind: str) -> int:
         with self.transaction():
             counters_path = self.data_dir / "counters.json"
-            counters = self._read_json(counters_path, {"state": 0, "event": 0, "session": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0, "chapter": 0, "member": 0, "registration": 0, "rubric": 0, "submission": 0})
+            counters = self._read_json(counters_path, {"state": 0, "conference": 0, "event": 0, "slot": 0, "user": 0, "signup": 0, "assignment": 0, "score": 0, "result": 0, "organization": 0, "document": 0, "chapter": 0, "member": 0, "registration": 0, "rubric": 0, "submission": 0})
             counters[kind] = counters.get(kind, 0) + 1
             self._write_json(counters_path, counters)
             return counters[kind]
@@ -114,78 +114,78 @@ class JsonStore:
         state_file = self.data_dir / f"states/state_{state_id}.json"
         if not state_file.exists():
             return False
-        event_dir = self.data_dir / f"events/state_{state_id}"
-        if event_dir.exists():
-            for ef in event_dir.glob("event_*.json"):
+        conference_dir = self.data_dir / f"conferences/state_{state_id}"
+        if conference_dir.exists():
+            for ef in conference_dir.glob("conference_*.json"):
                 try:
                     eid = int(ef.stem.split("_", 1)[1])
-                    self._remove_doc_list_and_blobs(self._event_docs_path(eid))
+                    self._remove_doc_list_and_blobs(self._conference_docs_path(eid))
                 except (IndexError, ValueError):
                     pass
-        sessions_state_dir = self.data_dir / f"sessions/state_{state_id}"
-        if sessions_state_dir.exists():
-            for sf in sessions_state_dir.glob("event_*/session_*.json"):
+        events_state_dir = self.data_dir / f"events/state_{state_id}"
+        if events_state_dir.exists():
+            for sf in events_state_dir.glob("conference_*/event_*.json"):
                 try:
                     sid = int(sf.stem.split("_", 1)[1])
-                    self._remove_doc_list_and_blobs(self._session_docs_path(sid))
+                    self._remove_doc_list_and_blobs(self._event_docs_path(sid))
                 except (IndexError, ValueError):
                     pass
         self.delete_state_email_template(state_id)
         self.delete_state_email_rules(state_id)
         state_file.unlink()
-        shutil.rmtree(event_dir, ignore_errors=True)
-        shutil.rmtree(sessions_state_dir, ignore_errors=True)
+        shutil.rmtree(conference_dir, ignore_errors=True)
+        shutil.rmtree(events_state_dir, ignore_errors=True)
         (self.data_dir / f"users/state_{state_id}.json").unlink(missing_ok=True)
         return True
 
-    def list_events(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
-        events = []
+    def list_conferences(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        conferences = []
         if state_id is not None:
-            event_dir = self.data_dir / f"events/state_{state_id}"
-            if event_dir.exists():
-                for event_file in event_dir.glob("event_*.json"):
-                    event = self._read_json(event_file)
-                    events.append(event)
+            conference_dir = self.data_dir / f"conferences/state_{state_id}"
+            if conference_dir.exists():
+                for conference_file in conference_dir.glob("conference_*.json"):
+                    conference = self._read_json(conference_file)
+                    conferences.append(conference)
         else:
-            for event_dir in (self.data_dir / "events").glob("state_*"):
-                for event_file in event_dir.glob("event_*.json"):
-                    event = self._read_json(event_file)
-                    events.append(event)
-        return sorted(events, key=lambda e: e["startsAt"])
+            for conference_dir in (self.data_dir / "conferences").glob("state_*"):
+                for conference_file in conference_dir.glob("conference_*.json"):
+                    conference = self._read_json(conference_file)
+                    conferences.append(conference)
+        return sorted(conferences, key=lambda e: e["startsAt"])
 
-    def get_event(self, event_id: int) -> Optional[Dict[str, Any]]:
-        for event_dir in (self.data_dir / "events").glob("state_*"):
-            event_file = event_dir / f"event_{event_id}.json"
-            if event_file.exists():
-                return self._read_json(event_file)
+    def get_conference(self, conference_id: int) -> Optional[Dict[str, Any]]:
+        for conference_dir in (self.data_dir / "conferences").glob("state_*"):
+            conference_file = conference_dir / f"conference_{conference_id}.json"
+            if conference_file.exists():
+                return self._read_json(conference_file)
         return None
 
-    def save_event(self, event: Dict[str, Any]) -> Dict[str, Any]:
-        event_id = event.get("id")
-        state_id = event.get("stateId")
-        if not event_id or not state_id:
-            raise ValueError("Event must have 'id' and 'stateId'")
-        event_file = self.data_dir / f"events/state_{state_id}/event_{event_id}.json"
-        event_file.parent.mkdir(parents=True, exist_ok=True)
-        self._write_json(event_file, event)
-        return event
+    def save_conference(self, conference: Dict[str, Any]) -> Dict[str, Any]:
+        conference_id = conference.get("id")
+        state_id = conference.get("stateId")
+        if not conference_id or not state_id:
+            raise ValueError("Conference must have 'id' and 'stateId'")
+        conference_file = self.data_dir / f"conferences/state_{state_id}/conference_{conference_id}.json"
+        conference_file.parent.mkdir(parents=True, exist_ok=True)
+        self._write_json(conference_file, conference)
+        return conference
 
-    def delete_event(self, event_id: int) -> bool:
-        for event_dir in (self.data_dir / "events").glob("state_*"):
-            event_file = event_dir / f"event_{event_id}.json"
-            if event_file.exists():
-                sessions_event_dir = self.data_dir / "sessions" / event_dir.name / f"event_{event_id}"
-                if sessions_event_dir.exists():
-                    for sf in sessions_event_dir.glob("session_*.json"):
+    def delete_conference(self, conference_id: int) -> bool:
+        for conference_dir in (self.data_dir / "conferences").glob("state_*"):
+            conference_file = conference_dir / f"conference_{conference_id}.json"
+            if conference_file.exists():
+                events_conference_dir = self.data_dir / "events" / conference_dir.name / f"conference_{conference_id}"
+                if events_conference_dir.exists():
+                    for sf in events_conference_dir.glob("event_*.json"):
                         try:
                             sid = int(sf.stem.split("_", 1)[1])
-                            self._remove_doc_list_and_blobs(self._session_docs_path(sid))
+                            self._remove_doc_list_and_blobs(self._event_docs_path(sid))
                         except (IndexError, ValueError):
                             pass
-                self._remove_doc_list_and_blobs(self._event_docs_path(event_id))
-                self.delete_event_email_rules(event_id)
-                event_file.unlink()
-                shutil.rmtree(sessions_event_dir, ignore_errors=True)
+                self._remove_doc_list_and_blobs(self._conference_docs_path(conference_id))
+                self.delete_conference_email_rules(conference_id)
+                conference_file.unlink()
+                shutil.rmtree(events_conference_dir, ignore_errors=True)
                 return True
         return False
 
@@ -228,45 +228,45 @@ class JsonStore:
         self._write_json(self.data_dir / "organizations.json", new_orgs)
         return True
 
-    def list_sessions(self, state_id: Optional[int] = None, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
-        sessions = []
-        if state_id is not None and event_id is not None:
-            session_dir = self.data_dir / f"sessions/state_{state_id}/event_{event_id}"
-            if session_dir.exists():
-                for session_file in session_dir.glob("session_*.json"):
-                    session = self._read_json(session_file)
-                    sessions.append(session)
+    def list_events(self, state_id: Optional[int] = None, conference_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        events = []
+        if state_id is not None and conference_id is not None:
+            event_dir = self.data_dir / f"events/state_{state_id}/conference_{conference_id}"
+            if event_dir.exists():
+                for event_file in event_dir.glob("event_*.json"):
+                    event = self._read_json(event_file)
+                    events.append(event)
         else:
-            for session_dir in (self.data_dir / "sessions").glob("state_*/event_*"):
-                for session_file in session_dir.glob("session_*.json"):
-                    session = self._read_json(session_file)
-                    sessions.append(session)
-        return sorted(sessions, key=lambda s: s["startsAt"])
+            for event_dir in (self.data_dir / "events").glob("state_*/conference_*"):
+                for event_file in event_dir.glob("event_*.json"):
+                    event = self._read_json(event_file)
+                    events.append(event)
+        return sorted(events, key=lambda s: s["startsAt"])
 
-    def get_session(self, session_id: int) -> Optional[Dict[str, Any]]:
-        for session_dir in (self.data_dir / "sessions").glob("state_*/event_*"):
-            session_file = session_dir / f"session_{session_id}.json"
-            if session_file.exists():
-                return self._read_json(session_file)
+    def get_event(self, event_id: int) -> Optional[Dict[str, Any]]:
+        for event_dir in (self.data_dir / "events").glob("state_*/conference_*"):
+            event_file = event_dir / f"event_{event_id}.json"
+            if event_file.exists():
+                return self._read_json(event_file)
         return None
 
-    def save_session(self, session: Dict[str, Any]) -> Dict[str, Any]:
-        session_id = session.get("id")
-        state_id = session.get("stateId")
-        event_id = session.get("eventId")
-        if not session_id or not state_id or not event_id:
-            raise ValueError("Session must have 'id', 'stateId', and 'eventId'")
-        session_file = self.data_dir / f"sessions/state_{state_id}/event_{event_id}/session_{session_id}.json"
-        session_file.parent.mkdir(parents=True, exist_ok=True)
-        self._write_json(session_file, session)
-        return session
+    def save_event(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        event_id = event.get("id")
+        state_id = event.get("stateId")
+        conference_id = event.get("conferenceId")
+        if not event_id or not state_id or not conference_id:
+            raise ValueError("Event must have 'id', 'stateId', and 'conferenceId'")
+        event_file = self.data_dir / f"events/state_{state_id}/conference_{conference_id}/event_{event_id}.json"
+        event_file.parent.mkdir(parents=True, exist_ok=True)
+        self._write_json(event_file, event)
+        return event
 
-    def delete_session(self, session_id: int) -> bool:
-        for session_dir in (self.data_dir / "sessions").glob("state_*/event_*"):
-            session_file = session_dir / f"session_{session_id}.json"
-            if session_file.exists():
-                self._remove_doc_list_and_blobs(self._session_docs_path(session_id))
-                session_file.unlink()
+    def delete_event(self, event_id: int) -> bool:
+        for event_dir in (self.data_dir / "events").glob("state_*/conference_*"):
+            event_file = event_dir / f"event_{event_id}.json"
+            if event_file.exists():
+                self._remove_doc_list_and_blobs(self._event_docs_path(event_id))
+                event_file.unlink()
                 return True
         return False
 
@@ -338,12 +338,12 @@ class JsonStore:
                 if deleted:
                     break
             if deleted:
-                for session in self.list_sessions():
-                    signups = session.get("signups") or []
+                for event in self.list_events():
+                    signups = event.get("signups") or []
                     filtered = [s for s in signups if s.get("userId") != user_id]
                     if len(filtered) != len(signups):
-                        session["signups"] = filtered
-                        self.save_session(session)
+                        event["signups"] = filtered
+                        self.save_event(event)
             return deleted
 
     def get_admin_emails(self, state_id: Optional[int] = None) -> List[str]:
@@ -794,9 +794,9 @@ class JsonStore:
                     "enabled": True,
                     "scope": "GLOBAL",
                     "stateId": None,
-                    "eventId": None,
+                    "conferenceId": None,
                     "recipientRoles": ["JUDGE"],
-                    "recipientScope": "EVENT_SIGNUPS",
+                    "recipientScope": "CONFERENCE_SIGNUPS",
                     "triggerType": "ON_SIGNUP",
                     "offsetValue": None,
                     "offsetUnit": None,
@@ -821,19 +821,19 @@ class JsonStore:
                 ),
                 (
                     "judge_removed",
-                    "Judge Removed from Event",
+                    "Judge Removed from Conference",
                     "ON_JUDGE_REMOVED",
                     ["JUDGE"],
-                    "Removed from {{session_name}} ({{event_name}})",
-                    "Hello {{name}},\n\nAn administrator has removed you as a judge from {{session_name}} ({{event_name}}).\nIf you have questions, please contact your conference administrator.\n",
+                    "Removed from {{event_name}} ({{conference_name}})",
+                    "Hello {{name}},\n\nAn administrator has removed you as a judge from {{event_name}} ({{conference_name}}).\nIf you have questions, please contact your conference administrator.\n",
                 ),
                 (
                     "user_unregistered",
-                    "User Unregistered from Event",
+                    "User Unregistered from Conference",
                     "ON_UNREGISTER",
                     ["JUDGE", "COMPETITOR"],
-                    "Unregistered from {{session_name}} ({{event_name}})",
-                    "Hello {{name}},\n\nYou have been unregistered from {{session_name}} ({{event_name}}).\nIf this was a mistake, you can sign up again at {{base_url}}.\n",
+                    "Unregistered from {{event_name}} ({{conference_name}})",
+                    "Hello {{name}},\n\nYou have been unregistered from {{event_name}} ({{conference_name}}).\nIf this was a mistake, you can sign up again at {{base_url}}.\n",
                 ),
             ]:
                 if not any(r.get("systemKey") == sk for r in rules):
@@ -844,9 +844,9 @@ class JsonStore:
                         "enabled": True,
                         "scope": "GLOBAL",
                         "stateId": None,
-                        "eventId": None,
+                        "conferenceId": None,
                         "recipientRoles": rroles,
-                        "recipientScope": "EVENT_SIGNUPS",
+                        "recipientScope": "CONFERENCE_SIGNUPS",
                         "triggerType": rtrig,
                         "offsetValue": None,
                         "offsetUnit": None,
@@ -875,9 +875,9 @@ class JsonStore:
                     "enabled": True,
                     "scope": "STATE",
                     "stateId": st_id_int,
-                    "eventId": None,
+                    "conferenceId": None,
                     "recipientRoles": ["JUDGE"],
-                    "recipientScope": "EVENT_SIGNUPS",
+                    "recipientScope": "CONFERENCE_SIGNUPS",
                     "triggerType": "ON_SIGNUP",
                     "offsetValue": None,
                     "offsetUnit": None,
@@ -964,9 +964,9 @@ class JsonStore:
                 "enabled": True,
                 "scope": "STATE",
                 "stateId": state_id,
-                "eventId": None,
+                "conferenceId": None,
                 "recipientRoles": ["JUDGE"],
-                "recipientScope": "EVENT_SIGNUPS",
+                "recipientScope": "CONFERENCE_SIGNUPS",
                 "triggerType": "ON_SIGNUP",
                 "offsetValue": None,
                 "offsetUnit": None,
@@ -1000,22 +1000,22 @@ class JsonStore:
                     existed = True
             return existed
 
-    # ── Scheduled & Event Email Rules / Deliveries ────────────────────────
+    # ── Scheduled & Conference Email Rules / Deliveries ────────────────────────
 
     def list_email_rules(
         self,
         state_id: Optional[int] = None,
-        event_id: Optional[int] = None,
+        conference_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """Return persisted email automation rules, optionally filtered by stateId/eventId."""
+        """Return persisted email automation rules, optionally filtered by stateId/conferenceId."""
         self.ensure_default_judge_signup_rule()
         rules = self._read_json(self.data_dir / "email_rules.json", [])
         if not isinstance(rules, list):
             return []
         if state_id is not None:
             rules = [r for r in rules if r.get("stateId") == state_id]
-        if event_id is not None:
-            rules = [r for r in rules if r.get("eventId") == event_id]
+        if conference_id is not None:
+            rules = [r for r in rules if r.get("conferenceId") == conference_id]
         return sorted(rules, key=lambda r: int(r.get("id") or 0))
 
     def get_email_rule(self, rule_id: int) -> Optional[Dict[str, Any]]:
@@ -1069,7 +1069,7 @@ class JsonStore:
             return True
 
     def delete_state_email_rules(self, state_id: int) -> int:
-        """Remove all STATE/EVENT email rules belonging to a deleted state."""
+        """Remove all STATE/CONFERENCE email rules belonging to a deleted state."""
         with self.transaction():
             rules = self._read_json(self.data_dir / "email_rules.json", [])
             if not isinstance(rules, list):
@@ -1080,13 +1080,13 @@ class JsonStore:
                 self._write_json(self.data_dir / "email_rules.json", filtered)
             return removed
 
-    def delete_event_email_rules(self, event_id: int) -> int:
-        """Remove all EVENT-scoped email rules belonging to a deleted event."""
+    def delete_conference_email_rules(self, conference_id: int) -> int:
+        """Remove all CONFERENCE-scoped email rules belonging to a deleted conference."""
         with self.transaction():
             rules = self._read_json(self.data_dir / "email_rules.json", [])
             if not isinstance(rules, list):
                 return 0
-            filtered = [r for r in rules if not (r.get("scope") == "EVENT" and r.get("eventId") == event_id)]
+            filtered = [r for r in rules if not (r.get("scope") == "CONFERENCE" and r.get("conferenceId") == conference_id)]
             removed = len(rules) - len(filtered)
             if removed:
                 self._write_json(self.data_dir / "email_rules.json", filtered)
@@ -1131,13 +1131,13 @@ class JsonStore:
             self._write_json(self.data_dir / "email_deliveries.json", items)
             return record
 
-    # ── Event & Session Document Repository ───────────────────────────────
+    # ── Conference & Event Document Repository ───────────────────────────────
+
+    def _conference_docs_path(self, conference_id: int) -> Path:
+        return self.data_dir / f"documents/conferences/conference_{conference_id}.json"
 
     def _event_docs_path(self, event_id: int) -> Path:
         return self.data_dir / f"documents/events/event_{event_id}.json"
-
-    def _session_docs_path(self, session_id: int) -> Path:
-        return self.data_dir / f"documents/sessions/session_{session_id}.json"
 
     def _doc_blob_path(self, doc_id: int) -> Path:
         return self.data_dir / f"documents/blobs/doc_{doc_id}.enc"
@@ -1163,34 +1163,34 @@ class JsonStore:
                 self._doc_blob_path(int(doc_id)).unlink(missing_ok=True)
         meta_path.unlink(missing_ok=True)
 
+    def list_conference_documents(self, conference_id: int) -> List[Dict[str, Any]]:
+        """List metadata entries for documents attached to a conference/conference."""
+        docs = self._read_json(self._conference_docs_path(conference_id), [])
+        return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
+
     def list_event_documents(self, event_id: int) -> List[Dict[str, Any]]:
-        """List metadata entries for documents attached to a conference/event."""
+        """List metadata entries for documents attached to an individual conference/event."""
         docs = self._read_json(self._event_docs_path(event_id), [])
         return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
 
-    def list_session_documents(self, session_id: int) -> List[Dict[str, Any]]:
-        """List metadata entries for documents attached to an individual event/session."""
-        docs = self._read_json(self._session_docs_path(session_id), [])
-        return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
-
     def list_all_documents(self) -> List[Dict[str, Any]]:
-        """List metadata entries for every document across event and session repositories."""
+        """List metadata entries for every document across conference and event repositories."""
         docs: List[Dict[str, Any]] = []
-        for folder in ("documents/events", "documents/sessions"):
+        for folder in ("documents/conferences", "documents/events"):
             for meta_file in (self.data_dir / folder).glob("*.json"):
                 docs.extend(self._read_json(meta_file, []))
         return sorted(docs, key=lambda d: d.get("createdAt", ""), reverse=True)
 
     def list_documents_by_repo(self, repo: str) -> List[Dict[str, Any]]:
-        """List metadata entries tagged for one document repository (e.g. 'SEARCH_EVENTS').
+        """List metadata entries tagged for one document repository (e.g. 'SEARCH_CONFERENCES').
 
         Legacy records without a repo tag default to 'GENERAL'.
         """
         return [d for d in self.list_all_documents() if (d.get("repo") or "GENERAL") == repo]
 
     def get_document(self, doc_id: int) -> Optional[Dict[str, Any]]:
-        """Locate a document metadata entry by ID across event and session repositories."""
-        for folder in ("documents/events", "documents/sessions"):
+        """Locate a document metadata entry by ID across conference and event repositories."""
+        for folder in ("documents/conferences", "documents/events"):
             for meta_file in (self.data_dir / folder).glob("*.json"):
                 docs = self._read_json(meta_file, [])
                 for d in docs:
@@ -1209,14 +1209,14 @@ class JsonStore:
             if raw_bytes is not None:
                 self._write_encrypted_blob(self._doc_blob_path(doc_id), raw_bytes)
             scope = doc.get("scope")
-            if scope == "EVENT":
+            if scope == "CONFERENCE":
+                meta_path = self._conference_docs_path(int(doc["conferenceId"]))
+            elif scope == "EVENT":
                 meta_path = self._event_docs_path(int(doc["eventId"]))
-            elif scope == "SESSION":
-                meta_path = self._session_docs_path(int(doc["sessionId"]))
             elif scope == "GLOBAL":
                 meta_path = self.data_dir / "documents" / "global.json"
             else:
-                raise ValueError("Document scope must be 'EVENT', 'SESSION', or 'GLOBAL'")
+                raise ValueError("Document scope must be 'CONFERENCE', 'EVENT', or 'GLOBAL'")
             meta_path.parent.mkdir(parents=True, exist_ok=True)
             docs = self._read_json(meta_path, [])
             docs = [d for d in docs if d.get("id") != doc_id]
@@ -1235,7 +1235,7 @@ class JsonStore:
     def delete_document(self, doc_id: int) -> bool:
         """Delete a document metadata entry and any associated encrypted file blob."""
         with self.transaction():
-            for folder in ("documents/events", "documents/sessions"):
+            for folder in ("documents/conferences", "documents/events"):
                 for meta_file in (self.data_dir / folder).glob("*.json"):
                     docs = self._read_json(meta_file, [])
                     new_docs = [d for d in docs if d.get("id") != doc_id]
@@ -1279,10 +1279,10 @@ class JsonStore:
             self._write_json(self.data_dir / "modules_config.json", payload)
             return payload
 
-    # ── Event Portal & Timed Document Release Config ───────────────────────
+    # ── Conference Portal & Timed Document Release Config ───────────────────────
 
     def _default_portal_config(self) -> Dict[str, Any]:
-        """Public event portal gates protected documents behind a release time and password."""
+        """Public conference portal gates protected documents behind a release time and password."""
         return {
             "releaseAt": "",
             "accessPasswordHash": "",
@@ -1473,12 +1473,12 @@ class JsonStore:
 
     # ── Digital Scoring: rubrics / submissions / scores (Phase 2 feature module) ──
 
-    def list_rubrics(self, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    def list_rubrics(self, conference_id: Optional[int] = None) -> List[Dict[str, Any]]:
         rubrics = self._read_json(self.data_dir / "rubrics.json", [])
         if not isinstance(rubrics, list):
             return []
-        if event_id is not None:
-            rubrics = [r for r in rubrics if r.get("eventId") == event_id]
+        if conference_id is not None:
+            rubrics = [r for r in rubrics if r.get("conferenceId") == conference_id]
         return sorted(rubrics, key=lambda r: int(r.get("id") or 0))
 
     def get_rubric(self, rubric_id: int) -> Optional[Dict[str, Any]]:
@@ -1514,14 +1514,14 @@ class JsonStore:
 
     def list_submissions(
         self,
-        event_id: Optional[int] = None,
+        conference_id: Optional[int] = None,
         competitor_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         submissions = self._read_json(self.data_dir / "submissions.json", [])
         if not isinstance(submissions, list):
             return []
-        if event_id is not None:
-            submissions = [s for s in submissions if s.get("eventId") == event_id]
+        if conference_id is not None:
+            submissions = [s for s in submissions if s.get("conferenceId") == conference_id]
         if competitor_id is not None:
             submissions = [s for s in submissions if s.get("competitorId") == competitor_id]
         return sorted(submissions, key=lambda s: int(s.get("id") or 0))
@@ -1560,7 +1560,7 @@ class JsonStore:
 
     def list_scores(
         self,
-        event_id: Optional[int] = None,
+        conference_id: Optional[int] = None,
         rubric_id: Optional[int] = None,
         judge_user_id: Optional[int] = None,
         competitor_id: Optional[int] = None,
@@ -1574,9 +1574,9 @@ class JsonStore:
             scores = [s for s in scores if s.get("judgeUserId") == judge_user_id]
         if competitor_id is not None:
             scores = [s for s in scores if s.get("competitorId") == competitor_id]
-        if event_id is not None:
-            rubric_event = {r.get("id"): r.get("eventId") for r in self.list_rubrics()}
-            scores = [s for s in scores if rubric_event.get(s.get("rubricId")) == event_id]
+        if conference_id is not None:
+            rubric_conference = {r.get("id"): r.get("conferenceId") for r in self.list_rubrics()}
+            scores = [s for s in scores if rubric_conference.get(s.get("rubricId")) == conference_id]
         return sorted(scores, key=lambda s: int(s.get("id") or 0))
 
     def get_score(self, score_id: int) -> Optional[Dict[str, Any]]:

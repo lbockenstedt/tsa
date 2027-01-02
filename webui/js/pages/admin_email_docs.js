@@ -101,7 +101,7 @@ export function renderAddDocFormHtml(formKey, heading = 'Add Document or Link') 
         <div style="min-width:0;">
           <label>Visibility</label>
           <select name="visibility" style="width:100%;box-sizing:border-box;">
-            ${String(formKey).startsWith('session') ? '' : '<option value="PUBLIC">Public (Anyone)</option>'}
+            ${String(formKey).startsWith('event') ? '' : '<option value="PUBLIC">Public (Anyone)</option>'}
             <option value="JUDGE_SIGNED_UP">Private (Signed-up Judges Only)</option>
             <option value="COMPETITOR_SIGNED_UP">Private (Signed-up Competitors Only)</option>
           </select>
@@ -218,7 +218,7 @@ export function renderDocAttachmentPickerHtml(docs, selectedIds = []) {
   }
   const selected = new Set((selectedIds || []).map(String));
   return `<details style="border:1px solid #cbd5e1;border-radius:6px;padding:0.4rem 0.65rem;background:#fff;"><summary style="cursor:pointer;font-weight:600;">Select Document Attachments (${docs.length} available, ${selected.size} selected)</summary><div class="doc-attachment-picker" style="max-height:220px;overflow-y:auto;margin-top:0.5rem;">` + docs.map(doc => {
-    const labelParts = [doc.title || doc.fileName || ('Document #' + doc.id), doc.eventName || ''].filter(Boolean);
+    const labelParts = [doc.title || doc.fileName || ('Document #' + doc.id), doc.conferenceName || ''].filter(Boolean);
     return `
       <label class="doc-attachment-option">
         <input type="checkbox" name="ruleAttachmentDoc" value="${esc(String(doc.id))}" ${selected.has(String(doc.id)) ? 'checked' : ''}>
@@ -649,79 +649,79 @@ export async function renderAdminDocuments(container, { user, initialEventId = '
     return;
   }
 
-  container.innerHTML = '<p>Loading event document repositories…</p>';
-  const [events, sessions] = await Promise.all([
+  container.innerHTML = '<p>Loading conference document repositories…</p>';
+  const [conferences, events] = await Promise.all([
+    apiGet('/conferences'),
     apiGet('/events'),
-    apiGet('/sessions'),
   ]);
 
-  if (!events.length) {
+  if (!conferences.length) {
     container.innerHTML = `
-      <h2>Event Document Repository</h2>
-      <div class="card"><p>No events exist yet. Create an event first before uploading judge documents.</p></div>
+      <h2>Conference Document Repository</h2>
+      <div class="card"><p>No conferences exist yet. Create an conference first before uploading judge documents.</p></div>
     `;
     return;
   }
 
-  let selectedEventId = initialEventId && events.some(e => String(e.id) === String(initialEventId))
+  let selectedEventId = initialEventId && conferences.some(e => String(e.id) === String(initialEventId))
     ? String(initialEventId)
-    : String(events[0].id);
+    : String(conferences[0].id);
 
   async function renderSelectedEvent() {
-    const ev = events.find(e => String(e.id) === selectedEventId) || events[0];
-    const evSessions = sessions.filter(s => String(s.eventId) === String(ev.id));
+    const ev = conferences.find(e => String(e.id) === selectedEventId) || conferences[0];
+    const evSessions = events.filter(s => String(s.conferenceId) === String(ev.id));
 
     const [evRepo, ...sessRepos] = await Promise.all([
-      apiGet(`/documents/events/${ev.id}`),
-      ...evSessions.map(s => apiGet(`/documents/sessions/${s.id}`)),
+      apiGet(`/documents/conferences/${ev.id}`),
+      ...evSessions.map(s => apiGet(`/documents/events/${s.id}`)),
     ]);
 
     container.innerHTML = `
       <div class="section-header-row">
         <div>
-          <h2>Event Document Repository</h2>
-          <p class="subtle" style="margin:0;">Documents added here are encrypted at rest. Public documents are visible to anyone; Private documents are visible only to logged-in judges signed up for the corresponding event.</p>
+          <h2>Conference Document Repository</h2>
+          <p class="subtle" style="margin:0;">Documents added here are encrypted at rest. Public documents are visible to anyone; Private documents are visible only to logged-in judges signed up for the corresponding conference.</p>
         </div>
       </div>
       <div class="card form-grid" style="gap:0.75rem;">
         <div style="min-width:0;">
-          <label for="doc-event-select">Conference / Event</label>
-          <select id="doc-event-select" style="width:100%;box-sizing:border-box;">
-            ${events.map(e => `<option value="${e.id}" ${String(e.id) === String(ev.id) ? 'selected' : ''}>${esc(e.name)} (${esc(e.level)} · ${esc(e.stateName || '')})</option>`).join('')}
+          <label for="doc-conference-select">Conference / Conference</label>
+          <select id="doc-conference-select" style="width:100%;box-sizing:border-box;">
+            ${conferences.map(e => `<option value="${e.id}" ${String(e.id) === String(ev.id) ? 'selected' : ''}>${esc(e.name)} (${esc(e.level)} · ${esc(e.stateName || '')})</option>`).join('')}
           </select>
         </div>
       </div>
 
       <div class="card doc-repo-card">
         <h3>Conference-Level Documents — ${esc(ev.name)}</h3>
-        <p class="muted">Public documents are available to anyone; Private documents to any logged-in judge signed up for at least one session in this conference.</p>
+        <p class="muted">Public documents are available to anyone; Private documents to any logged-in judge signed up for at least one event in this conference.</p>
         ${renderDocItemsHtml(evRepo.documents, { canDelete: true, emptyText: 'No conference-level documents yet.' })}
-        ${renderAddDocFormHtml('event-' + ev.id, 'Add Conference Document or Link')}
+        ${renderAddDocFormHtml('conference-' + ev.id, 'Add Conference Document or Link')}
       </div>
 
-      <h3>Individual Event (Session) Documents</h3>
-      ${evSessions.length === 0 ? '<div class="card"><p class="muted">No individual event sessions in this conference yet.</p></div>' : ''}
+      <h3>Individual Conference (Event) Documents</h3>
+      ${evSessions.length === 0 ? '<div class="card"><p class="muted">No individual conference events in this conference yet.</p></div>' : ''}
       ${evSessions.map((sess, idx) => {
         const repo = sessRepos[idx];
         return `
           <div class="card doc-repo-card">
-            <h4>${esc(sess.name)} <span class="badge">${esc(sess.sessionType)}</span></h4>
+            <h4>${esc(sess.name)} <span class="badge">${esc(sess.eventType)}</span></h4>
             <p class="muted">Public documents are available to anyone; Private documents only to logged-in judges signed up specifically for ${esc(sess.name)}.</p>
-            ${renderDocItemsHtml(repo.sessionDocuments, { canDelete: true, emptyText: 'No documents for this individual event yet.' })}
-            ${renderAddDocFormHtml('session-' + sess.id, 'Add Document or Link to ' + sess.name)}
+            ${renderDocItemsHtml(repo.eventDocuments, { canDelete: true, emptyText: 'No documents for this individual conference yet.' })}
+            ${renderAddDocFormHtml('event-' + sess.id, 'Add Document or Link to ' + sess.name)}
           </div>
         `;
       }).join('')}
     `;
 
-    container.querySelector('#doc-event-select').addEventListener('change', (e) => {
+    container.querySelector('#doc-conference-select').addEventListener('change', (e) => {
       selectedEventId = e.target.value;
       renderSelectedEvent();
     });
 
-    wireAddDocForm(container, 'event-' + ev.id, `/documents/events/${ev.id}`, renderSelectedEvent);
+    wireAddDocForm(container, 'conference-' + ev.id, `/documents/conferences/${ev.id}`, renderSelectedEvent);
     for (const sess of evSessions) {
-      wireAddDocForm(container, 'session-' + sess.id, `/documents/sessions/${sess.id}`, renderSelectedEvent);
+      wireAddDocForm(container, 'event-' + sess.id, `/documents/events/${sess.id}`, renderSelectedEvent);
     }
 
     container.querySelectorAll('[data-delete-doc]').forEach(btn => {

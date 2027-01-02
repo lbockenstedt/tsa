@@ -30,8 +30,8 @@ class Settings:
     host: str
     data_dir: str
     state_dir: str
-    session_secret: str
-    session_ttl_seconds: int
+    event_secret: str
+    event_ttl_seconds: int
     cookie_secure: bool
     smtp_host: str
     smtp_port: int
@@ -51,8 +51,8 @@ def get_settings() -> Settings:
         host=_env("HOST", "0.0.0.0"),
         data_dir=_env("DATA_DIR", "./data"),
         state_dir=_env("TSA_STATE_DIR", _env("STATE_DIR", "/var/lib/tsa/state")),
-        session_secret=_env("SESSION_SECRET", _env("JWT_SECRET", "dev-insecure-session-secret-change-me")),
-        session_ttl_seconds=int(_env("SESSION_TTL_DAYS", "7")) * 86400,
+        event_secret=_env("EVENT_SECRET", _env("JWT_SECRET", "dev-insecure-event-secret-change-me")),
+        event_ttl_seconds=int(_env("EVENT_TTL_DAYS", "7")) * 86400,
         cookie_secure=_env("COOKIE_SECURE", "false").lower() == "true",
         smtp_host=_env("SMTP_HOST", ""),
         smtp_port=int(_env("SMTP_PORT", "587")),
@@ -64,7 +64,7 @@ def get_settings() -> Settings:
         fernet_key_ref=_env("TSA_FERNET_KEY", ""),
         bootstrap_admin_password=_env("TSA_ADMIN_PASSWORD", "password")
     )
-    for attr in ['session_secret', 'smtp_pass', 'bootstrap_admin_password']:
+    for attr in ['event_secret', 'smtp_pass', 'bootstrap_admin_password']:
         value = getattr(settings, attr)
         if value.startswith("kv:"):
             resolved_value = vault.resolve_ref(value)

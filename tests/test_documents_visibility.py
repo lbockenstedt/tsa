@@ -17,15 +17,15 @@ def _future_window(days: int = 7) -> tuple[str, str, str]:
     return start_iso, end_iso, closes_iso
 
 
-def _setup_event_with_docs(client: TestClient) -> dict[str, Any]:
-    """Create KS state, one event + session, a judge, a competitor, and one
-    PUBLIC plus one JUDGE_SIGNED_UP file document on the event."""
+def _setup_conference_with_docs(client: TestClient) -> dict[str, Any]:
+    """Create KS state, one conference + event, a judge, a competitor, and one
+    PUBLIC plus one JUDGE_SIGNED_UP file document on the conference."""
     start_iso, end_iso, closes_iso = _future_window()
     login_as(client, "admin@tsa.local", "password")
 
     ks_id = client.post("/api/states", json={"name": "Kansas", "code": "KS"}).json()["id"]
     ev = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": ks_id,
             "name": "Kansas State Conference",
@@ -36,15 +36,15 @@ def _setup_event_with_docs(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     sess = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev["id"],
+            "conferenceId": ev["id"],
             "name": "Software Development",
             "location": "Room 101",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "TEAM",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Room 101", "judgeCapacity": 3}
@@ -65,7 +65,7 @@ def _setup_event_with_docs(client: TestClient) -> dict[str, Any]:
     # Default visibility is PUBLIC (no visibility field sent)
     pub_bytes = b"PUBLIC JUDGE HANDBOOK CONTENT"
     r_pub = client.post(
-        f"/api/documents/events/{ev['id']}",
+        f"/api/documents/conferences/{ev['id']}",
         json={
             "kind": "FILE",
             "title": "Public Handbook",
@@ -80,7 +80,7 @@ def _setup_event_with_docs(client: TestClient) -> dict[str, Any]:
     # Explicitly private document
     priv_bytes = b"PRIVATE ANSWER KEY CONTENT"
     r_priv = client.post(
-        f"/api/documents/events/{ev['id']}",
+        f"/api/documents/conferences/{ev['id']}",
         json={
             "kind": "FILE",
             "title": "Private Answer Key",
@@ -105,7 +105,7 @@ def _setup_event_with_docs(client: TestClient) -> dict[str, Any]:
 
 
 def test_public_endpoint_lists_only_public_docs_without_auth(client: TestClient) -> None:
-    env = _setup_event_with_docs(client)
+    env = _setup_conference_with_docs(client)
     client.post("/api/auth/logout")
 
     r = client.get("/api/documents/public")
@@ -113,7 +113,7 @@ def test_public_endpoint_lists_only_public_docs_without_auth(client: TestClient)
     docs = r.json()["documents"]
     assert {d["title"] for d in docs} == {"Public Handbook"}
     assert all(d["visibility"] == "PUBLIC" for d in docs)
-    assert docs[0]["eventName"] == env["ev"]["name"]
+    assert docs[0]["conferenceName"] == env["ev"]["name"]
     assert docs[0]["downloadPath"] == f"/api/documents/{env['pub_id']}/download"
 
     # The authenticated listing endpoint still requires authentication
@@ -121,7 +121,7 @@ def test_public_endpoint_lists_only_public_docs_without_auth(client: TestClient)
 
 
 def test_private_doc_hidden_from_unauthenticated_and_non_signed_up(client: TestClient) -> None:
-    env = _setup_event_with_docs(client)
+    env = _setup_conference_with_docs(client)
 
     # Unauthenticated: PUBLIC doc downloads fine, PRIVATE doc is 403
     client.post("/api/auth/logout")
@@ -148,12 +148,12 @@ def test_private_doc_hidden_from_unauthenticated_and_non_signed_up(client: TestC
 
 
 def test_private_doc_visible_to_signed_up_judge_and_admin(client: TestClient) -> None:
-    env = _setup_event_with_docs(client)
+    env = _setup_conference_with_docs(client)
 
-    # Judge signs up as JUDGE for the session inside the event
+    # Judge signs up as JUDGE for the event inside the conference
     login_as(client, "judge1@ks.local", "password123")
     r_su = client.post(
-        f"/api/sessions/{env['sess']['id']}/signups",
+        f"/api/events/{env['sess']['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": env["sess"]["timeSlots"][0]["id"], "phone": "555-444-1234"},
     )
     assert r_su.status_code == 201, r_su.text
@@ -171,12 +171,12 @@ def test_private_doc_visible_to_signed_up_judge_and_admin(client: TestClient) ->
     assert {"Public Handbook", "Private Answer Key"} <= set(titles)
     assert client.get(f"/api/documents/{env['priv_id']}/download").status_code == 200
 
-    # Session-scoped private documents follow the same rules
+    # Event-scoped private documents follow the same rules
     r_sess = client.post(
-        f"/api/documents/sessions/{env['sess']['id']}",
+        f"/api/documents/events/{env['sess']['id']}",
         json={
             "kind": "LINK",
-            "title": "Session Private Link",
+            "title": "Event Private Link",
             "visibility": "JUDGE_SIGNED_UP",
             "url": "https://example.org/private",
         },
@@ -184,8 +184,8 @@ def test_private_doc_visible_to_signed_up_judge_and_admin(client: TestClient) ->
     assert r_sess.status_code == 201
     sess_titles = [
         d["title"]
-        for d in client.get(f"/api/documents/sessions/{env['sess']['id']}").json()["sessionDocuments"]
+        for d in client.get(f"/api/documents/events/{env['sess']['id']}").json()["eventDocuments"]
     ]
-    assert "Session Private Link" in sess_titles
+    assert "Event Private Link" in sess_titles
     pub_titles = [d["title"] for d in client.get("/api/documents/public").json()["documents"]]
-    assert "Session Private Link" not in pub_titles
+    assert "Event Private Link" not in pub_titles

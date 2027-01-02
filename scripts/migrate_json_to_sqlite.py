@@ -27,20 +27,20 @@ def migrate(data_dir: Path) -> None:
             u["stateId"] = None
         sq.save_user(u)
 
-    events = js.list_events()
-    valid_event_ids = set()
-    for e in events:
+    conferences = js.list_conferences()
+    valid_conference_ids = set()
+    for e in conferences:
         if int(e["stateId"]) not in valid_state_ids:
-            print(f"SKIP orphan event {e['id']} ({e.get('name')}) stateId={e['stateId']}")
+            print(f"SKIP orphan conference {e['id']} ({e.get('name')}) stateId={e['stateId']}")
             continue
-        sq.save_event(e)
-        valid_event_ids.add(int(e["id"]))
+        sq.save_conference(e)
+        valid_conference_ids.add(int(e["id"]))
 
-    for sess in js.list_sessions():
-        if int(sess["eventId"]) not in valid_event_ids or int(sess["stateId"]) not in valid_state_ids:
-            print(f"SKIP orphan session {sess['id']} ({sess.get('name')})")
+    for sess in js.list_events():
+        if int(sess["conferenceId"]) not in valid_conference_ids or int(sess["stateId"]) not in valid_state_ids:
+            print(f"SKIP orphan event {sess['id']} ({sess.get('name')})")
             continue
-        sq.save_session(sess)
+        sq.save_event(sess)
 
     for org in js.list_organizations():
         if int(org["stateId"]) not in valid_state_ids:
@@ -50,7 +50,7 @@ def migrate(data_dir: Path) -> None:
 
     # Sync id_counters to MAX(id)
     conn = sq._conn()
-    for tbl in ("states", "users", "events", "sessions", "organizations"):
+    for tbl in ("states", "users", "conferences", "events", "organizations"):
         row = conn.execute(f"SELECT COALESCE(MAX(id), 0) AS m FROM {tbl}").fetchone()
         conn.execute(
             "INSERT INTO id_counters(kind, val) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET val = MAX(val, excluded.val)",

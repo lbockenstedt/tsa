@@ -13,8 +13,8 @@ def _utc_now() -> datetime.datetime:
 
 
 def _portal_setup(client: TestClient) -> dict:
-    """Create a state, one PUBLIC event with one session, and one protected
-    (JUDGE_SIGNED_UP) file document on the event."""
+    """Create a state, one PUBLIC conference with one event, and one protected
+    (JUDGE_SIGNED_UP) file document on the conference."""
     login_as(client, "admin@tsa.local", "password")
 
     now = _utc_now()
@@ -24,7 +24,7 @@ def _portal_setup(client: TestClient) -> dict:
 
     ks_id = client.post("/api/states", json={"name": "Kansas", "code": "KS"}).json()["id"]
     ev = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": ks_id,
             "name": "Kansas State Conference",
@@ -35,15 +35,15 @@ def _portal_setup(client: TestClient) -> dict:
         },
     ).json()
     sess = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev["id"],
+            "conferenceId": ev["id"],
             "name": "Software Development",
             "location": "Room 101",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "TEAM",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Room 101", "judgeCapacity": 3}
@@ -52,7 +52,7 @@ def _portal_setup(client: TestClient) -> dict:
     ).json()
 
     priv = client.post(
-        f"/api/documents/events/{ev['id']}",
+        f"/api/documents/conferences/{ev['id']}",
         json={
             "kind": "FILE",
             "title": "Private Answer Key",
@@ -96,7 +96,7 @@ def test_portal_config_admin_only_and_roundtrip(client: TestClient) -> None:
     assert r_get.json()["hasPassword"] is True
 
 
-def test_portal_overview_is_public_and_lists_events_with_sessions(client: TestClient) -> None:
+def test_portal_overview_is_public_and_lists_conferences_with_events(client: TestClient) -> None:
     env = _portal_setup(client)
 
     # No release configured yet: overview is public and the gate is open
@@ -107,11 +107,11 @@ def test_portal_overview_is_public_and_lists_events_with_sessions(client: TestCl
     assert overview["releaseAt"] == ""
     assert overview["isTimeReached"] is True
 
-    names = [e["name"] for e in overview["events"]]
+    names = [e["name"] for e in overview["conferences"]]
     assert env["ev"]["name"] in names
-    event_entry = next(e for e in overview["events"] if e["id"] == env["ev"]["id"])
-    assert [s["name"] for s in event_entry["sessions"]] == [env["sess"]["name"]]
-    assert event_entry["sessions"][0]["startsAt"] == env["sess"]["startsAt"]
+    conference_entry = next(e for e in overview["conferences"] if e["id"] == env["ev"]["id"])
+    assert [s["name"] for s in conference_entry["events"]] == [env["sess"]["name"]]
+    assert conference_entry["events"][0]["startsAt"] == env["sess"]["startsAt"]
 
     # With a future release time configured, the gate reports not reached
     login_as(client, "admin@tsa.local", "password")
@@ -178,5 +178,5 @@ def test_unlock_returns_protected_documents_with_valid_password(client: TestClie
     assert "Private Answer Key" in titles
     entry = next(d for d in docs if d["title"] == "Private Answer Key")
     assert entry["visibility"] == "JUDGE_SIGNED_UP"
-    assert entry["eventName"] == env["ev"]["name"]
+    assert entry["conferenceName"] == env["ev"]["name"]
     assert entry["downloadPath"] == f"/api/documents/{env['priv']['id']}/download"

@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS states (
     data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS events (
+CREATE TABLE IF NOT EXISTS conferences (
     id INTEGER PRIMARY KEY,
     state_id INTEGER NOT NULL REFERENCES states(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -28,9 +28,9 @@ CREATE TABLE IF NOT EXISTS events (
     data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
-    event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    conference_id INTEGER NOT NULL REFERENCES conferences(id) ON DELETE CASCADE,
     state_id INTEGER NOT NULL REFERENCES states(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'PUBLIC',
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS documents (
     id INTEGER PRIMARY KEY,
+    conference_id INTEGER REFERENCES conferences(id) ON DELETE CASCADE,
     event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
-    session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
     repo TEXT NOT NULL DEFAULT '',
     data TEXT NOT NULL
 );
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE TABLE IF NOT EXISTS email_rules (
     id INTEGER PRIMARY KEY,
     state_id INTEGER REFERENCES states(id) ON DELETE CASCADE,
-    event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
+    conference_id INTEGER REFERENCES conferences(id) ON DELETE CASCADE,
     data TEXT NOT NULL
 );
 
@@ -95,13 +95,13 @@ CREATE TABLE IF NOT EXISTS registrations (
 
 CREATE TABLE IF NOT EXISTS rubrics (
     id INTEGER PRIMARY KEY,
-    event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
+    conference_id INTEGER REFERENCES conferences(id) ON DELETE CASCADE,
     data TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS submissions (
     id INTEGER PRIMARY KEY,
-    event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
+    conference_id INTEGER REFERENCES conferences(id) ON DELETE CASCADE,
     data TEXT NOT NULL
 );
 
@@ -179,12 +179,48 @@ class SqliteStore(JsonStore):
         conn.commit()
         return cur.rowcount > 0
 
-    # --- Events (Conferences) ---
-    def list_events(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    # --- Conferences (Conferences) ---
+    def list_conferences(self, state_id: Optional[int] = None) -> List[Dict[str, Any]]:
         if state_id is not None:
-            rows = self._conn().execute("SELECT data FROM events WHERE state_id = ? ORDER BY id", (int(state_id),)).fetchall()
+            rows = self._conn().execute("SELECT data FROM conferences WHERE state_id = ? ORDER BY id", (int(state_id),)).fetchall()
         else:
-            rows = self._conn().execute("SELECT data FROM events ORDER BY id").fetchall()
+            rows = self._conn().execute("SELECT data FROM conferences ORDER BY id").fetchall()
+        return [json.loads(r["data"]) for r in rows]
+
+    def get_conference(self, conference_id: int) -> Optional[Dict[str, Any]]:
+        row = self._conn().execute("SELECT data FROM conferences WHERE id = ?", (int(conference_id),)).fetchone()
+        return json.loads(row["data"]) if row else None
+
+    def save_conference(self, conference: Dict[str, Any]) -> Dict[str, Any]:
+        e = dict(conference)
+        if not e.get("id"):
+            e["id"] = self.next_id("conferences")
+        conn = self._conn()
+        conn.execute(
+            "INSERT INTO conferences(id, state_id, name, category, data) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET state_id=excluded.state_id, name=excluded.name, category=excluded.category, data=excluded.data",
+            (int(e["id"]), int(e["stateId"]), e.get("name", ""), e.get("category", "PUBLIC"), json.dumps(e)),
+        )
+        conn.commit()
+        return e
+
+    def delete_conference(self, conference_id: int) -> bool:
+        conn = self._conn()
+        cur = conn.execute("DELETE FROM conferences WHERE id = ?", (int(conference_id),))
+        conn.commit()
+        return cur.rowcount > 0
+
+    # --- Events (Individual Conferences) ---
+    def list_events(self, state_id: Optional[int] = None, conference_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        clauses, params = [], []
+        if state_id is not None:
+            clauses.append("state_id = ?")
+            params.append(int(state_id))
+        if conference_id is not None:
+            clauses.append("conference_id = ?")
+            params.append(int(conference_id))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn().execute(f"SELECT data FROM events {where} ORDER BY id", params).fetchall()
         return [json.loads(r["data"]) for r in rows]
 
     def get_event(self, event_id: int) -> Optional[Dict[str, Any]]:
@@ -192,57 +228,21 @@ class SqliteStore(JsonStore):
         return json.loads(row["data"]) if row else None
 
     def save_event(self, event: Dict[str, Any]) -> Dict[str, Any]:
-        e = dict(event)
-        if not e.get("id"):
-            e["id"] = self.next_id("events")
-        conn = self._conn()
-        conn.execute(
-            "INSERT INTO events(id, state_id, name, category, data) VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET state_id=excluded.state_id, name=excluded.name, category=excluded.category, data=excluded.data",
-            (int(e["id"]), int(e["stateId"]), e.get("name", ""), e.get("category", "PUBLIC"), json.dumps(e)),
-        )
-        conn.commit()
-        return e
-
-    def delete_event(self, event_id: int) -> bool:
-        conn = self._conn()
-        cur = conn.execute("DELETE FROM events WHERE id = ?", (int(event_id),))
-        conn.commit()
-        return cur.rowcount > 0
-
-    # --- Sessions (Individual Events) ---
-    def list_sessions(self, state_id: Optional[int] = None, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
-        clauses, params = [], []
-        if state_id is not None:
-            clauses.append("state_id = ?")
-            params.append(int(state_id))
-        if event_id is not None:
-            clauses.append("event_id = ?")
-            params.append(int(event_id))
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = self._conn().execute(f"SELECT data FROM sessions {where} ORDER BY id", params).fetchall()
-        return [json.loads(r["data"]) for r in rows]
-
-    def get_session(self, session_id: int) -> Optional[Dict[str, Any]]:
-        row = self._conn().execute("SELECT data FROM sessions WHERE id = ?", (int(session_id),)).fetchone()
-        return json.loads(row["data"]) if row else None
-
-    def save_session(self, session: Dict[str, Any]) -> Dict[str, Any]:
-        s = dict(session)
+        s = dict(event)
         if not s.get("id"):
-            s["id"] = self.next_id("sessions")
+            s["id"] = self.next_id("events")
         conn = self._conn()
         conn.execute(
-            "INSERT INTO sessions(id, event_id, state_id, name, category, data) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET event_id=excluded.event_id, state_id=excluded.state_id, name=excluded.name, category=excluded.category, data=excluded.data",
-            (int(s["id"]), int(s["eventId"]), int(s["stateId"]), s.get("name", ""), s.get("category", "PUBLIC"), json.dumps(s)),
+            "INSERT INTO events(id, conference_id, state_id, name, category, data) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET conference_id=excluded.conference_id, state_id=excluded.state_id, name=excluded.name, category=excluded.category, data=excluded.data",
+            (int(s["id"]), int(s["conferenceId"]), int(s["stateId"]), s.get("name", ""), s.get("category", "PUBLIC"), json.dumps(s)),
         )
         conn.commit()
         return s
 
-    def delete_session(self, session_id: int) -> bool:
+    def delete_event(self, event_id: int) -> bool:
         conn = self._conn()
-        cur = conn.execute("DELETE FROM sessions WHERE id = ?", (int(session_id),))
+        cur = conn.execute("DELETE FROM events WHERE id = ?", (int(event_id),))
         conn.commit()
         return cur.rowcount > 0
 

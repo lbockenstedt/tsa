@@ -1,9 +1,9 @@
 import { apiGet, apiPost, esc, fmtDate } from './api.js';
 import { renderLogin, renderRegister } from './pages/auth.js';
-import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/events.js';
-import { renderSessionDetail } from './pages/session_detail.js';
+import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/conferences.js';
+import { renderSessionDetail } from './pages/event_detail.js';
 import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
-import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations, renderAdminOrganizationEdit } from './pages/admin.js?v=20270101';
+import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations, renderAdminOrganizationEdit } from './pages/admin.js';
 import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 import { renderAdminChat } from './pages/admin_chat.js';
@@ -38,7 +38,7 @@ async function boot() {
 }
 
 function navigate(path) {
-  const clean = String(path || 'events').replace(/^#?\/?/, '');
+  const clean = String(path || 'conferences').replace(/^#?\/?/, '');
   const target = '#/' + clean;
   if (window.location.hash === target) {
     render();
@@ -49,7 +49,7 @@ function navigate(path) {
 
 function onAuth(user) {
   currentUser = user;
-  navigate('events');
+  navigate('conferences');
   initChatWidget(user);
 }
 
@@ -71,7 +71,7 @@ function render() {
   }
 
   if (currentUser && (!path || path === 'login' || path === 'register')) {
-    navigate('events');
+    navigate('conferences');
     return;
   }
 
@@ -86,7 +86,7 @@ function render() {
   if (currentUser) {
     navbar.innerHTML = `
       <span style="flex:1;display:flex;justify-content:center;gap:1.5rem;">
-        <a href="#/judge">Search Events</a>
+        <a href="#/judge">Search Conferences</a>
         <a href="#/mine">My Current Signups</a>
         ${publicLinks.judgeProUrl ? `<a href="${esc(publicLinks.judgeProUrl)}" target="_blank" rel="noopener noreferrer">JudgePro</a>` : ''}
         ${moduleFlags.membership ? '<a href="#/membership">Chapters / Membership</a>' : ''}
@@ -138,10 +138,10 @@ function render() {
     sidebar.style.cssText = 'position:fixed;top:3.5rem;left:0;bottom:2.75rem;width:190px;background:#f9fafb;z-index:90;padding:1rem;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;gap:0.6rem;font-size:0.9rem;overflow-y:auto;';
     sidebar.innerHTML = `
       <strong>Admin</strong>
-      <a href="#/events">Events &amp; Sessions</a>
+      <a href="#/conferences">Conferences &amp; Events</a>
       <a href="#/admin/users">Users</a>
+      <a href="#/admin/conference-new">New Conference</a>
       <a href="#/admin/event-new">New Event</a>
-      <a href="#/admin/session-new">New Session</a>
       <a href="#/admin/orgs">Organizations</a>
       <a href="#/admin/documents">Documents</a>
       <a href="#/admin/email">Email</a>
@@ -163,16 +163,16 @@ function render() {
       try {
         const reqs = [
           apiGet(currentUser ? '/documents' : '/documents/public').catch(() => ({ documents: [] })),
-          apiGet('/events').catch(() => []),
-          apiGet('/sessions/public?onlyOpenJudgeSlots=false').catch(() => []),
+          apiGet('/conferences').catch(() => []),
+          apiGet('/events/public?onlyOpenJudgeSlots=false').catch(() => []),
         ];
         if (currentUser) {
           reqs.push(apiGet('/documents').catch(() => ({ documents: [] })));
           reqs.push(apiGet('/documents/my').catch(() => ({ documents: [] })));
         }
-        const [pubRes, eventsList, sessionsList, ...authedResults] = await Promise.all(reqs);
-        const eventsById = new Map((Array.isArray(eventsList) ? eventsList : []).map(e => [Number(e.id), e.name]));
-        const sessionsById = new Map((Array.isArray(sessionsList) ? sessionsList : []).map(s => [Number(s.id), s.name]));
+        const [pubRes, conferencesList, eventsList, ...authedResults] = await Promise.all(reqs);
+        const conferencesById = new Map((Array.isArray(conferencesList) ? conferencesList : []).map(e => [Number(e.id), e.name]));
+        const eventsById = new Map((Array.isArray(eventsList) ? eventsList : []).map(s => [Number(s.id), s.name]));
         const byId = new Map();
         for (const res of [pubRes, ...authedResults]) {
           for (const d of (res?.documents || [])) {
@@ -184,17 +184,17 @@ function render() {
           docsSidebar.innerHTML = '<strong>Documents</strong><span class="muted" style="font-size:0.8rem;">No documents available.</span>';
           return;
         }
-        const eventWideGrouped = new Map();
-        const sessionGrouped = new Map();
+        const conferenceWideGrouped = new Map();
+        const eventGrouped = new Map();
         for (const d of allDocs) {
-          if (d.sessionId) {
-            const groupName = d.sessionName || sessionsById.get(Number(d.sessionId)) || `Session #${d.sessionId}`;
-            if (!sessionGrouped.has(groupName)) sessionGrouped.set(groupName, []);
-            sessionGrouped.get(groupName).push(d);
+          if (d.eventId) {
+            const groupName = d.eventName || eventsById.get(Number(d.eventId)) || `Event #${d.eventId}`;
+            if (!eventGrouped.has(groupName)) eventGrouped.set(groupName, []);
+            eventGrouped.get(groupName).push(d);
           } else {
-            const groupName = d.eventName || eventsById.get(Number(d.eventId || 0)) || 'General';
-            if (!eventWideGrouped.has(groupName)) eventWideGrouped.set(groupName, []);
-            eventWideGrouped.get(groupName).push(d);
+            const groupName = d.conferenceName || conferencesById.get(Number(d.conferenceId || 0)) || 'General';
+            if (!conferenceWideGrouped.has(groupName)) conferenceWideGrouped.set(groupName, []);
+            conferenceWideGrouped.get(groupName).push(d);
           }
         }
         const renderGroups = (map) => {
@@ -210,9 +210,9 @@ function render() {
           }
           return out;
         };
-        let html = '<strong>Documents</strong>' + renderGroups(eventWideGrouped);
-        if (sessionGrouped.size) {
-          html += '<hr style="border:none;border-top:1px solid #e5e7eb;margin:0.35rem 0;"><strong style="font-size:0.8rem;color:#374151;">Events</strong>' + renderGroups(sessionGrouped);
+        let html = '<strong>Documents</strong>' + renderGroups(conferenceWideGrouped);
+        if (eventGrouped.size) {
+          html += '<hr style="border:none;border-top:1px solid #e5e7eb;margin:0.35rem 0;"><strong style="font-size:0.8rem;color:#374151;">Conferences</strong>' + renderGroups(eventGrouped);
         }
         docsSidebar.innerHTML = html;
       } catch {
@@ -233,7 +233,7 @@ function render() {
 
     const loadSignupsSidebar = async () => {
       try {
-        const signups = await apiGet('/sessions/me/signups').catch(() => []);
+        const signups = await apiGet('/events/me/signups').catch(() => []);
         const active = (Array.isArray(signups) ? signups : []).filter(
           s => !['CANCELLED', 'WITHDRAWN'].includes(String(s.status || '').toUpperCase())
         );
@@ -243,11 +243,11 @@ function render() {
         }
         let html = '<strong>My Current Signups</strong>';
         for (const s of active) {
-          const label = s.session?.name || s.eventName || `Session #${s.sessionId}`;
+          const label = s.event?.name || s.conferenceName || `Event #${s.eventId}`;
           const timeText = s.timeSlot?.startsAt
             ? `${fmtDate(s.timeSlot.startsAt)}${s.timeSlot.endsAt ? ' – ' + fmtDate(s.timeSlot.endsAt) : ''}`
             : '';
-          html += `<a href="#/sessions/${encodeURIComponent(s.sessionId)}" style="font-size:0.85rem;line-height:1.25;">${esc(label)}${timeText ? `<div class="muted" style="font-size:0.72rem;">${esc(timeText)}</div>` : ''}</a>`;
+          html += `<a href="#/events/${encodeURIComponent(s.eventId)}" style="font-size:0.85rem;line-height:1.25;">${esc(label)}${timeText ? `<div class="muted" style="font-size:0.72rem;">${esc(timeText)}</div>` : ''}</a>`;
         }
         signupsSidebar.innerHTML = html;
       } catch {
@@ -347,7 +347,7 @@ function render() {
     case 'register':
       run(() => renderRegister(mainView, { onAuth, navigate }));
       break;
-    case 'events':
+    case 'conferences':
       run(() => renderEvents(mainView, { user: currentUser, navigate }));
       break;
     case 'mine':
@@ -363,7 +363,7 @@ function render() {
       run(() => renderRubricScore(mainView, { user: currentUser }));
       break;
     case 'portal':
-      run(() => renderPortal(mainView, { user: currentUser, navigate, tab: path === 'portal/docs' ? 'docs' : 'events' }));
+      run(() => renderPortal(mainView, { user: currentUser, navigate, tab: path === 'portal/docs' ? 'docs' : 'conferences' }));
       break;
     case 'judge': {
       const opts = pendingJudgeOpts || {};
@@ -372,12 +372,12 @@ function render() {
       break;
     }
     default:
-      if (path.startsWith('sessions/')) {
-        const sessionId = path.split('/')[1];
-        run(() => renderSessionDetail(mainView, { id: sessionId, user: currentUser, navigate }));
-      } else if (path.startsWith('admin/event-new')) {
+      if (path.startsWith('events/')) {
+        const eventId = path.split('/')[1];
+        run(() => renderSessionDetail(mainView, { id: eventId, user: currentUser, navigate }));
+      } else if (path.startsWith('admin/conference-new')) {
         run(() => renderAdminEventCreate(mainView, { user: currentUser, navigate }));
-      } else if (path.startsWith('admin/session-new')) {
+      } else if (path.startsWith('admin/event-new')) {
         run(() => renderAdminSessionCreate(mainView, { user: currentUser, navigate }));
       } else if (path.startsWith('admin/users/')) {
         const userId = path.slice('admin/users/'.length);
@@ -410,7 +410,7 @@ function render() {
         const evId = path.startsWith('admin/documents/') ? path.slice('admin/documents/'.length) : '';
         run(() => renderAdminDocuments(mainView, { user: currentUser, initialEventId: evId }));
       } else {
-        navigate(currentUser ? 'events' : 'judge');
+        navigate(currentUser ? 'conferences' : 'judge');
       }
       break;
   }

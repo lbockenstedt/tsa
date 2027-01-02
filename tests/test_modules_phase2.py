@@ -12,8 +12,8 @@ def _create_state(client: TestClient, name: str, code: str) -> int:
     return response.json()["id"]
 
 
-def _create_event(client: TestClient, state_id: int, name: str) -> dict:
-    response = client.post("/api/events", json={
+def _create_conference(client: TestClient, state_id: int, name: str) -> dict:
+    response = client.post("/api/conferences", json={
         "stateId": state_id,
         "name": name,
         "startsAt": "2099-06-01T09:00:00Z",
@@ -73,10 +73,10 @@ def test_rubric_creation_and_validation(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     _enable_rubric_score(client)
     state_id = _create_state(client, "Ohio", "OH")
-    event = _create_event(client, state_id, "Ohio State Conference")
+    conference = _create_conference(client, state_id, "Ohio State Conference")
 
     created = client.post("/api/rubrics", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "name": "Project Rubric",
         "criteria": [
             {"name": "Innovation", "maxPoints": 25, "weight": 2},
@@ -86,16 +86,16 @@ def test_rubric_creation_and_validation(client: TestClient):
     assert created.status_code == 201
     rubric = created.json()
     assert rubric["id"] > 0
-    assert rubric["eventId"] == event["id"]
+    assert rubric["conferenceId"] == conference["id"]
     assert rubric["criteria"][0] == {"name": "Innovation", "maxPoints": 25, "weight": 2}
 
-    listed = client.get("/api/rubrics", params={"eventId": event["id"]}).json()
+    listed = client.get("/api/rubrics", params={"conferenceId": conference["id"]}).json()
     assert any(r["id"] == rubric["id"] for r in listed)
 
-    # Empty criteria and unknown events are rejected (validation errors map to 400).
-    assert client.post("/api/rubrics", json={"eventId": event["id"], "criteria": []}).status_code == 400
+    # Empty criteria and unknown conferences are rejected (validation errors map to 400).
+    assert client.post("/api/rubrics", json={"conferenceId": conference["id"], "criteria": []}).status_code == 400
     assert client.post("/api/rubrics", json={
-        "eventId": 999999,
+        "conferenceId": 999999,
         "criteria": [{"name": "X", "maxPoints": 10}],
     }).status_code == 404
 
@@ -104,10 +104,10 @@ def test_submission_and_score_crud_with_weighted_totals(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     _enable_rubric_score(client)
     state_id = _create_state(client, "Michigan", "MI")
-    event = _create_event(client, state_id, "Michigan State Conference")
+    conference = _create_conference(client, state_id, "Michigan State Conference")
 
     submission = client.post("/api/submissions", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "competitorId": 42,
         "fileUrl": "https://files.example.local/project-42.pdf",
     })
@@ -117,11 +117,11 @@ def test_submission_and_score_crud_with_weighted_totals(client: TestClient):
     assert submission["competitorId"] == 42
     assert submission["submittedAt"]
 
-    listed = client.get("/api/submissions", params={"eventId": event["id"]}).json()
+    listed = client.get("/api/submissions", params={"conferenceId": conference["id"]}).json()
     assert any(s["id"] == submission["id"] for s in listed)
 
     rubric = client.post("/api/rubrics", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "name": "Project Rubric",
         "criteria": [
             {"name": "Innovation", "maxPoints": 25, "weight": 2},
@@ -159,10 +159,10 @@ def test_judge_scoring_and_tabulation(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     _enable_rubric_score(client)
     state_id = _create_state(client, "Texas", "TX")
-    event = _create_event(client, state_id, "Texas State Conference")
+    conference = _create_conference(client, state_id, "Texas State Conference")
 
     rubric = client.post("/api/rubrics", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "name": "Project Rubric",
         "criteria": [
             {"name": "Innovation", "maxPoints": 25, "weight": 2},
@@ -171,7 +171,7 @@ def test_judge_scoring_and_tabulation(client: TestClient):
     }).json()
 
     client.post("/api/submissions", json={
-        "eventId": event["id"],
+        "conferenceId": conference["id"],
         "competitorId": 7,
         "fileUrl": "https://files.example.local/project-7.pdf",
     })
@@ -186,9 +186,9 @@ def test_judge_scoring_and_tabulation(client: TestClient):
 
     # A second judge scores the same competitor: 25*2 (clamped from 30) + 10*1 = 60.
     _create_judge(client, state_id, "judge@tx.local", "Texas Judge")
-    judge_session = TestClient(client.app)
-    login_as(judge_session, "judge@tx.local", "password")
-    judge_score = judge_session.post("/api/scores", json={
+    judge_event = TestClient(client.app)
+    login_as(judge_event, "judge@tx.local", "password")
+    judge_score = judge_event.post("/api/scores", json={
         "rubricId": rubric["id"],
         "competitorId": 7,
         "criterionScores": {"Innovation": 30, "Feasibility": 10},
@@ -197,14 +197,14 @@ def test_judge_scoring_and_tabulation(client: TestClient):
     assert judge_score["criterionScores"]["Innovation"] == 25  # clamped to max
 
     # Judges only see their own scores; admins see all.
-    judge_scores = judge_session.get("/api/scores").json()
+    judge_scores = judge_event.get("/api/scores").json()
     assert [s["id"] for s in judge_scores] == [judge_score["id"]]
     admin_scores = client.get("/api/scores").json()
     assert {s["id"] for s in admin_scores} == {admin_score["id"], judge_score["id"]}
 
     # Tabulation averages the weighted totals and ranks competitors.
-    tabulated = client.get(f"/api/scores/tabulate/{event['id']}").json()
-    assert tabulated["eventId"] == event["id"]
+    tabulated = client.get(f"/api/scores/tabulate/{conference['id']}").json()
+    assert tabulated["conferenceId"] == conference["id"]
     assert tabulated["scoreCount"] == 2
     assert len(tabulated["competitors"]) == 1
     row = tabulated["competitors"][0]
@@ -215,9 +215,9 @@ def test_judge_scoring_and_tabulation(client: TestClient):
     assert row["weightedTotal"] == pytest.approx(57.5)  # (55 + 60) / 2
 
     # Judges may tabulate too.
-    assert judge_session.get(f"/api/scores/tabulate/{event['id']}").status_code == 200
+    assert judge_event.get(f"/api/scores/tabulate/{conference['id']}").status_code == 200
 
-    # Unknown event is a 404.
+    # Unknown conference is a 404.
     assert client.get("/api/scores/tabulate/999999").status_code == 404
 
 
@@ -225,7 +225,7 @@ def test_competitor_role_cannot_use_rubric_score(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     _enable_rubric_score(client)
     state_id = _create_state(client, "Florida", "FL")
-    _create_event(client, state_id, "Florida State Conference")
+    _create_conference(client, state_id, "Florida State Conference")
 
     client.post("/api/admin/users", json={
         "email": "student@fl.local",
@@ -234,9 +234,9 @@ def test_competitor_role_cannot_use_rubric_score(client: TestClient):
         "role": "COMPETITOR",
         "stateId": state_id,
     })
-    student_session = TestClient(client.app)
-    login_as(student_session, "student@fl.local", "password")
+    student_event = TestClient(client.app)
+    login_as(student_event, "student@fl.local", "password")
 
     for path in RUBRIC_SCORE_PATHS:
-        response = student_session.get(path)
+        response = student_event.get(path)
         assert response.status_code == 403, f"{path} should be 403 for a competitor"

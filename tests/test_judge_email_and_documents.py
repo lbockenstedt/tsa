@@ -51,9 +51,9 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
     )
     assert r.status_code == 201
 
-    # Events (Conferences)
+    # Conferences (Conferences)
     ev_ks_1 = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": ks_id,
             "name": "Kansas State Conference",
@@ -64,7 +64,7 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     ev_ks_2 = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": ks_id,
             "name": "Kansas Regional Showcase",
@@ -75,7 +75,7 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     ev_mo = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": mo_id,
             "name": "Missouri State Conference",
@@ -86,17 +86,17 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
 
-    # Sessions (Individual Events)
+    # Events (Individual Conferences)
     sess_ks_1 = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev_ks_1["id"],
+            "conferenceId": ev_ks_1["id"],
             "name": "Software Development",
             "location": "Room 101",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "TEAM",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Room 101", "judgeCapacity": 3}
@@ -104,15 +104,15 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     sess_ks_2 = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev_ks_1["id"],
+            "conferenceId": ev_ks_1["id"],
             "name": "Cybersecurity",
             "location": "Room 102",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "INDIVIDUAL",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Room 102", "judgeCapacity": 3}
@@ -120,15 +120,15 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     sess_ks_other_conf = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev_ks_2["id"],
+            "conferenceId": ev_ks_2["id"],
             "name": "CAD Engineering",
             "location": "Lab A",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "INDIVIDUAL",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Lab A", "judgeCapacity": 2}
@@ -136,15 +136,15 @@ def _setup_two_states(client: TestClient) -> dict[str, Any]:
         },
     ).json()
     sess_mo = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev_mo["id"],
+            "conferenceId": ev_mo["id"],
             "name": "Biotechnology Design",
             "location": "Hall C",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "participationMode": "TEAM",
             "timeSlots": [
                 {"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Hall C", "judgeCapacity": 2}
@@ -198,7 +198,7 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     # 1. Default template used immediately on single judge signup
     login_as(client, "judge1@ks.local", "password123")
     r = client.post(
-        f"/api/sessions/{env['sess_ks_1']['id']}/signups",
+        f"/api/events/{env['sess_ks_1']['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"], "phone": "555-444-1234"},
     )
     assert r.status_code == 201, r.text
@@ -231,7 +231,7 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
         "/api/admin/email-templates/judge-signup",
         json={
             "scope": "global",
-            "subject": "Global Judge Welcome: {event_name}",
+            "subject": "Global Judge Welcome: {conference_name}",
             "body": "GLOBAL {judge_name} ({slot_count} slots) {unknown_token} {braces}:\n{slots_summary}",
         },
     )
@@ -241,7 +241,7 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     # Preview and test-send endpoints work for admin
     prev = client.post(
         "/api/admin/email-templates/judge-signup/preview",
-        json={"subject": "Preview {event_name}", "body": "Hello {judge_name}\n{slots_summary}"},
+        json={"subject": "Preview {conference_name}", "body": "Hello {judge_name}\n{slots_summary}"},
     )
     assert prev.status_code == 200
     assert "State Conference" in prev.json()["subject"]
@@ -263,7 +263,7 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
         "/api/admin/email-templates/judge-signup",
         json={
             "scope": "state",
-            "subject": "KS Custom: {event_name}",
+            "subject": "KS Custom: {conference_name}",
             "body": "Welcome to Kansas {judge_name}! Slots ({slot_count}):\n{slots_summary}",
         },
     )
@@ -274,12 +274,12 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     sent_emails.clear()
     login_as(client, "judge2@ks.local", "password123")
     r = client.post(
-        "/api/sessions/judge-signups/batch",
+        "/api/events/judge-signups/batch",
         json={
             "phone": "555-222-3333",
             "items": [
-                {"sessionId": env["sess_ks_1"]["id"], "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"]},
-                {"sessionId": env["sess_ks_2"]["id"], "timeSlotId": env["sess_ks_2"]["timeSlots"][0]["id"]},
+                {"eventId": env["sess_ks_1"]["id"], "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"]},
+                {"eventId": env["sess_ks_2"]["id"], "timeSlotId": env["sess_ks_2"]["timeSlots"][0]["id"]},
             ],
         },
     )
@@ -297,11 +297,11 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     # Duplicate batch fails completely and sends 0 emails
     sent_emails.clear()
     r = client.post(
-        "/api/sessions/judge-signups/batch",
+        "/api/events/judge-signups/batch",
         json={
             "phone": "555-222-3333",
             "items": [
-                {"sessionId": env["sess_ks_1"]["id"], "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"]},
+                {"eventId": env["sess_ks_1"]["id"], "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"]},
             ],
         },
     )
@@ -316,7 +316,7 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     sent_emails.clear()
     login_as(client, "judge1@ks.local", "password123")
     r = client.post(
-        f"/api/sessions/{env['sess_ks_other_conf']['id']}/signups",
+        f"/api/events/{env['sess_ks_other_conf']['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": env["sess_ks_other_conf"]["timeSlots"][0]["id"]},
     )
     assert r.status_code == 201
@@ -325,23 +325,23 @@ def test_configurable_judge_signup_emails_and_batch(client: TestClient, monkeypa
     assert "GLOBAL Judge One" in sent_emails[0]["text"]
 
 
-def test_event_document_repository_encryption_and_access_control(client: TestClient) -> None:
+def test_conference_document_repository_encryption_and_access_control(client: TestClient) -> None:
     env = _setup_two_states(client)
     app_data_dir = Path(client.app.state.store.data_dir)
 
     # 1. Unauthenticated requests to document endpoints are blocked, and public endpoints leak no docs
     client.post("/api/auth/logout")
     assert client.get("/api/documents/my").status_code == 401
-    assert client.get(f"/api/documents/events/{env['ev_ks_1']['id']}").status_code == 401
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_1']['id']}").status_code == 401
-    pub_ev = client.get("/api/events/public").json()
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_1']['id']}").status_code == 401
+    assert client.get(f"/api/documents/events/{env['sess_ks_1']['id']}").status_code == 401
+    pub_ev = client.get("/api/conferences/public").json()
     assert all("documents" not in e for e in pub_ev)
 
-    # 2. KS State Admin uploads conference-level file + link and session-level files, cannot access MO
+    # 2. KS State Admin uploads conference-level file + link and event-level files, cannot access MO
     login_as(client, "ksadmin@ks.local", "password123")
     secret_pdf_bytes = b"%PDF-1.4\nCONFIDENTIAL_RUBRIC_CONTENT_XYZ\n%%EOF"
     r_conf_file = client.post(
-        f"/api/documents/events/{env['ev_ks_1']['id']}",
+        f"/api/documents/conferences/{env['ev_ks_1']['id']}",
         json={
             "kind": "FILE",
             "title": "General Judge Handbook",
@@ -364,7 +364,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     assert (blob_path.stat().st_mode & 0o777) == 0o600
 
     r_conf_link = client.post(
-        f"/api/documents/events/{env['ev_ks_1']['id']}",
+        f"/api/documents/conferences/{env['ev_ks_1']['id']}",
         json={
             "kind": "LINK",
             "title": "Conference Schedule Portal",
@@ -375,7 +375,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     assert r_conf_link.status_code == 201, r_conf_link.text
 
     r_s1_file = client.post(
-        f"/api/documents/sessions/{env['sess_ks_1']['id']}",
+        f"/api/documents/events/{env['sess_ks_1']['id']}",
         json={
             "kind": "FILE",
             "title": "Software Dev Rubric",
@@ -389,7 +389,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     s1_doc_id = r_s1_file.json()["id"]
 
     r_s2_file = client.post(
-        f"/api/documents/sessions/{env['sess_ks_2']['id']}",
+        f"/api/documents/events/{env['sess_ks_2']['id']}",
         json={
             "kind": "FILE",
             "title": "Cybersecurity Answer Key",
@@ -404,7 +404,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
 
     # Validation rejections: unsafe extensions, javascript URL, cross-state admin
     assert client.post(
-        f"/api/documents/events/{env['ev_ks_1']['id']}",
+        f"/api/documents/conferences/{env['ev_ks_1']['id']}",
         json={
             "kind": "FILE",
             "title": "Bad HTML",
@@ -413,32 +413,32 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
         },
     ).status_code == 400
     assert client.post(
-        f"/api/documents/events/{env['ev_ks_1']['id']}",
+        f"/api/documents/conferences/{env['ev_ks_1']['id']}",
         json={"kind": "LINK", "title": "Bad JS Link", "url": "javascript:alert(1)"},
     ).status_code == 400
     assert client.post(
-        f"/api/documents/events/{env['ev_mo']['id']}",
+        f"/api/documents/conferences/{env['ev_mo']['id']}",
         json={"kind": "LINK", "title": "Cross State", "url": "https://example.org"},
     ).status_code == 403
-    assert client.get(f"/api/documents/events/{env['ev_mo']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_mo']['id']}").status_code == 403
 
     # 3. Competitor is denied access to judge document repositories
     login_as(client, "comp1@ks.local", "password123")
     assert client.get("/api/documents/my").json() == {"conferences": []}
-    assert client.get(f"/api/documents/events/{env['ev_ks_1']['id']}").status_code == 403
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/events/{env['sess_ks_1']['id']}").status_code == 403
     assert client.get(f"/api/documents/{conf_doc_id}/download").status_code == 403
 
-    # 4. Judge before signing up for any event cannot see documents
+    # 4. Judge before signing up for any conference cannot see documents
     login_as(client, "judge1@ks.local", "password123")
     assert client.get("/api/documents/my").json() == {"conferences": []}
-    assert client.get(f"/api/documents/events/{env['ev_ks_1']['id']}").status_code == 403
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/events/{env['sess_ks_1']['id']}").status_code == 403
     assert client.get(f"/api/documents/{conf_doc_id}/download").status_code == 403
 
     # 5. Judge signs up for Software Development (sess_ks_1 in ev_ks_1)
     signup_res = client.post(
-        f"/api/sessions/{env['sess_ks_1']['id']}/signups",
+        f"/api/events/{env['sess_ks_1']['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"], "phone": "555-444-1234"},
     )
     assert signup_res.status_code == 201
@@ -448,17 +448,17 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     my_docs = client.get("/api/documents/my").json()
     assert len(my_docs["conferences"]) == 1
     conf_entry = my_docs["conferences"][0]
-    assert conf_entry["eventId"] == env["ev_ks_1"]["id"]
+    assert conf_entry["conferenceId"] == env["ev_ks_1"]["id"]
     assert {d["title"] for d in conf_entry["documents"]} == {"General Judge Handbook", "Conference Schedule Portal"}
-    assert len(conf_entry["sessions"]) == 1
-    assert conf_entry["sessions"][0]["sessionId"] == env["sess_ks_1"]["id"]
-    assert [d["title"] for d in conf_entry["sessions"][0]["documents"]] == ["Software Dev Rubric"]
+    assert len(conf_entry["events"]) == 1
+    assert conf_entry["events"][0]["eventId"] == env["sess_ks_1"]["id"]
+    assert [d["title"] for d in conf_entry["events"][0]["documents"]] == ["Software Dev Rubric"]
 
     # Direct access checks: allowed for ev_ks_1 & sess_ks_1; forbidden for sess_ks_2 & ev_ks_2
-    assert client.get(f"/api/documents/events/{env['ev_ks_1']['id']}").status_code == 200
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_1']['id']}?includeEventDocs=true").status_code == 200
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_2']['id']}").status_code == 403
-    assert client.get(f"/api/documents/events/{env['ev_ks_2']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_1']['id']}").status_code == 200
+    assert client.get(f"/api/documents/events/{env['sess_ks_1']['id']}?includeEventDocs=true").status_code == 200
+    assert client.get(f"/api/documents/events/{env['sess_ks_2']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_2']['id']}").status_code == 403
     assert client.get(f"/api/documents/{s2_doc_id}/download").status_code == 403
 
     # Download decrypted file and verify security headers
@@ -475,17 +475,17 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
 
     # Non-admin cannot upload or delete
     assert client.post(
-        f"/api/documents/events/{env['ev_ks_1']['id']}",
+        f"/api/documents/conferences/{env['ev_ks_1']['id']}",
         json={"kind": "LINK", "title": "Judge link", "url": "https://example.org"},
     ).status_code == 403
     assert client.delete(f"/api/documents/{conf_doc_id}").status_code == 403
 
     # 6. Cancelling signup immediately revokes repository access
-    del_su = client.delete(f"/api/sessions/{env['sess_ks_1']['id']}/signups/{signup_id}")
+    del_su = client.delete(f"/api/events/{env['sess_ks_1']['id']}/signups/{signup_id}")
     assert del_su.status_code == 204
     assert client.get("/api/documents/my").json() == {"conferences": []}
-    assert client.get(f"/api/documents/events/{env['ev_ks_1']['id']}").status_code == 403
-    assert client.get(f"/api/documents/sessions/{env['sess_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/conferences/{env['ev_ks_1']['id']}").status_code == 403
+    assert client.get(f"/api/documents/events/{env['sess_ks_1']['id']}").status_code == 403
     assert client.get(f"/api/documents/{conf_doc_id}/download").status_code == 403
     assert client.get(f"/api/documents/{s1_doc_id}/download").status_code == 403
 
@@ -498,7 +498,7 @@ def test_event_document_repository_encryption_and_access_control(client: TestCli
     assert client.delete(f"/api/documents/{s1_doc_id}").status_code == 204
     assert not s1_blob.exists()
 
-    assert client.delete(f"/api/events/{env['ev_ks_1']['id']}").status_code == 204
+    assert client.delete(f"/api/conferences/{env['ev_ks_1']['id']}").status_code == 204
     assert not blob_path.exists()
     assert not s2_blob.exists()
 
@@ -672,7 +672,7 @@ def test_email_services_smtp_imap_and_cache_headers(
     assert raw_decrypted["imap"]["password"] == "super-secret-imap-password"
 
     # 4. Mock smtplib & imaplib to verify connection tests, inbox fetch, and stored-SMTP email delivery
-    smtp_events: list[dict[str, Any]] = []
+    smtp_conferences: list[dict[str, Any]] = []
 
     class FakeSMTP:
         def __init__(self, host: str, port: int, timeout: int = 15) -> None:
@@ -681,25 +681,25 @@ def test_email_services_smtp_imap_and_cache_headers(
             self.timeout = timeout
             self.tls = False
             self.logged_in: tuple[str, str] | None = None
-            smtp_events.append({"init": (host, port, timeout)})
+            smtp_conferences.append({"init": (host, port, timeout)})
 
         def starttls(self) -> None:
             self.tls = True
-            smtp_events.append({"starttls": True})
+            smtp_conferences.append({"starttls": True})
 
         def login(self, user: str, password: str) -> None:
             self.logged_in = (user, password)
-            smtp_events.append({"login": (user, password)})
+            smtp_conferences.append({"login": (user, password)})
 
         def noop(self) -> tuple[int, bytes]:
-            smtp_events.append({"noop": True})
+            smtp_conferences.append({"noop": True})
             return (250, b"OK")
 
         def send_message(self, msg: Any) -> None:
-            smtp_events.append({"sent_to": msg["To"], "subject": msg["Subject"], "from": msg["From"], "reply_to": msg.get("Reply-To")})
+            smtp_conferences.append({"sent_to": msg["To"], "subject": msg["Subject"], "from": msg["From"], "reply_to": msg.get("Reply-To")})
 
         def quit(self) -> None:
-            smtp_events.append({"quit": True})
+            smtp_conferences.append({"quit": True})
 
     class FakeIMAP4SSL:
         def __init__(self, host: str, port: int, timeout: int = 15) -> None:
@@ -739,8 +739,8 @@ def test_email_services_smtp_imap_and_cache_headers(
     assert test_smtp.status_code == 200
     assert test_smtp.json()["ok"] is True
     assert test_smtp.json()["testEmailSent"] is True
-    assert {"login": ("tsa-bot@example.org", "super-secret-smtp-password")} in smtp_events
-    assert any(e.get("sent_to") == "verify@example.org" and e.get("reply_to") == "reply@example.org" for e in smtp_events)
+    assert {"login": ("tsa-bot@example.org", "super-secret-smtp-password")} in smtp_conferences
+    assert any(e.get("sent_to") == "verify@example.org" and e.get("reply_to") == "reply@example.org" for e in smtp_conferences)
 
     test_imap = client.post("/api/admin/email-config/test-imap", json={})
     assert test_imap.status_code == 200
@@ -755,14 +755,14 @@ def test_email_services_smtp_imap_and_cache_headers(
     assert [m["subject"] for m in inbox_data["messages"]] == ["Rubric Question", "Schedule Notice"]
 
     # 5. Judge signup uses stored SMTP config even with SMTP_HOST="" in env
-    smtp_events.clear()
+    smtp_conferences.clear()
     login_as(client, "judge1@ks.local", "password123")
     r_su = client.post(
-        f"/api/sessions/{env['sess_ks_1']['id']}/signups",
+        f"/api/events/{env['sess_ks_1']['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": env["sess_ks_1"]["timeSlots"][0]["id"], "phone": "555-444-1234"},
     )
     assert r_su.status_code == 201
-    assert any(e.get("sent_to") == "judge1@ks.local" for e in smtp_events)
+    assert any(e.get("sent_to") == "judge1@ks.local" for e in smtp_conferences)
 
     # 6. Clear password flag removes saved password
     login_as(client, "admin@tsa.local", "password")

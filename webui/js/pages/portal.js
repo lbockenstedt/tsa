@@ -16,48 +16,48 @@ function formatCountdown(ms) {
 }
 
 /**
- * Render the public Event Portal: public events & session times plus a
+ * Render the public Conference Portal: public conferences & event times plus a
  * Protected Documents section gated by a timed release and access password.
  */
-export async function renderPortal(container, { user, navigate, tab = 'events' } = {}) {
+export async function renderPortal(container, { user, navigate, tab = 'conferences' } = {}) {
   const overview = await apiGet('/portal/overview');
-  const events = overview.events || [];
+  const conferences = overview.conferences || [];
   const releaseAt = overview.releaseAt || '';
   const isTimeReached = Boolean(overview.isTimeReached);
 
-  const eventsHtml = events.length
-    ? events.map((event) => {
-        const sessionsHtml = (event.sessions || []).length
-          ? `<ul style="margin:0.35rem 0 0;padding-left:1.25rem;">${(event.sessions || []).map((sess) => `
+  const conferencesHtml = conferences.length
+    ? conferences.map((conference) => {
+        const eventsHtml = (conference.events || []).length
+          ? `<ul style="margin:0.35rem 0 0;padding-left:1.25rem;">${(conference.events || []).map((sess) => `
               <li>
-                ${esc(sess.name)}${sess.sessionType ? ` (${esc(sess.sessionType)})` : ''} —
+                ${esc(sess.name)}${sess.eventType ? ` (${esc(sess.eventType)})` : ''} —
                 ${esc(fmtDate(sess.startsAt))}${sess.endsAt ? ` – ${esc(fmtDate(sess.endsAt))}` : ''}
               </li>`).join('')}</ul>`
-          : '<p class="subtle" style="margin:0.35rem 0 0;">No sessions scheduled yet.</p>';
+          : '<p class="subtle" style="margin:0.35rem 0 0;">No events scheduled yet.</p>';
         return `
           <div class="card" style="margin-bottom:0.75rem;">
             <div class="card-header-row">
-              <h3 style="margin:0;">${esc(event.name)}</h3>
-              <span class="badge">${esc(levelLabel(event.level) || event.level || '')}</span>
+              <h3 style="margin:0;">${esc(conference.name)}</h3>
+              <span class="badge">${esc(levelLabel(conference.level) || conference.level || '')}</span>
             </div>
             <p class="subtle" style="margin:0.25rem 0 0;">
-              ${esc(event.stateName || '')}${event.location ? ` · ${esc(event.location)}` : ''} ·
-              ${esc(fmtDate(event.startsAt))}${event.endsAt ? ` – ${esc(fmtDate(event.endsAt))}` : ''}
+              ${esc(conference.stateName || '')}${conference.location ? ` · ${esc(conference.location)}` : ''} ·
+              ${esc(fmtDate(conference.startsAt))}${conference.endsAt ? ` – ${esc(fmtDate(conference.endsAt))}` : ''}
             </p>
-            ${sessionsHtml}
+            ${eventsHtml}
           </div>
         `;
       }).join('')
-    : '<div class="card"><p style="margin:0;">No public events have been published yet.</p></div>';
+    : '<div class="card"><p style="margin:0;">No public conferences have been published yet.</p></div>';
 
   const releaseMs = releaseAt ? Date.parse(releaseAt) : NaN;
   const hasCountdown = !Number.isNaN(releaseMs) && releaseMs > Date.now();
 
   container.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
-      <h2 style="margin:0;">Event Portal</h2>
+      <h2 style="margin:0;">Conference Portal</h2>
       <div style="display:flex;gap:0.5rem;">
-        <button type="button" class="${tab === 'events' ? '' : 'secondary'}" onclick="location.hash='#/portal'">Events &amp; Times</button>
+        <button type="button" class="${tab === 'conferences' ? '' : 'secondary'}" onclick="location.hash='#/portal'">Conferences &amp; Times</button>
         <button type="button" class="${tab === 'docs' ? '' : 'secondary'}" onclick="location.hash='#/portal/docs'">Protected Documents</button>
       </div>
     </div>
@@ -77,8 +77,8 @@ export async function renderPortal(container, { user, navigate, tab = 'events' }
         <div id="portal-documents"></div>
       </div>
     ` : `
-      <h3>Events &amp; Times</h3>
-      ${eventsHtml}
+      <h3>Conferences &amp; Times</h3>
+      ${conferencesHtml}
     `}
   `;
 
@@ -137,7 +137,7 @@ export async function renderPortal(container, { user, navigate, tab = 'events' }
               <li>
                 ${doc.downloadPath ? `<a href="${esc(doc.downloadPath)}">${esc(doc.title)}</a>` : esc(doc.title)}
                 ${doc.url ? ` · <a href="${esc(doc.url)}" target="_blank" rel="noopener">External link</a>` : ''}
-                ${doc.eventName ? `<span class="subtle"> — ${esc(doc.eventName)}</span>` : ''}
+                ${doc.conferenceName ? `<span class="subtle"> — ${esc(doc.conferenceName)}</span>` : ''}
                 ${doc.description ? `<div class="subtle">${esc(doc.description)}</div>` : ''}
               </li>`).join('')}</ul>`
           : '<p class="subtle">No protected documents are available yet.</p>';

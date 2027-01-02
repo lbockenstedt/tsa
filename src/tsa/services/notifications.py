@@ -25,13 +25,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_JUDGE_SIGNUP_SUBJECT = "TSA Judge Signup Confirmation: {event_name}"
+DEFAULT_JUDGE_SIGNUP_SUBJECT = "TSA Judge Signup Confirmation: {conference_name}"
 DEFAULT_JUDGE_SIGNUP_BODY = (
     "Hello {judge_name},\n\n"
     "Thank you for signing up to judge with TSA! Your signup has been confirmed for:\n\n"
     "{slots_summary}\n\n"
     "When you log in at {portal_url}, you can view your Judge Schedule and access the "
-    "Event Document Repository (rubrics, rules, and judge guides) for the events you "
+    "Conference Document Repository (rubrics, rules, and judge guides) for the conferences you "
     "are signed up to judge.\n\n"
     "Best regards,\n"
     "The TSA Team"
@@ -40,15 +40,15 @@ DEFAULT_JUDGE_SIGNUP_BODY = (
 JUDGE_EMAIL_PLACEHOLDERS: list[dict[str, str]] = [
     {"token": "{judge_name}", "description": "Judge's full name"},
     {"token": "{judge_email}", "description": "Judge's email address"},
-    {"token": "{event_name}", "description": "Conference / event name(s)"},
-    {"token": "{session_name}", "description": "Individual event / session name(s)"},
+    {"token": "{conference_name}", "description": "Conference / conference name(s)"},
+    {"token": "{event_name}", "description": "Individual conference / event name(s)"},
     {"token": "{slot_time}", "description": "Time window(s) for the selected slot(s)"},
     {"token": "{room}", "description": "Assigned room(s)"},
-    {"token": "{location}", "description": "Event / session location(s)"},
+    {"token": "{location}", "description": "Conference / event location(s)"},
     {"token": "{state_name}", "description": "State name(s)"},
     {"token": "{slot_count}", "description": "Number of slots in this signup"},
     {"token": "{slots_summary}", "description": "Formatted list of all signed-up slots"},
-    {"token": "{{schedule_table}}", "description": "HTML table (Event, Room, Day, Time) of all signed-up sessions"},
+    {"token": "{{schedule_table}}", "description": "HTML table (Conference, Room, Day, Time) of all signed-up events"},
     {"token": "{portal_url}", "description": "Base URL of the TSA portal"},
 ]
 
@@ -155,12 +155,12 @@ def normalize_dt_iso(raw: str) -> Optional[str]:
 
 
 def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
-    """Render an HTML <table> (Event, Room, Day, Time) of all sessions/slots a judge is signed up for."""
+    """Render an HTML <table> (Conference, Room, Day, Time) of all events/slots a judge is signed up for."""
     if not slots:
-        return "<p>(No scheduled sessions)</p>"
+        return "<p>(No scheduled events)</p>"
     rows: list[str] = []
     for slot in slots:
-        event_label = str(slot.get("eventName") or slot.get("sessionName") or "").strip() or "Session"
+        conference_label = str(slot.get("conferenceName") or slot.get("eventName") or "").strip() or "Event"
         room = str(slot.get("room") or "").strip() or "TBD"
         starts_raw = str(slot.get("startsAt") or "").strip()
         ends_raw = str(slot.get("endsAt") or "").strip()
@@ -175,7 +175,7 @@ def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
             time_label = "TBD"
         rows.append(
             "<tr>"
-            f"<td>{html_lib.escape(event_label)}</td>"
+            f"<td>{html_lib.escape(conference_label)}</td>"
             f"<td>{html_lib.escape(room)}</td>"
             f"<td>{html_lib.escape(day)}</td>"
             f"<td>{html_lib.escape(time_label)}</td>"
@@ -183,7 +183,7 @@ def render_schedule_table_html(slots: list[dict[str, Any]]) -> str:
         )
     return (
         '<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;">'
-        "<thead><tr><th>Event</th><th>Room</th><th>Day</th><th>Time</th></tr></thead>"
+        "<thead><tr><th>Conference</th><th>Room</th><th>Day</th><th>Time</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody>"
         "</table>"
     )
@@ -788,8 +788,8 @@ def format_slots_summary(slots: list[dict[str, Any]]) -> str:
         return "- (No slot details)"
     lines = []
     for slot in slots:
-        sess = str(slot.get("sessionName") or "Session").strip()
-        ev = str(slot.get("eventName") or "").strip()
+        sess = str(slot.get("eventName") or "Event").strip()
+        ev = str(slot.get("conferenceName") or "").strip()
         starts = str(slot.get("startsAt") or "").strip()
         ends = str(slot.get("endsAt") or "").strip()
         room = str(slot.get("room") or "TBD").strip()
@@ -877,8 +877,8 @@ def render_judge_signup_email(
         or cfg.app_base_url
         or ""
     ).strip()
+    conference_names = _unique_nonempty([s.get("conferenceName") for s in slots])
     event_names = _unique_nonempty([s.get("eventName") for s in slots])
-    session_names = _unique_nonempty([s.get("sessionName") for s in slots])
     rooms = _unique_nonempty([s.get("room") for s in slots])
     locations = _unique_nonempty([s.get("location") for s in slots])
     state_names = _unique_nonempty([s.get("stateName") for s in slots])
@@ -893,8 +893,8 @@ def render_judge_signup_email(
     values = {
         "judge_name": judge_name or "Judge",
         "judge_email": judge_email or "",
+        "conference_name": ", ".join(conference_names) if conference_names else "TSA Conference",
         "event_name": ", ".join(event_names) if event_names else "TSA Event",
-        "session_name": ", ".join(session_names) if session_names else "TSA Session",
         "slot_time": "; ".join(slot_times) if slot_times else "TBD",
         "room": ", ".join(rooms) if rooms else "TBD",
         "location": ", ".join(locations) if locations else "TBD",
@@ -939,26 +939,26 @@ def send_judge_signup_confirmation(
 def send_signup_confirmation(
     email: str,
     name: str,
-    event_name: str,
+    conference_name: str,
     role: str,
     store: JsonStore | None = None,
 ) -> None:
     """Send a standard signup confirmation email."""
-    subject = f"Welcome to {event_name}!"
-    text = f"Hello {name},\n\nYou have successfully signed up as a {role} for {event_name}.\n\nBest regards,\nThe TSA Team"
+    subject = f"Welcome to {conference_name}!"
+    text = f"Hello {name},\n\nYou have successfully signed up as a {role} for {conference_name}.\n\nBest regards,\nThe TSA Team"
     send_mail(email, subject, text, store=store)
 
 
 def send_assignment_notification(
     email: str,
     name: str,
-    event_name: str,
+    conference_name: str,
     details: str,
     store: JsonStore | None = None,
 ) -> None:
     """Send an assignment notification email to a competitor or judge."""
-    subject = f"Assignment for {event_name}"
-    text = f"Hello {name},\n\nYou have been assigned to {event_name} with the following details:\n{details}\n\nBest regards,\nThe TSA Team"
+    subject = f"Assignment for {conference_name}"
+    text = f"Hello {name},\n\nYou have been assigned to {conference_name} with the following details:\n{details}\n\nBest regards,\nThe TSA Team"
     send_mail(email, subject, text, store=store)
 
 
@@ -966,7 +966,7 @@ def send_judge_approval_request(
     admin_emails: list[str],
     applicant_name: str,
     applicant_email: str,
-    event_name: str | None = None,
+    conference_name: str | None = None,
     store: JsonStore | None = None,
 ) -> None:
     """Notify admins of a judge approval request."""
@@ -974,7 +974,7 @@ def send_judge_approval_request(
     subject = f"Judge Approval Request for {applicant_name}"
     text = (
         f"Dear Admin,\n\nAn applicant named {applicant_name} ({applicant_email}) has requested to become a judge. "
-        f"Please review their application.\n\nEvent: {event_name if event_name else 'N/A'}\n\nBest regards,\nThe TSA Team"
+        f"Please review their application.\n\nEvent: {conference_name if conference_name else 'N/A'}\n\nBest regards,\nThe TSA Team"
     )
 
     for email in unique_emails:
@@ -985,13 +985,13 @@ def send_judge_authorization_decision(
     email: str,
     name: str,
     approved: bool,
-    event_name: str | None = None,
+    conference_name: str | None = None,
     store: JsonStore | None = None,
 ) -> None:
     """Notify a judge applicant of approval or denial."""
     subject = "Judge Authorization Decision"
     text = (
-        f"Hello {name},\n\nYour request to become a judge for {event_name if event_name else 'the event'} "
+        f"Hello {name},\n\nYour request to become a judge for {conference_name if conference_name else 'the conference'} "
         f"has been {'approved' if approved else 'denied'}.\n\nBest regards,\nThe TSA Team"
     )
     send_mail(email, subject, text, store=store)

@@ -18,8 +18,8 @@ def _future_window(days: int = 7) -> tuple[str, str, str]:
     return start_iso, end_iso, closes_iso
 
 
-def test_event_and_session_with_description_and_details(client: TestClient):
-    """Creating events/sessions with description and multi-line details."""
+def test_conference_and_event_with_description_and_details(client: TestClient):
+    """Creating conferences/events with description and multi-line details."""
     login_as(client, "admin@tsa.local", "password")
 
     start_iso, end_iso, _ = _future_window()
@@ -28,9 +28,9 @@ def test_event_and_session_with_description_and_details(client: TestClient):
     state = client.post("/api/states", json={"name": "Kansas", "code": "KS"}).json()
     state_id = state["id"]
 
-    # Create event with description and details
-    event = client.post(
-        "/api/events",
+    # Create conference with description and details
+    conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": "Kansas State Conference",
@@ -42,36 +42,36 @@ def test_event_and_session_with_description_and_details(client: TestClient):
             "endsAt": end_iso,
         },
     ).json()
-    event_id = event["id"]
+    conference_id = conference["id"]
 
-    assert event["description"] == "Annual statewide conference"
-    assert "Welcome to the Kansas State Conference!" in event["details"]
-    assert "Day 1: Opening ceremony" in event["details"]
+    assert conference["description"] == "Annual statewide conference"
+    assert "Welcome to the Kansas State Conference!" in conference["details"]
+    assert "Day 1: Opening ceremony" in conference["details"]
 
-    # Create session with description and details
-    session = client.post(
-        "/api/sessions",
+    # Create event with description and details
+    event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
+            "conferenceId": conference_id,
             "name": "Graphics Design Competition",
             "description": "Create visual designs",
             "details": "Judging Criteria:\n1. Creativity (40%)\n2. Technical skill (30%)\n3. Presentation (30%)\n\nRules:\n- Original work only\n- 10-minute time limit\n- Materials provided\n\nRoom 204 - Second floor",
             "location": "Room 204",
             "startsAt": start_iso,
             "endsAt": end_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 10, "room": "Room 204", "judgeCapacity": 2}],
         },
     ).json()
-    session_id = session["id"]
+    event_id = event["id"]
 
-    assert session["description"] == "Create visual designs"
-    assert "Judging Criteria:" in session["details"]
-    assert "Original work only" in session["details"]
+    assert event["description"] == "Create visual designs"
+    assert "Judging Criteria:" in event["details"]
+    assert "Original work only" in event["details"]
 
 
 def test_public_endpoints_return_description_and_details(client: TestClient):
-    """Pre-login reads include description and details for public events/sessions."""
+    """Pre-login reads include description and details for public conferences/events."""
     login_as(client, "admin@tsa.local", "password")
 
     start_iso, end_iso, _ = _future_window()
@@ -79,57 +79,57 @@ def test_public_endpoints_return_description_and_details(client: TestClient):
     state = client.post("/api/states", json={"name": "Missouri", "code": "MO"}).json()
     state_id = state["id"]
 
-    event = client.post(
-        "/api/events",
+    conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": "Missouri Regional",
             "level": "REGIONAL",
-            "description": "Regional showcase event",
-            "details": "Multi-day regional event with competitions and workshops.",
+            "description": "Regional showcase conference",
+            "details": "Multi-day regional conference with competitions and workshops.",
             "location": "Springfield",
             "startsAt": start_iso,
             "endsAt": end_iso,
             "category": "PUBLIC",
         },
     ).json()
-    event_id = event["id"]
+    conference_id = conference["id"]
 
-    session = client.post(
-        "/api/sessions",
+    event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
+            "conferenceId": conference_id,
             "name": "Extemporaneous Speaking",
             "description": "Prepared speech competition",
-            "details": "Speakers present on current events topics.\nJudges score based on content and delivery.",
+            "details": "Speakers present on current conferences topics.\nJudges score based on content and delivery.",
             "location": "Room 101",
             "startsAt": start_iso,
             "endsAt": end_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 15, "room": "Room 101", "judgeCapacity": 3}],
         },
     ).json()
 
     client.post("/api/auth/logout")
 
+    # GET /api/conferences/public
+    public_conferences = client.get("/api/conferences/public").json()
+    assert len(public_conferences) >= 1
+
+    ks_conference = next(e for e in public_conferences if e["id"] == conference_id)
+    assert ks_conference["description"] == "Regional showcase conference"
+    assert ks_conference["details"] == "Multi-day regional conference with competitions and workshops."
+
     # GET /api/events/public
     public_events = client.get("/api/events/public").json()
     assert len(public_events) >= 1
 
-    ks_event = next(e for e in public_events if e["id"] == event_id)
-    assert ks_event["description"] == "Regional showcase event"
-    assert ks_event["details"] == "Multi-day regional event with competitions and workshops."
-
-    # GET /api/sessions/public
-    public_sessions = client.get("/api/sessions/public").json()
-    assert len(public_sessions) >= 1
-
-    extemp = next(s for s in public_sessions if s["id"] == session["id"])
+    extemp = next(s for s in public_events if s["id"] == event["id"])
     assert extemp["description"] == "Prepared speech competition"
-    assert "Speakers present on current events topics." in extemp["details"]
+    assert "Speakers present on current conferences topics." in extemp["details"]
 
     # Test ?q= matching text inside details
-    search_results = client.get(f"/api/sessions/public?q=delivery").json()
+    search_results = client.get(f"/api/events/public?q=delivery").json()
     assert len(search_results) >= 1
     assert search_results[0]["details"] == extemp["details"]
 
@@ -143,11 +143,11 @@ def test_authenticated_endpoints_return_description_and_details(client: TestClie
     state = client.post("/api/states", json={"name": "Kansas", "code": "KS"}).json()
     state_id = state["id"]
 
-    event = client.post(
-        "/api/events",
+    conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
-            "name": "KS Chapter Event",
+            "name": "KS Chapter Conference",
             "level": "CHAPTER",
             "description": "Chapter-level workshop",
             "details": "Hands-on workshop for chapter members.",
@@ -157,12 +157,12 @@ def test_authenticated_endpoints_return_description_and_details(client: TestClie
             "category": "PUBLIC",
         },
     ).json()
-    event_id = event["id"]
+    conference_id = conference["id"]
 
-    session = client.post(
-        "/api/sessions",
+    event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
+            "conferenceId": conference_id,
             "name": "Interview Skills",
             "description": "Mock interview practice",
             "details": "Participants practice interview skills with professional judges.",
@@ -170,42 +170,42 @@ def test_authenticated_endpoints_return_description_and_details(client: TestClie
             "startsAt": start_iso,
             "endsAt": end_iso,
             "signupClosesAt": closes_iso,
-            "sessionType": "INTERVIEW",
+            "eventType": "INTERVIEW",
             "participationMode": "INDIVIDUAL",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 1, "room": "Room 305", "judgeCapacity": 1}],
         },
     ).json()
-    session_id = session["id"]
+    event_id = event["id"]
 
-    # GET /api/events (authenticated)
-    events_list = client.get("/api/events").json()
-    ks_chapter = next(e for e in events_list if e["id"] == event_id)
+    # GET /api/conferences (authenticated)
+    conferences_list = client.get("/api/conferences").json()
+    ks_chapter = next(e for e in conferences_list if e["id"] == conference_id)
     assert ks_chapter["description"] == "Chapter-level workshop"
     assert ks_chapter["details"] == "Hands-on workshop for chapter members."
 
-    # GET /api/events/{id}
-    event_detail = client.get(f"/api/events/{event_id}").json()
-    assert event_detail["description"] == "Chapter-level workshop"
-    assert event_detail["details"] == "Hands-on workshop for chapter members."
-    assert len(event_detail["sessions"]) >= 1
-    assert event_detail["sessions"][0]["description"] == "Mock interview practice"
-    assert event_detail["sessions"][0]["details"] == "Participants practice interview skills with professional judges."
+    # GET /api/conferences/{id}
+    conference_detail = client.get(f"/api/conferences/{conference_id}").json()
+    assert conference_detail["description"] == "Chapter-level workshop"
+    assert conference_detail["details"] == "Hands-on workshop for chapter members."
+    assert len(conference_detail["events"]) >= 1
+    assert conference_detail["events"][0]["description"] == "Mock interview practice"
+    assert conference_detail["events"][0]["details"] == "Participants practice interview skills with professional judges."
 
-    # GET /api/sessions
-    sessions_list = client.get("/api/sessions").json()
-    interview = next(s for s in sessions_list if s["id"] == session_id)
+    # GET /api/events
+    events_list = client.get("/api/events").json()
+    interview = next(s for s in events_list if s["id"] == event_id)
     assert interview["description"] == "Mock interview practice"
     assert interview["details"] == "Participants practice interview skills with professional judges."
 
-    # GET /api/sessions/{id}
-    session_detail = client.get(f"/api/sessions/{session_id}").json()
-    assert session_detail["description"] == "Mock interview practice"
-    assert session_detail["details"] == "Participants practice interview skills with professional judges."
+    # GET /api/events/{id}
+    event_detail = client.get(f"/api/events/{event_id}").json()
+    assert event_detail["description"] == "Mock interview practice"
+    assert event_detail["details"] == "Participants practice interview skills with professional judges."
 
     # Test ?q= matching details
-    search = client.get("/api/sessions?q=interview").json()
+    search = client.get("/api/events?q=interview").json()
     assert len(search) >= 1
-    assert search[0]["id"] == session_id
+    assert search[0]["id"] == event_id
 
     # Also verify a logged-in JUDGE user sees description and details
     res = client.post(
@@ -222,29 +222,29 @@ def test_authenticated_endpoints_return_description_and_details(client: TestClie
     client.post("/api/auth/logout")
     login_as(client, "judge@ks.local", "password123")
 
-    judge_events = client.get("/api/events").json()
-    judge_ev = next(e for e in judge_events if e["id"] == event_id)
+    judge_conferences = client.get("/api/conferences").json()
+    judge_ev = next(e for e in judge_conferences if e["id"] == conference_id)
     assert judge_ev["description"] == "Chapter-level workshop"
     assert judge_ev["details"] == "Hands-on workshop for chapter members."
 
-    judge_event_detail = client.get(f"/api/events/{event_id}").json()
-    assert judge_event_detail["description"] == "Chapter-level workshop"
-    assert judge_event_detail["details"] == "Hands-on workshop for chapter members."
-    assert judge_event_detail["sessions"][0]["description"] == "Mock interview practice"
-    assert judge_event_detail["sessions"][0]["details"] == "Participants practice interview skills with professional judges."
+    judge_conference_detail = client.get(f"/api/conferences/{conference_id}").json()
+    assert judge_conference_detail["description"] == "Chapter-level workshop"
+    assert judge_conference_detail["details"] == "Hands-on workshop for chapter members."
+    assert judge_conference_detail["events"][0]["description"] == "Mock interview practice"
+    assert judge_conference_detail["events"][0]["details"] == "Participants practice interview skills with professional judges."
 
-    judge_sessions = client.get("/api/sessions").json()
-    judge_sess = next(s for s in judge_sessions if s["id"] == session_id)
+    judge_events = client.get("/api/events").json()
+    judge_sess = next(s for s in judge_events if s["id"] == event_id)
     assert judge_sess["description"] == "Mock interview practice"
     assert judge_sess["details"] == "Participants practice interview skills with professional judges."
 
-    judge_sess_detail = client.get(f"/api/sessions/{session_id}").json()
+    judge_sess_detail = client.get(f"/api/events/{event_id}").json()
     assert judge_sess_detail["description"] == "Mock interview practice"
     assert judge_sess_detail["details"] == "Participants practice interview skills with professional judges."
 
 
-def test_restricted_events_and_sessions_do_not_leak_on_public(client: TestClient):
-    """Restricted events/sessions with description/details do not appear on /public endpoints."""
+def test_restricted_conferences_and_events_do_not_leak_on_public(client: TestClient):
+    """Restricted conferences/events with description/details do not appear on /public endpoints."""
     login_as(client, "admin@tsa.local", "password")
 
     start_iso, end_iso, _ = _future_window()
@@ -252,9 +252,9 @@ def test_restricted_events_and_sessions_do_not_leak_on_public(client: TestClient
     state = client.post("/api/states", json={"name": "Oklahoma", "code": "OK"}).json()
     state_id = state["id"]
 
-    # Create restricted event
-    restricted_event = client.post(
-        "/api/events",
+    # Create restricted conference
+    restricted_conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": "Admin-Only Planning Meeting",
@@ -267,20 +267,20 @@ def test_restricted_events_and_sessions_do_not_leak_on_public(client: TestClient
             "category": "RESTRICTED",
         },
     ).json()
-    event_id = restricted_event["id"]
+    conference_id = restricted_conference["id"]
 
-    # Create restricted session
-    restricted_session = client.post(
-        "/api/sessions",
+    # Create restricted event
+    restricted_event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
-            "name": "Secret Session",
-            "description": "Restricted session",
-            "details": "Top secret admin session.",
+            "conferenceId": conference_id,
+            "name": "Secret Event",
+            "description": "Restricted event",
+            "details": "Top secret admin event.",
             "location": "Room 999",
             "startsAt": start_iso,
             "endsAt": end_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "category": "RESTRICTED",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 5, "room": "Room 999", "judgeCapacity": 1}],
         },
@@ -289,11 +289,11 @@ def test_restricted_events_and_sessions_do_not_leak_on_public(client: TestClient
     client.post("/api/auth/logout")
 
     # Verify they don't appear on public endpoints
-    public_events = client.get("/api/events/public").json()
-    assert all(e["id"] != event_id for e in public_events)
+    public_conferences = client.get("/api/conferences/public").json()
+    assert all(e["id"] != conference_id for e in public_conferences)
 
-    public_sessions = client.get("/api/sessions/public").json()
-    assert all(s["id"] != restricted_session["id"] for s in public_sessions)
+    public_events = client.get("/api/events/public").json()
+    assert all(s["id"] != restricted_event["id"] for s in public_events)
 
     # Create judge user (re-login as admin first), then log out and verify 403 as judge
     login_as(client, "admin@tsa.local", "password")
@@ -311,17 +311,17 @@ def test_restricted_events_and_sessions_do_not_leak_on_public(client: TestClient
     client.post("/api/auth/logout")
     login_as(client, "judge@ok.local", "password123")
 
+    # Attempt to access restricted conference
+    response = client.get(f"/api/conferences/{conference_id}")
+    assert response.status_code == 403
+
     # Attempt to access restricted event
-    response = client.get(f"/api/events/{event_id}")
-    assert response.status_code == 403
-
-    # Attempt to access restricted session
-    response = client.get(f"/api/sessions/{restricted_session['id']}")
+    response = client.get(f"/api/events/{restricted_event['id']}")
     assert response.status_code == 403
 
 
-def test_patch_events_and_sessions_update_description_and_details(client: TestClient):
-    """PATCH /api/events/{id} and /api/sessions/{id} update description and details, including clearing."""
+def test_patch_conferences_and_events_update_description_and_details(client: TestClient):
+    """PATCH /api/conferences/{id} and /api/events/{id} update description and details, including clearing."""
     login_as(client, "admin@tsa.local", "password")
 
     start_iso, end_iso, _ = _future_window()
@@ -329,8 +329,8 @@ def test_patch_events_and_sessions_update_description_and_details(client: TestCl
     state = client.post("/api/states", json={"name": "Texas", "code": "TX"}).json()
     state_id = state["id"]
 
-    event = client.post(
-        "/api/events",
+    conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
             "name": "Texas State",
@@ -342,34 +342,53 @@ def test_patch_events_and_sessions_update_description_and_details(client: TestCl
             "endsAt": end_iso,
         },
     ).json()
-    event_id = event["id"]
+    conference_id = conference["id"]
 
-    session = client.post(
-        "/api/sessions",
+    event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
-            "name": "Original Session",
-            "description": "Original session description",
-            "details": "Original session details.",
+            "conferenceId": conference_id,
+            "name": "Original Event",
+            "description": "Original event description",
+            "details": "Original event details.",
             "location": "Room 100",
             "startsAt": start_iso,
             "endsAt": end_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 10, "room": "Room 100", "judgeCapacity": 2}],
         },
     ).json()
-    session_id = session["id"]
+    event_id = event["id"]
+
+    # PATCH conference with new description and details
+    update_conference = client.patch(
+        f"/api/conferences/{conference_id}",
+        json={
+            "description": "Updated conference description",
+            "details": "Updated conference details.\nEven more lines now.",
+        },
+    ).json()
+    assert update_conference["description"] == "Updated conference description"
+    assert update_conference["details"] == "Updated conference details.\nEven more lines now."
+
+    # Clear conference details
+    clear_conference = client.patch(
+        f"/api/conferences/{conference_id}",
+        json={"details": ""},
+    ).json()
+    assert clear_conference["details"] == ""
+    assert clear_conference["description"] == "Updated conference description"
 
     # PATCH event with new description and details
     update_event = client.patch(
         f"/api/events/{event_id}",
         json={
             "description": "Updated event description",
-            "details": "Updated event details.\nEven more lines now.",
+            "details": "Updated event details.",
         },
     ).json()
     assert update_event["description"] == "Updated event description"
-    assert update_event["details"] == "Updated event details.\nEven more lines now."
+    assert update_event["details"] == "Updated event details."
 
     # Clear event details
     clear_event = client.patch(
@@ -378,25 +397,6 @@ def test_patch_events_and_sessions_update_description_and_details(client: TestCl
     ).json()
     assert clear_event["details"] == ""
     assert clear_event["description"] == "Updated event description"
-
-    # PATCH session with new description and details
-    update_session = client.patch(
-        f"/api/sessions/{session_id}",
-        json={
-            "description": "Updated session description",
-            "details": "Updated session details.",
-        },
-    ).json()
-    assert update_session["description"] == "Updated session description"
-    assert update_session["details"] == "Updated session details."
-
-    # Clear session details
-    clear_session = client.patch(
-        f"/api/sessions/{session_id}",
-        json={"details": ""},
-    ).json()
-    assert clear_session["details"] == ""
-    assert clear_session["description"] == "Updated session description"
 
     # Test RBAC: non-admin judge cannot patch
     client.post("/api/admin/users", json={
@@ -409,10 +409,10 @@ def test_patch_events_and_sessions_update_description_and_details(client: TestCl
     client.post("/api/auth/logout")
     login_as(client, "judge@tx.local", "password123")
 
-    response = client.patch(f"/api/events/{event_id}", json={"description": "Hacked"})
+    response = client.patch(f"/api/conferences/{conference_id}", json={"description": "Hacked"})
     assert response.status_code == 403
 
-    response = client.patch(f"/api/sessions/{session_id}", json={"description": "Hacked"})
+    response = client.patch(f"/api/events/{event_id}", json={"description": "Hacked"})
     assert response.status_code == 403
 
     # Test RBAC: cross-state admin cannot patch
@@ -432,15 +432,15 @@ def test_patch_events_and_sessions_update_description_and_details(client: TestCl
     client.post("/api/auth/logout")
     login_as(client, "nyadmin@ny.local", "password123")
 
-    response = client.patch(f"/api/events/{event_id}", json={"description": "Cross-state edit"})
+    response = client.patch(f"/api/conferences/{conference_id}", json={"description": "Cross-state edit"})
     assert response.status_code == 403
 
-    response = client.patch(f"/api/sessions/{session_id}", json={"description": "Cross-state edit"})
+    response = client.patch(f"/api/events/{event_id}", json={"description": "Cross-state edit"})
     assert response.status_code == 403
 
 
 def test_legacy_compatibility_missing_details_key(client: TestClient):
-    """Events/sessions saved without 'details' key still return 'details': '' on all endpoints."""
+    """Conferences/events saved without 'details' key still return 'details': '' on all endpoints."""
     login_as(client, "admin@tsa.local", "password")
 
     start_iso, end_iso, _ = _future_window()
@@ -448,72 +448,72 @@ def test_legacy_compatibility_missing_details_key(client: TestClient):
     state = client.post("/api/states", json={"name": "Florida", "code": "FL"}).json()
     state_id = state["id"]
 
-    # Create event and session, then manually remove the 'details' key from store
-    event = client.post(
-        "/api/events",
+    # Create conference and event, then manually remove the 'details' key from store
+    conference = client.post(
+        "/api/conferences",
         json={
             "stateId": state_id,
-            "name": "Legacy Event",
+            "name": "Legacy Conference",
             "level": "STATE",
-            "description": "Legacy event description",
+            "description": "Legacy conference description",
             "location": "Miami",
             "startsAt": start_iso,
             "endsAt": end_iso,
         },
     ).json()
-    event_id = event["id"]
+    conference_id = conference["id"]
 
-    session = client.post(
-        "/api/sessions",
+    event = client.post(
+        "/api/events",
         json={
-            "eventId": event_id,
-            "name": "Legacy Session",
-            "description": "Legacy session description",
+            "conferenceId": conference_id,
+            "name": "Legacy Event",
+            "description": "Legacy event description",
             "location": "Room 202",
             "startsAt": start_iso,
             "endsAt": end_iso,
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "timeSlots": [{"startsAt": start_iso, "endsAt": end_iso, "capacity": 8, "room": "Room 202", "judgeCapacity": 2}],
         },
     ).json()
-    session_id = session["id"]
+    event_id = event["id"]
 
     # Access store directly to remove 'details' key
     store = client.app.state.store
+    stored_conference = store.get_conference(conference_id)
+    stored_conference.pop("details", None)
+    store.save_conference(stored_conference)
+
     stored_event = store.get_event(event_id)
     stored_event.pop("details", None)
     store.save_event(stored_event)
 
-    stored_session = store.get_session(session_id)
-    stored_session.pop("details", None)
-    store.save_session(stored_session)
-
     # Verify public endpoints return empty string for details
     client.post("/api/auth/logout")
 
+    public_conferences = client.get("/api/conferences/public").json()
+    legacy_conference = next(e for e in public_conferences if e["id"] == conference_id)
+    assert legacy_conference["description"] == "Legacy conference description"
+    assert legacy_conference["details"] == ""
+
     public_events = client.get("/api/events/public").json()
-    legacy_event = next(e for e in public_events if e["id"] == event_id)
+    legacy_event = next(s for s in public_events if s["id"] == event_id)
     assert legacy_event["description"] == "Legacy event description"
     assert legacy_event["details"] == ""
-
-    public_sessions = client.get("/api/sessions/public").json()
-    legacy_session = next(s for s in public_sessions if s["id"] == session_id)
-    assert legacy_session["description"] == "Legacy session description"
-    assert legacy_session["details"] == ""
 
     # Verify authenticated endpoints also return empty string
     login_as(client, "admin@tsa.local", "password")
 
+    conferences_list = client.get("/api/conferences").json()
+    auth_conference = next(e for e in conferences_list if e["id"] == conference_id)
+    assert auth_conference["details"] == ""
+
+    conference_detail = client.get(f"/api/conferences/{conference_id}").json()
+    assert conference_detail["details"] == ""
+
     events_list = client.get("/api/events").json()
-    auth_event = next(e for e in events_list if e["id"] == event_id)
+    auth_event = next(s for s in events_list if s["id"] == event_id)
     assert auth_event["details"] == ""
 
     event_detail = client.get(f"/api/events/{event_id}").json()
     assert event_detail["details"] == ""
-
-    sessions_list = client.get("/api/sessions").json()
-    auth_session = next(s for s in sessions_list if s["id"] == session_id)
-    assert auth_session["details"] == ""
-
-    session_detail = client.get(f"/api/sessions/{session_id}").json()
-    assert session_detail["details"] == ""

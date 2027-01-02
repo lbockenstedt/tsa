@@ -169,7 +169,7 @@ export async function renderRegistrations(container, { user }) {
   }
 
   const isAdmin = user && user.role === 'ADMIN';
-  const events = await apiGet('/events');
+  const conferences = await apiGet('/conferences');
   let registrations = [];
   if (isAdmin) {
     try {
@@ -186,9 +186,9 @@ export async function renderRegistrations(container, { user }) {
         <h3>Register for a Conference</h3>
         <div class="form-grid" style="margin-top:0.5rem;">
           <div class="span-full">
-            <label for="reg-event">Conference:</label>
-            <select id="reg-event">
-              ${events.map((ev) => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('')}
+            <label for="reg-conference">Conference:</label>
+            <select id="reg-conference">
+              ${conferences.map((ev) => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('')}
             </select>
           </div>
           <div><label for="reg-name">Registrant name:</label><input type="text" id="reg-name"></div>
@@ -211,7 +211,7 @@ export async function renderRegistrations(container, { user }) {
               ${registrations.map((r) => `
                 <tr>
                   <td>${esc(r.invoiceNumber || '—')}</td>
-                  <td>${esc(r.conferenceName || r.eventId)}</td>
+                  <td>${esc(r.conferenceName || r.conferenceId)}</td>
                   <td>${esc(r.name)} (${esc(r.email)})</td>
                   <td>$${Number(r.feeTotal ?? 0).toFixed(2)}${r.chapterMemberDiscount ? ' <span class="badge ok">member discount</span>' : ''}</td>
                   <td>${esc(r.status || 'CONFIRMED')}</td>
@@ -226,14 +226,14 @@ export async function renderRegistrations(container, { user }) {
   if (registerBtn) {
     registerBtn.addEventListener('click', async () => {
       const fb = document.getElementById('registration-feedback');
-      const eventId = Number(document.getElementById('reg-event').value);
-      if (!eventId) {
+      const conferenceId = Number(document.getElementById('reg-conference').value);
+      if (!conferenceId) {
         fb.innerText = 'Choose a conference first.';
         return;
       }
       try {
         const reg = await apiPost('/registrations', {
-          eventId,
+          conferenceId,
           name: document.getElementById('reg-name').value,
           email: document.getElementById('reg-email').value,
         });

@@ -3,7 +3,7 @@ import { apiGet, apiPost, esc } from '../api.js';
 export function renderLogin(container, { onAuth, navigate }) {
   container.innerHTML = `
     <div class="auth-card" style="margin-bottom:0.75rem;">
-      <button type="button" onclick="location.hash='#/judge'" style="width:100%;padding:0.85rem 1rem;font-size:1.05rem;font-weight:600;">Browse Event Schedule (No Login Required)</button>
+      <button type="button" onclick="location.hash='#/judge'" style="width:100%;padding:0.85rem 1rem;font-size:1.05rem;font-weight:600;">Browse Conference Schedule (No Login Required)</button>
     </div>
     <div class="card auth-card">
       <h2>Log in</h2>
@@ -50,7 +50,7 @@ export function renderLogin(container, { onAuth, navigate }) {
     try {
       const user = await apiPost('/auth/login', { email, password });
       onAuth(user);
-      navigate(user.role === 'JUDGE' ? '/mine' : '/events');
+      navigate(user.role === 'JUDGE' ? '/mine' : '/conferences');
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';
@@ -228,7 +228,7 @@ export function renderRegister(container, { onAuth, navigate }) {
         hasLaptop: role === 'JUDGE' && Boolean(document.getElementById('reg-has-laptop')?.checked),
       });
       onAuth(user);
-      navigate(user.role === 'JUDGE' ? '/mine' : '/events');
+      navigate(user.role === 'JUDGE' ? '/mine' : '/conferences');
     } catch (error) {
       const errorDiv = document.getElementById('error');
       errorDiv.textContent = error.message || 'Request failed';

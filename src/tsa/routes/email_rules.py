@@ -27,16 +27,16 @@ router = APIRouter(prefix="/api/admin/email-rules", tags=["email-rules"])
 class EmailRuleCreateIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     enabled: bool = True
-    scope: Literal["GLOBAL", "STATE", "EVENT"] = "EVENT"
+    scope: Literal["GLOBAL", "STATE", "CONFERENCE"] = "CONFERENCE"
     stateId: Optional[int] = None
-    eventId: Optional[int] = None
+    conferenceId: Optional[int] = None
     recipientRoles: List[Literal["JUDGE", "STUDENT", "ADMIN"]] = Field(..., min_length=1)
-    recipientScope: Literal["EVENT_SIGNUPS", "STATE_USERS"] = "EVENT_SIGNUPS"
-    triggerType: Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"] = "RELATIVE_TO_EVENT"
+    recipientScope: Literal["CONFERENCE_SIGNUPS", "STATE_USERS"] = "CONFERENCE_SIGNUPS"
+    triggerType: Literal["RELATIVE_TO_CONFERENCE", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"] = "RELATIVE_TO_CONFERENCE"
     offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
     offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
     offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
-    referencePoint: Optional[Literal["EVENT_START", "EVENT_END"]] = None
+    referencePoint: Optional[Literal["CONFERENCE_START", "CONFERENCE_END"]] = None
     scheduledAt: Optional[str] = None
     subject: str = Field(..., min_length=1, max_length=300)
     body: str = Field(..., min_length=1, max_length=20000)
@@ -47,16 +47,16 @@ class EmailRuleCreateIn(BaseModel):
 class EmailRuleUpdateIn(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     enabled: Optional[bool] = None
-    scope: Optional[Literal["GLOBAL", "STATE", "EVENT"]] = None
+    scope: Optional[Literal["GLOBAL", "STATE", "CONFERENCE"]] = None
     stateId: Optional[int] = None
-    eventId: Optional[int] = None
+    conferenceId: Optional[int] = None
     recipientRoles: Optional[List[Literal["JUDGE", "STUDENT", "ADMIN"]]] = Field(default=None, min_length=1)
-    recipientScope: Optional[Literal["EVENT_SIGNUPS", "STATE_USERS"]] = None
-    triggerType: Optional[Literal["RELATIVE_TO_EVENT", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"]] = None
+    recipientScope: Optional[Literal["CONFERENCE_SIGNUPS", "STATE_USERS"]] = None
+    triggerType: Optional[Literal["RELATIVE_TO_CONFERENCE", "SPECIFIC_DATE", "ON_SIGNUP", "ON_UNREGISTER", "ON_JUDGE_REMOVED", "ON_NEW_USER_PASSWORD"]] = None
     offsetValue: Optional[int] = Field(default=None, ge=0, le=36500)
     offsetUnit: Optional[Literal["MINUTES", "HOURS", "DAYS"]] = None
     offsetDirection: Optional[Literal["BEFORE", "AFTER"]] = None
-    referencePoint: Optional[Literal["EVENT_START", "EVENT_END"]] = None
+    referencePoint: Optional[Literal["CONFERENCE_START", "CONFERENCE_END"]] = None
     scheduledAt: Optional[str] = None
     subject: Optional[str] = Field(default=None, min_length=1, max_length=300)
     body: Optional[str] = Field(default=None, min_length=1, max_length=20000)
@@ -67,14 +67,14 @@ class EmailRuleUpdateIn(BaseModel):
 class EmailRulePreviewIn(BaseModel):
     subject: str = Field(..., min_length=1, max_length=300)
     body: str = Field(..., min_length=1, max_length=20000)
-    eventId: Optional[int] = None
+    conferenceId: Optional[int] = None
     stateId: Optional[int] = None
     recipientRole: Literal["JUDGE", "STUDENT", "ADMIN"] = "JUDGE"
 
 
 class EmailRuleTestIn(BaseModel):
     toEmail: Optional[str] = None
-    eventId: Optional[int] = None
+    conferenceId: Optional[int] = None
 
 
 class JudgeSignupCustomizeIn(BaseModel):
@@ -123,12 +123,12 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
         doc_ids.append(doc_id)
     data["attachmentDocIds"] = doc_ids
 
-    scope = data.get("scope") or "EVENT"
+    scope = data.get("scope") or "CONFERENCE"
     if scope == "GLOBAL":
         if not is_super_admin(admin):
             raise HTTPException(403, "Only super admins can manage global email rules")
         data["stateId"] = None
-        data["eventId"] = None
+        data["conferenceId"] = None
     elif scope == "STATE":
         target_state_id = data.get("stateId")
         if target_state_id is None and not is_super_admin(admin):
@@ -139,29 +139,29 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
         if not store.get_state(int(target_state_id)):
             raise HTTPException(404, "State not found")
         data["stateId"] = int(target_state_id)
-        data["eventId"] = None
-    elif scope == "EVENT":
-        event_id = data.get("eventId")
-        if event_id is None:
-            raise HTTPException(400, "eventId is required for EVENT scope")
-        ev = store.get_event(int(event_id))
+        data["conferenceId"] = None
+    elif scope == "CONFERENCE":
+        conference_id = data.get("conferenceId")
+        if conference_id is None:
+            raise HTTPException(400, "conferenceId is required for CONFERENCE scope")
+        ev = store.get_conference(int(conference_id))
         if not ev:
-            raise HTTPException(404, "Event not found")
+            raise HTTPException(404, "Conference not found")
         assert_state_access(admin, ev["stateId"])
-        data["eventId"] = ev["id"]
+        data["conferenceId"] = ev["id"]
         data["stateId"] = ev["stateId"]
     else:
         raise HTTPException(400, "Invalid rule scope")
 
-    trigger = data.get("triggerType") or "RELATIVE_TO_EVENT"
-    if trigger == "RELATIVE_TO_EVENT":
+    trigger = data.get("triggerType") or "RELATIVE_TO_CONFERENCE"
+    if trigger == "RELATIVE_TO_CONFERENCE":
         offset_val = data.get("offsetValue")
         if offset_val is None or int(offset_val) < 0:
-            raise HTTPException(400, "offsetValue (>= 0) is required for relative event schedules")
+            raise HTTPException(400, "offsetValue (>= 0) is required for relative conference schedules")
         data["offsetValue"] = int(offset_val)
         data["offsetUnit"] = data.get("offsetUnit") or "DAYS"
         data["offsetDirection"] = data.get("offsetDirection") or "BEFORE"
-        data["referencePoint"] = data.get("referencePoint") or "EVENT_START"
+        data["referencePoint"] = data.get("referencePoint") or "CONFERENCE_START"
         data["scheduledAt"] = None
     elif trigger == "SPECIFIC_DATE":
         raw_dt = str(data.get("scheduledAt") or "").strip()
@@ -188,24 +188,24 @@ def _validate_and_normalize_rule(store: JsonStore, admin: Dict[str, Any], raw: D
         raise HTTPException(400, "Invalid triggerType")
 
     data["enabled"] = bool(data.get("enabled", True))
-    data["recipientScope"] = data.get("recipientScope") or "EVENT_SIGNUPS"
+    data["recipientScope"] = data.get("recipientScope") or "CONFERENCE_SIGNUPS"
     data["updatedBy"] = admin.get("email", "admin")
     return data
 
 
 def _enrich_rule(
     rule: Dict[str, Any],
-    events_by_id: Dict[int, Dict[str, Any]],
+    conferences_by_id: Dict[int, Dict[str, Any]],
     states_by_id: Dict[int, str],
     *,
     inherited: bool = False,
     read_only: bool = False,
 ) -> Dict[str, Any]:
-    ev = events_by_id.get(rule.get("eventId")) if rule.get("eventId") is not None else None
+    ev = conferences_by_id.get(rule.get("conferenceId")) if rule.get("conferenceId") is not None else None
     st_name = states_by_id.get(rule.get("stateId"), "") if rule.get("stateId") is not None else ""
     return {
         **rule,
-        "eventName": ev.get("name", "") if ev else "",
+        "conferenceName": ev.get("name", "") if ev else "",
         "stateName": st_name,
         "inherited": inherited,
         "readOnly": read_only,
@@ -215,20 +215,20 @@ def _enrich_rule(
 def _sample_context(
     store: JsonStore,
     admin: Dict[str, Any],
-    event_id: Optional[int],
+    conference_id: Optional[int],
     state_id: Optional[int],
     recipient_role: str = "JUDGE",
 ) -> Dict[str, Any]:
     ev: Dict[str, Any] = {}
-    if event_id is not None:
-        found = store.get_event(event_id)
+    if conference_id is not None:
+        found = store.get_conference(conference_id)
         if not found:
-            raise HTTPException(404, "Event not found")
+            raise HTTPException(404, "Conference not found")
         assert_state_access(admin, found["stateId"])
         ev = found
     elif state_id is not None:
         assert_state_access(admin, state_id)
-        ev_list = store.list_events(state_id=state_id)
+        ev_list = store.list_conferences(state_id=state_id)
         if ev_list:
             ev = ev_list[0]
     if not ev:
@@ -249,8 +249,8 @@ def _sample_context(
         "recipientName": admin.get("name") or "Alex Rivera",
         "recipientEmail": admin.get("email") or "recipient@example.org",
         "recipientRole": recipient_role,
-        "event": ev,
-        "session": {
+        "conference": ev,
+        "event": {
             "name": "Software Development",
             "description": "Team software design and presentation",
             "details": "Bring a charged laptop and 3 printed copies of your documentation.",
@@ -259,8 +259,8 @@ def _sample_context(
         "stateName": state_name,
         "slots": [
             {
-                "eventName": ev.get("name", "TSA Event"),
-                "sessionName": "Software Development",
+                "conferenceName": ev.get("name", "TSA Conference"),
+                "eventName": "Software Development",
                 "startsAt": ev.get("startsAt", "2027-04-15T09:00:00Z"),
                 "endsAt": ev.get("endsAt", "2027-04-15T11:00:00Z"),
                 "room": "Room 204",
@@ -278,7 +278,7 @@ def _sample_context(
 async def list_email_rules(
     request: Request,
     stateId: Optional[int] = Query(None),
-    eventId: Optional[int] = Query(None),
+    conferenceId: Optional[int] = Query(None),
     triggerType: Optional[str] = Query(None),
     admin: Dict[str, Any] = Depends(require_role("ADMIN")),
 ):
@@ -290,20 +290,20 @@ async def list_email_rules(
     else:
         effective_state_id = stateId
 
-    rules = store.list_email_rules(state_id=effective_state_id, event_id=eventId)
+    rules = store.list_email_rules(state_id=effective_state_id, conference_id=conferenceId)
     if triggerType:
         rules = [r for r in rules if r.get("triggerType") == triggerType]
 
-    events_by_id = {e["id"]: e for e in store.list_events()}
+    conferences_by_id = {e["id"]: e for e in store.list_conferences()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
-    enriched = [_enrich_rule(r, events_by_id, states_by_id) for r in rules]
+    enriched = [_enrich_rule(r, conferences_by_id, states_by_id) for r in rules]
 
-    if not is_super_admin(admin) and eventId is None and (not triggerType or triggerType == "ON_SIGNUP"):
+    if not is_super_admin(admin) and conferenceId is None and (not triggerType or triggerType == "ON_SIGNUP"):
         admin_state_id = admin.get("stateId")
         state_sys_key = f"judge_signup_state_{admin_state_id}"
         if not any(r.get("systemKey") == state_sys_key for r in enriched):
             global_rule = store.ensure_default_judge_signup_rule()
-            enriched.insert(0, _enrich_rule(global_rule, events_by_id, states_by_id, inherited=True, read_only=True))
+            enriched.insert(0, _enrich_rule(global_rule, conferences_by_id, states_by_id, inherited=True, read_only=True))
 
     return {
         "rules": enriched,
@@ -325,9 +325,9 @@ async def create_email_rule(
     store: JsonStore = request.app.state.store
     normalized = _validate_and_normalize_rule(store, admin, body.model_dump())
     saved = store.save_email_rule(normalized)
-    events_by_id = {e["id"]: e for e in store.list_events()}
+    conferences_by_id = {e["id"]: e for e in store.list_conferences()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
-    return _enrich_rule(saved, events_by_id, states_by_id)
+    return _enrich_rule(saved, conferences_by_id, states_by_id)
 
 
 @router.patch("/{rule_id}", response_model=Dict[str, Any])
@@ -355,9 +355,9 @@ async def update_email_rule(
     if sys_key.startswith("judge_signup_"):
         merged["scope"] = existing["scope"]
         merged["stateId"] = existing.get("stateId")
-        merged["eventId"] = None
+        merged["conferenceId"] = None
         merged["recipientRoles"] = ["JUDGE"]
-        merged["recipientScope"] = "EVENT_SIGNUPS"
+        merged["recipientScope"] = "CONFERENCE_SIGNUPS"
         merged["triggerType"] = "ON_SIGNUP"
     normalized = _validate_and_normalize_rule(store, admin, merged)
     if attachments_untouched:
@@ -365,9 +365,9 @@ async def update_email_rule(
     if sys_key:
         normalized["systemKey"] = sys_key
     saved = store.save_email_rule(normalized)
-    events_by_id = {e["id"]: e for e in store.list_events()}
+    conferences_by_id = {e["id"]: e for e in store.list_conferences()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
-    return _enrich_rule(saved, events_by_id, states_by_id)
+    return _enrich_rule(saved, conferences_by_id, states_by_id)
 
 
 @router.post("/judge-signup/customize", response_model=Dict[str, Any])
@@ -396,9 +396,9 @@ async def customize_judge_signup_rule(
             "enabled": True,
             "scope": "STATE",
             "stateId": int(target_state_id),
-            "eventId": None,
+            "conferenceId": None,
             "recipientRoles": ["JUDGE"],
-            "recipientScope": "EVENT_SIGNUPS",
+            "recipientScope": "CONFERENCE_SIGNUPS",
             "triggerType": "ON_SIGNUP",
             "offsetValue": None,
             "offsetUnit": None,
@@ -409,9 +409,9 @@ async def customize_judge_signup_rule(
             "body": global_rule.get("body", DEFAULT_JUDGE_SIGNUP_BODY),
             "updatedBy": admin.get("email", "admin"),
         })
-    events_by_id = {e["id"]: e for e in store.list_events()}
+    conferences_by_id = {e["id"]: e for e in store.list_conferences()}
     states_by_id = {s["id"]: s.get("name", "") for s in store.list_states()}
-    return _enrich_rule(existing, events_by_id, states_by_id)
+    return _enrich_rule(existing, conferences_by_id, states_by_id)
 
 
 @router.delete("/{rule_id}", status_code=204)
@@ -439,7 +439,7 @@ async def preview_email_rule(
 ):
     store: JsonStore = request.app.state.store
     target_state_id = body.stateId if is_super_admin(admin) else admin.get("stateId")
-    ctx = _sample_context(store, admin, body.eventId, target_state_id, body.recipientRole)
+    ctx = _sample_context(store, admin, body.conferenceId, target_state_id, body.recipientRole)
     subject, rendered_body = render_email_rule(body.subject, body.body, ctx, store=store)
     return {"subject": subject, "body": rendered_body}
 
@@ -462,7 +462,7 @@ async def send_test_email_rule(
     if not to_email or "@" not in to_email:
         raise HTTPException(400, "A valid recipient email address is required")
 
-    ev_id = body.eventId if body.eventId is not None else rule.get("eventId")
+    ev_id = body.conferenceId if body.conferenceId is not None else rule.get("conferenceId")
     roles = rule.get("recipientRoles") or ["JUDGE"]
     ctx = _sample_context(store, admin, ev_id, rule.get("stateId"), roles[0])
     ctx["recipientEmail"] = to_email
@@ -512,22 +512,22 @@ async def list_attachable_documents(
     request: Request,
     admin: Dict[str, Any] = Depends(require_role("ADMIN")),
 ):
-    """List uploaded FILE documents (event + session repositories) the admin may attach to email rules."""
+    """List uploaded FILE documents (conference + event repositories) the admin may attach to email rules."""
     store: JsonStore = request.app.state.store
     docs: List[Dict[str, Any]] = []
-    for ev in store.list_events():
+    for ev in store.list_conferences():
         try:
             assert_state_access(admin, ev["stateId"])
         except HTTPException:
             continue
         ev_id = int(ev["id"])
-        sessions = store.list_sessions(state_id=ev.get("stateId"), event_id=ev_id)
-        sess_names = {int(s["id"]): s.get("name", "") for s in sessions}
+        events = store.list_events(state_id=ev.get("stateId"), conference_id=ev_id)
+        sess_names = {int(s["id"]): s.get("name", "") for s in events}
         candidates: list[tuple[Dict[str, Any], str]] = [
-            (d, "") for d in store.list_event_documents(ev_id)
+            (d, "") for d in store.list_conference_documents(ev_id)
         ]
-        for sess in sessions:
-            for d in store.list_session_documents(int(sess["id"])):
+        for sess in events:
+            for d in store.list_event_documents(int(sess["id"])):
                 candidates.append((d, sess_names.get(int(sess["id"]), "")))
         for d, sess_name in candidates:
             if d.get("kind") != "FILE":
@@ -538,12 +538,12 @@ async def list_attachable_documents(
                 "fileName": d.get("fileName"),
                 "contentType": d.get("contentType"),
                 "scope": d.get("scope"),
+                "conferenceId": d.get("conferenceId"),
                 "eventId": d.get("eventId"),
-                "sessionId": d.get("sessionId"),
-                "eventName": ev.get("name", ""),
-                "sessionName": sess_name,
+                "conferenceName": ev.get("name", ""),
+                "eventName": sess_name,
             })
-    docs.sort(key=lambda d: (str(d.get("eventName") or ""), str(d.get("title") or "")))
+    docs.sort(key=lambda d: (str(d.get("conferenceName") or ""), str(d.get("title") or "")))
     return {"documents": docs}
 
 

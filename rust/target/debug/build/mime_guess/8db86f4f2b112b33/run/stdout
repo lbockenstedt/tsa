@@ -1,0 +1,1 @@
+cargo:rustc-env=MIME_TYPES_GENERATED_PATH=/Users/lbockenstedt/vscode/tsa/rust/target/debug/build/mime_guess/8db86f4f2b112b33/out/mime_types_generated.rs

@@ -93,10 +93,10 @@ export function fmtDate(iso) {
  * Map a level constant to a human-readable label.
  */
 const _levelLabels = {
-  STATE: 'State Event',
-  REGIONAL: 'Regional Event',
-  CHAPTER: 'Chapter Event',
-  NATIONAL: 'National Event',
+  STATE: 'State Conference',
+  REGIONAL: 'Regional Conference',
+  CHAPTER: 'Chapter Conference',
+  NATIONAL: 'National Conference',
 };
 
 export function levelLabel(level) {

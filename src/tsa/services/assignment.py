@@ -107,14 +107,14 @@ def build_assignment_rows(competitor_placements: List[Dict[str, Any]], judge_pla
 
     return assignment_rows
 
-def run_assignment(store: JsonStore, session_id: int) -> List[Dict[str, Any]]:
+def run_assignment(store: JsonStore, event_id: int) -> List[Dict[str, Any]]:
     with store.transaction():
-        session = store.get_session(session_id)
-        if not session:
-            raise HTTPException(404, "Session not found")
-        if not session.get("timeSlots"):
-            raise HTTPException(400, "Session has no time slots")
-        signups = session.get("signups", [])
+        event = store.get_event(event_id)
+        if not event:
+            raise HTTPException(404, "Event not found")
+        if not event.get("timeSlots"):
+            raise HTTPException(400, "Event has no time slots")
+        signups = event.get("signups", [])
         competitor_signups = [s for s in signups if s["role"] == "COMPETITOR"]
         if not competitor_signups:
             raise HTTPException(400, "No competitors signed up")
@@ -122,7 +122,7 @@ def run_assignment(store: JsonStore, session_id: int) -> List[Dict[str, Any]]:
         if not judge_signups:
             raise HTTPException(400, "No authorized judges signed up")
 
-        slots = session["timeSlots"]
+        slots = event["timeSlots"]
         competitor_placements = place_competitors(slots, competitor_signups)
         judge_placements = assign_judges_to_slots(competitor_placements, slots, judge_signups)
         assignments = build_assignment_rows(competitor_placements, judge_placements)
@@ -130,12 +130,12 @@ def run_assignment(store: JsonStore, session_id: int) -> List[Dict[str, Any]]:
         # Assign auto-increment IDs
         for assignment in assignments:
             assignment["id"] = store.next_id("assignment")
-            assignment["sessionId"] = session_id
-            assignment["eventId"] = session["eventId"]
-            assignment["stateId"] = session["stateId"]
+            assignment["eventId"] = event_id
+            assignment["conferenceId"] = event["conferenceId"]
+            assignment["stateId"] = event["stateId"]
 
-        session["assignments"] = assignments
-        session["status"] = "ASSIGNED"
-        store.save_session(session)
+        event["assignments"] = assignments
+        event["status"] = "ASSIGNED"
+        store.save_event(event)
 
         return assignments

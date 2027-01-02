@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.encoders import jsonable_encoder
 from tsa.store import JsonStore
 from tsa.config import get_settings
-from tsa.routes import auth, states, events, sessions, session_ops, admin, signups, organizations, documents, email_rules, chat, modules, membership, rubric_score
+from tsa.routes import auth, states, conferences, events, event_ops, admin, signups, organizations, documents, email_rules, chat, modules, membership, rubric_score
 from tsa.services.email_scheduler import email_scheduler_loop
 
 BOOT_ID = secrets.token_hex(8)
@@ -72,10 +72,10 @@ def create_app(data_dir: str | Path | None = None, seed: bool = True) -> FastAPI
 
     app.include_router(auth.router)
     app.include_router(states.router)
-    app.include_router(events.router)
+    app.include_router(conferences.router)
     app.include_router(signups.router)
-    app.include_router(session_ops.router)
-    app.include_router(sessions.router)
+    app.include_router(event_ops.router)
+    app.include_router(events.router)
     app.include_router(admin.router)
     app.include_router(admin.public_router)
     app.include_router(organizations.router)

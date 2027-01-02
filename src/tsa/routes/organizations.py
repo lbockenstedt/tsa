@@ -27,46 +27,46 @@ class OrganizationUpdateIn(BaseModel):
     regenerateToken: bool = False
 
 
-def _validate_public_event_ids(store: JsonStore, state_id: int, event_ids: List[int]) -> List[int]:
+def _validate_public_conference_ids(store: JsonStore, state_id: int, conference_ids: List[int]) -> List[int]:
     seen = set()
     deduped: List[int] = []
-    for eid in event_ids:
+    for eid in conference_ids:
         if eid in seen:
             continue
         seen.add(eid)
-        ev = store.get_event(eid)
+        ev = store.get_conference(eid)
         if not ev:
-            raise HTTPException(status_code=400, detail=f"Event {eid} not found")
+            raise HTTPException(status_code=400, detail=f"Conference {eid} not found")
         if ev.get("stateId") != state_id:
-            raise HTTPException(status_code=400, detail=f"Event {eid} does not belong to state {state_id}")
+            raise HTTPException(status_code=400, detail=f"Conference {eid} does not belong to state {state_id}")
         if (ev.get("category") or "PUBLIC") != "PUBLIC":
-            raise HTTPException(status_code=400, detail="Organizations may only include PUBLIC events")
+            raise HTTPException(status_code=400, detail="Organizations may only include PUBLIC conferences")
         deduped.append(eid)
     return deduped
 
 
-def _validate_public_session_ids(
+def _validate_public_event_ids(
     store: JsonStore,
     state_id: int,
-    allowed_event_ids: List[int],
-    session_ids: Optional[List[int]],
+    allowed_conference_ids: List[int],
+    event_ids: Optional[List[int]],
 ) -> Optional[List[int]]:
-    if session_ids is None:
+    if event_ids is None:
         return None
-    allowed_event_set = set(allowed_event_ids)
+    allowed_conference_set = set(allowed_conference_ids)
     seen: set[int] = set()
     deduped: List[int] = []
-    for sid in session_ids:
+    for sid in event_ids:
         if sid in seen:
             continue
         seen.add(sid)
-        sess = store.get_session(sid)
+        sess = store.get_event(sid)
         if not sess:
-            raise HTTPException(status_code=400, detail=f"Individual event {sid} not found")
-        if sess.get("eventId") not in allowed_event_set:
-            raise HTTPException(status_code=400, detail="All selected events must belong to the organization's selected conferences")
+            raise HTTPException(status_code=400, detail=f"Individual conference {sid} not found")
+        if sess.get("conferenceId") not in allowed_conference_set:
+            raise HTTPException(status_code=400, detail="All selected conferences must belong to the organization's selected conferences")
         if (sess.get("category") or "PUBLIC") != "PUBLIC":
-            raise HTTPException(status_code=400, detail="Organizations may only include PUBLIC events")
+            raise HTTPException(status_code=400, detail="Organizations may only include PUBLIC conferences")
         deduped.append(sid)
     return deduped
 
@@ -78,20 +78,20 @@ def _enrich_org(store: JsonStore, org: dict) -> dict:
         state = store.get_state(state_id)
         if state:
             state_name = state.get("name")
-    allowed_events = []
+    allowed_conferences = []
     for eid in org.get("allowedEventIds", []):
-        e = store.get_event(eid)
+        e = store.get_conference(eid)
         if e and (e.get("category") or "PUBLIC") == "PUBLIC":
-            allowed_events.append({"id": e["id"], "name": e["name"], "level": e.get("level", "")})
-    allowed_event_ids = [e["id"] for e in allowed_events]
-    raw_session_ids = org.get("allowedSessionIds")
-    if raw_session_ids is not None:
-        allowed_event_set = set(allowed_event_ids)
-        allowed_sessions = []
-        for sid in raw_session_ids:
-            s = store.get_session(sid)
-            if s and s.get("eventId") in allowed_event_set and (s.get("category") or "PUBLIC") == "PUBLIC":
-                allowed_sessions.append({"id": s["id"], "name": s["name"], "eventId": s["eventId"]})
+            allowed_conferences.append({"id": e["id"], "name": e["name"], "level": e.get("level", "")})
+    allowed_conference_ids = [e["id"] for e in allowed_conferences]
+    raw_event_ids = org.get("allowedSessionIds")
+    if raw_event_ids is not None:
+        allowed_conference_set = set(allowed_conference_ids)
+        allowed_events = []
+        for sid in raw_event_ids:
+            s = store.get_event(sid)
+            if s and s.get("conferenceId") in allowed_conference_set and (s.get("category") or "PUBLIC") == "PUBLIC":
+                allowed_events.append({"id": s["id"], "name": s["name"], "conferenceId": s["conferenceId"]})
         return {
             "id": org["id"],
             "name": org.get("name"),
@@ -99,10 +99,10 @@ def _enrich_org(store: JsonStore, org: dict) -> dict:
             "stateName": state_name,
             "token": org.get("token"),
             "sharePath": f"/#/judge/org/{org['token']}",
-            "allowedEventIds": allowed_event_ids,
-            "allowedEvents": allowed_events,
-            "allowedSessionIds": [s["id"] for s in allowed_sessions],
-            "allowedSessions": allowed_sessions,
+            "allowedEventIds": allowed_conference_ids,
+            "allowedEvents": allowed_conferences,
+            "allowedSessionIds": [s["id"] for s in allowed_events],
+            "allowedSessions": allowed_events,
             "createdAt": org.get("createdAt"),
         }
     return {
@@ -112,8 +112,8 @@ def _enrich_org(store: JsonStore, org: dict) -> dict:
         "stateName": state_name,
         "token": org.get("token"),
         "sharePath": f"/#/judge/org/{org['token']}",
-        "allowedEventIds": allowed_event_ids,
-        "allowedEvents": allowed_events,
+        "allowedEventIds": allowed_conference_ids,
+        "allowedEvents": allowed_conferences,
         "allowedSessionIds": None,
         "allowedSessions": [],
         "createdAt": org.get("createdAt"),
@@ -167,8 +167,8 @@ async def create_organization(request: Request, body: OrganizationCreateIn, user
         raise HTTPException(status_code=404, detail="State not found")
 
     with store.transaction():
-        allowed_ids = _validate_public_event_ids(store, target_state_id, body.allowedEventIds)
-        allowed_session_ids = _validate_public_session_ids(store, target_state_id, allowed_ids, body.allowedSessionIds)
+        allowed_ids = _validate_public_conference_ids(store, target_state_id, body.allowedEventIds)
+        allowed_event_ids = _validate_public_event_ids(store, target_state_id, allowed_ids, body.allowedSessionIds)
         token = secrets.token_urlsafe(16)
         org = {
             "id": store.next_id("organization"),
@@ -176,7 +176,7 @@ async def create_organization(request: Request, body: OrganizationCreateIn, user
             "stateId": target_state_id,
             "token": token,
             "allowedEventIds": allowed_ids,
-            "allowedSessionIds": allowed_session_ids,
+            "allowedSessionIds": allowed_event_ids,
             "createdAt": utc_now_iso(),
         }
         store.save_organization(org)
@@ -195,12 +195,12 @@ async def update_organization(org_id: int, request: Request, body: OrganizationU
         if body.name is not None:
             org["name"] = body.name.strip()
         if body.allowedEventIds is not None:
-            org["allowedEventIds"] = _validate_public_event_ids(store, org["stateId"], body.allowedEventIds)
+            org["allowedEventIds"] = _validate_public_conference_ids(store, org["stateId"], body.allowedEventIds)
         if body.allowedSessionIds is not None:
-            org["allowedSessionIds"] = _validate_public_session_ids(store, org["stateId"], org.get("allowedEventIds", []), body.allowedSessionIds)
+            org["allowedSessionIds"] = _validate_public_event_ids(store, org["stateId"], org.get("allowedEventIds", []), body.allowedSessionIds)
         elif body.allowedEventIds is not None and org.get("allowedSessionIds") is not None:
             allowed_ev_set = set(org["allowedEventIds"])
-            org["allowedSessionIds"] = [sid for sid in org["allowedSessionIds"] if (store.get_session(sid) or {}).get("eventId") in allowed_ev_set]
+            org["allowedSessionIds"] = [sid for sid in org["allowedSessionIds"] if (store.get_event(sid) or {}).get("conferenceId") in allowed_ev_set]
         if body.regenerateToken:
             org["token"] = secrets.token_urlsafe(16)
 

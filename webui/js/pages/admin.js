@@ -46,7 +46,7 @@ export async function renderAdminStates(container, { user }) {
         <tr>
           <th>Name</th>
           <th>Code</th>
-          <th>Event Count</th>
+          <th>Conference Count</th>
           <th class="actions-col">Actions</th>
         </tr>
       </thead>
@@ -55,7 +55,7 @@ export async function renderAdminStates(container, { user }) {
           <tr>
             <td>${esc(s.name)}</td>
             <td>${esc(s.code)}</td>
-            <td>${s.eventCount}</td>
+            <td>${s.conferenceCount}</td>
             <td class="actions-col">
               <button type="button" class="btn-small danger" data-delete-state="${s.id}">Delete</button>
             </td>
@@ -667,7 +667,7 @@ export async function renderAdminSystem(container, { user }, preloadedStatus = n
           <h3>Portal &amp; Timed Document Release</h3>
           <span class="badge ${portalConfig.releaseAt || portalConfig.hasPassword ? 'ok' : ''}">${portalConfig.releaseAt || portalConfig.hasPassword ? 'Configured' : 'Not Configured'}</span>
         </div>
-        <p class="subtle" style="margin-top:0;">The public <a href="#/portal">Event Portal</a> lists published events &amp; times and gates its Protected Documents behind a release time and access password. Leave the release time blank to allow unlocking as soon as the correct password is entered.</p>
+        <p class="subtle" style="margin-top:0;">The public <a href="#/portal">Conference Portal</a> lists published conferences &amp; times and gates its Protected Documents behind a release time and access password. Leave the release time blank to allow unlocking as soon as the correct password is entered.</p>
         <div class="form-grid" style="margin-top:0.65rem;">
           <div>
             <label for="portal-release-at">Document Release Time:</label>
@@ -1086,15 +1086,15 @@ export async function renderAdminOrganizations(container, { user }) {
     return;
   }
 
-  const [orgs, events, sessions, states] = await Promise.all([
+  const [orgs, conferences, events, states] = await Promise.all([
     apiGet('/organizations'),
+    apiGet('/conferences'),
     apiGet('/events'),
-    apiGet('/sessions'),
     user.isSuperAdmin ? apiGet('/states') : Promise.resolve([{ id: user.stateId, name: user.stateName, code: '' }]),
   ]);
 
-  const publicEvents = events.filter(e => (e.category || 'PUBLIC') === 'PUBLIC');
-  const publicSessions = sessions.filter(s => (s.category || 'PUBLIC') === 'PUBLIC');
+  const publicEvents = conferences.filter(e => (e.category || 'PUBLIC') === 'PUBLIC');
+  const publicSessions = events.filter(s => (s.category || 'PUBLIC') === 'PUBLIC');
 
   const stateField = user.isSuperAdmin
     ? `<label for="org-state">State:</label>
@@ -1106,18 +1106,18 @@ export async function renderAdminOrganizations(container, { user }) {
     if (!stateConfs.length) return '<p class="muted">No public conferences for this state.</p>';
     return stateConfs.map(conf => {
       const confChecked = selectedEventIds.includes(conf.id);
-      const confSessions = publicSessions.filter(s => String(s.eventId) === String(conf.id));
+      const confSessions = publicSessions.filter(s => String(s.conferenceId) === String(conf.id));
       const sessHtml = confSessions.map(s => {
         const sChecked = selectedSessionIds === null ? confChecked : selectedSessionIds.includes(s.id);
         return `<label><input type="checkbox" data-sess-cb="${esc(String(orgKey))}" data-parent-conf="${conf.id}" value="${s.id}" ${sChecked ? 'checked' : ''}> ${esc(s.name)}</label>`;
-      }).join('') || '<span class="muted">No public individual events in this conference yet.</span>';
+      }).join('') || '<span class="muted">No public individual conferences in this conference yet.</span>';
       return `
         <div class="org-conf-group">
           <div class="org-conf-header">
             <label><input type="checkbox" data-conf-cb="${esc(String(orgKey))}" value="${conf.id}" ${confChecked ? 'checked' : ''}> <strong>Conference: ${esc(conf.name)}</strong></label>
             ${confSessions.length ? `<span class="org-conf-actions"><button type="button" class="secondary btn-small" data-conf-all="${conf.id}" data-org-key="${esc(String(orgKey))}">All</button> <button type="button" class="secondary btn-small" data-conf-none="${conf.id}" data-org-key="${esc(String(orgKey))}">None</button></span>` : ''}
           </div>
-          <div class="org-session-list">${sessHtml}</div>
+          <div class="org-event-list">${sessHtml}</div>
         </div>`;
     }).join('');
   };
@@ -1165,7 +1165,7 @@ export async function renderAdminOrganizations(container, { user }) {
 
   container.innerHTML = `
     <div class="card-header-row" style="margin-bottom:1rem;">
-      <h2 style="margin:0;">Organizations &amp; Filtered Event Links</h2>
+      <h2 style="margin:0;">Organizations &amp; Filtered Conference Links</h2>
       <a class="btn btn-primary" href="#/admin/orgs/new">Create Organization</a>
     </div>
     <div id="org-list">
@@ -1209,7 +1209,7 @@ export async function renderAdminOrganizations(container, { user }) {
   const stateSelect = document.getElementById('org-state');
   if (stateSelect && stateSelect.tagName === 'SELECT') {
     if (states.length === 0) {
-      const checklist = document.getElementById('org-event-checklist');
+      const checklist = document.getElementById('org-conference-checklist');
       if (checklist) {
         checklist.innerHTML = '<p class="muted">No states are configured yet — add a state before creating an organization.</p>';
       }
@@ -1217,7 +1217,7 @@ export async function renderAdminOrganizations(container, { user }) {
       stateSelect.disabled = true;
     }
     stateSelect.addEventListener('change', () => {
-      const checklist = document.getElementById('org-event-checklist');
+      const checklist = document.getElementById('org-conference-checklist');
       if (checklist) {
         checklist.innerHTML = checklistHtml(stateSelect.value, [], [], 'create');
         wireConfSessionPicker(checklist, 'create');
@@ -1242,8 +1242,8 @@ export async function renderAdminOrganizations(container, { user }) {
       backdrop.innerHTML = `
         <div class="tsa-confirm-card" style="max-width:640px;max-height:85vh;overflow-y:auto;">
           <h3 style="margin-top:0;">Edit ${esc(org.name)}</h3>
-          <p class="subtle" style="margin-top:0;">Select which events and sessions members of this organization can sign up for.</p>
-          <div class="org-event-checklist">${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}</div>
+          <p class="subtle" style="margin-top:0;">Select which conferences and events members of this organization can sign up for.</p>
+          <div class="org-conference-checklist">${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}</div>
           <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
             <button type="button" class="secondary" data-edit-cancel>Cancel</button>
             <button type="button" class="btn-primary" data-edit-save>Save Changes</button>
@@ -1279,7 +1279,7 @@ export async function renderAdminOrganizations(container, { user }) {
       }
       if (saveBtn) {
         saveBtn.textContent = 'Saved!';
-        setTimeout(() => { saveBtn.textContent = 'Save Allowed Events'; }, 2000);
+        setTimeout(() => { saveBtn.textContent = 'Save Allowed Conferences'; }, 2000);
       }
       showUndoToast({
         message: fromAutosave ? `Auto-saved "${org?.name || 'organization'}".` : `Saved "${org?.name || 'organization'}".`,
@@ -1296,7 +1296,7 @@ export async function renderAdminOrganizations(container, { user }) {
     }
   }
 
-  wireConfSessionPicker(document.getElementById('org-event-checklist'), 'create');
+  wireConfSessionPicker(document.getElementById('org-conference-checklist'), 'create');
   container.querySelectorAll('.org-card').forEach(card => {
     const saveBtn = card.querySelector('[data-save-org]');
     if (!saveBtn) return;
@@ -1359,11 +1359,11 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
     container.innerHTML = '<p>Access denied.</p>';
     return;
   }
-  const [orgs, states, events, sessions] = await Promise.all([
+  const [orgs, states, conferences, events] = await Promise.all([
     apiGet('/organizations'),
     user.isSuperAdmin ? apiGet('/states') : Promise.resolve([{ id: user.stateId, name: user.stateName, code: '' }]),
+    apiGet('/conferences'),
     apiGet('/events'),
-    apiGet('/sessions'),
   ]);
   const org = orgId ? orgs.find(o => Number(o.id) === Number(orgId)) : null;
   const currentStateId = org?.stateId ?? user.stateId ?? states[0]?.id ?? '';
@@ -1371,10 +1371,10 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
   const allowedSessSet = org?.allowedSessionIds != null ? new Set(org.allowedSessionIds.map(Number)) : null;
 
   function renderChecklist(stateId) {
-    const stateEvents = stateId ? events.filter(e => Number(e.stateId) === Number(stateId)) : [];
-    if (!stateEvents.length) return '<p class="subtle">No events in this state yet.</p>';
+    const stateEvents = stateId ? conferences.filter(e => Number(e.stateId) === Number(stateId)) : [];
+    if (!stateEvents.length) return '<p class="subtle">No conferences in this state yet.</p>';
     return stateEvents.map(ev => {
-      const evSess = sessions.filter(s => Number(s.eventId) === Number(ev.id));
+      const evSess = events.filter(s => Number(s.conferenceId) === Number(ev.id));
       const evChecked = allowedEvSet.has(Number(ev.id));
       return `
         <div class="org-ev-group" style="margin-bottom:0.85rem;padding:0.65rem 0.75rem;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;">
@@ -1411,7 +1411,7 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
           </div>
         </div>
         <div class="form-group">
-          <label>Allowed Events &amp; Sessions</label>
+          <label>Allowed Conferences &amp; Events</label>
           <div id="org-edit-checklist" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0.85rem;align-items:start;">${renderChecklist(currentStateId)}</div>
         </div>
         <div id="org-edit-msg" class="error" style="display:none;"></div>

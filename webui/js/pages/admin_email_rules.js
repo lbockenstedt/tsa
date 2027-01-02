@@ -11,8 +11,8 @@ function toLocalDatetimeInput(iso) {
 }
 
 function formatTriggerSummary(rule) {
-  if (rule.triggerType === 'ON_SIGNUP') return 'Immediate: Signup for Event';
-  if (rule.triggerType === 'ON_UNREGISTER') return 'Immediate: Drop / Unregister Event';
+  if (rule.triggerType === 'ON_SIGNUP') return 'Immediate: Signup for Conference';
+  if (rule.triggerType === 'ON_UNREGISTER') return 'Immediate: Drop / Unregister Conference';
   if (rule.triggerType === 'ON_JUDGE_REMOVED') return 'Immediate: Judge Removed by Admin';
   if (rule.triggerType === 'ON_NEW_USER_PASSWORD') return 'Immediate: New User Temporary Password';
   if (false) {
@@ -24,14 +24,14 @@ function formatTriggerSummary(rule) {
   const val = rule.offsetValue ?? 0;
   const unit = (rule.offsetUnit || 'DAYS').toLowerCase();
   const dir = (rule.offsetDirection || 'BEFORE').toLowerCase();
-  const ref = rule.referencePoint === 'EVENT_END' ? 'event end' : 'event start';
+  const ref = rule.referencePoint === 'CONFERENCE_END' ? 'conference end' : 'conference start';
   return `${val} ${unit} ${dir} ${ref}`;
 }
 
 function formatScopeLabel(rule) {
-  if (rule.scope === 'GLOBAL') return 'Global (All States & Events)';
+  if (rule.scope === 'GLOBAL') return 'Global (All States & Conferences)';
   if (rule.scope === 'STATE') return `State: ${rule.stateName || rule.stateId || '—'}`;
-  return `Event: ${rule.eventName || rule.eventId || '—'}`;
+  return `Conference: ${rule.conferenceName || rule.conferenceId || '—'}`;
 }
 
 export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
@@ -47,9 +47,9 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       cleanupRuleAutosave();
       cleanupRuleAutosave = null;
     }
-    const [rulesRes, events, deliveriesRes, attachableDocs] = await Promise.all([
+    const [rulesRes, conferences, deliveriesRes, attachableDocs] = await Promise.all([
       apiGet('/admin/email-rules'),
-      apiGet('/events'),
+      apiGet('/conferences'),
       apiGet('/admin/email-rules/deliveries?limit=50'),
       fetchAttachableDocuments(),
     ]);
@@ -65,8 +65,8 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
     const defaultStateId = user.isSuperAdmin
       ? (editingRule?.stateId ?? states[0]?.id ?? '')
       : (user.stateId ?? '');
-    const defaultScope = editingRule?.scope || 'EVENT';
-    const defaultTrigger = editingRule?.triggerType || 'RELATIVE_TO_EVENT';
+    const defaultScope = editingRule?.scope || 'CONFERENCE';
+    const defaultTrigger = editingRule?.triggerType || 'RELATIVE_TO_CONFERENCE';
     const selectedRoles = new Set(editingRule?.recipientRoles || ['JUDGE']);
 
     const ruleRows = rules.length
@@ -128,7 +128,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           </tbody>
         </table>
       `
-      : '<p class="muted">No scheduled or event email rules configured yet. Click "+ New Email Rule" to create one.</p>';
+      : '<p class="muted">No scheduled or conference email rules configured yet. Click "+ New Email Rule" to create one.</p>';
 
     const placeholderChips = placeholders.map(p => (
       `<button type="button" class="secondary btn-small placeholder-chip" data-rule-token="${esc(p.token)}" title="${esc(p.description)}">${esc(p.token)}</button>`
@@ -147,9 +147,9 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             <div>
               <label for="rule-scope">Target Scope</label>
               <select id="rule-scope" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
-                <option value="EVENT" ${defaultScope === 'EVENT' ? 'selected' : ''}>Specific Event / Conference</option>
-                <option value="STATE" ${defaultScope === 'STATE' ? 'selected' : ''}>All Events in State</option>
-                ${user.isSuperAdmin ? `<option value="GLOBAL" ${defaultScope === 'GLOBAL' ? 'selected' : ''}>Global (All States &amp; Events)</option>` : ''}
+                <option value="CONFERENCE" ${defaultScope === 'CONFERENCE' ? 'selected' : ''}>Specific Conference / Conference</option>
+                <option value="STATE" ${defaultScope === 'STATE' ? 'selected' : ''}>All Conferences in State</option>
+                ${user.isSuperAdmin ? `<option value="GLOBAL" ${defaultScope === 'GLOBAL' ? 'selected' : ''}>Global (All States &amp; Conferences)</option>` : ''}
               </select>
             </div>
             <div id="rule-state-wrap">
@@ -158,10 +158,10 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
                 ${states.map(s => `<option value="${esc(String(s.id))}" ${String(s.id) === String(defaultStateId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
             </div>
-            <div id="rule-event-wrap">
-              <label for="rule-event-id">Event / Conference</label>
-              <select id="rule-event-id" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
-                ${events.map(ev => `<option value="${esc(String(ev.id))}" ${String(ev.id) === String(editingRule?.eventId ?? '') ? 'selected' : ''}>${esc(ev.name)}${ev.stateName ? ' (' + esc(ev.stateName) + ')' : ''}</option>`).join('')}
+            <div id="rule-conference-wrap">
+              <label for="rule-conference-id">Conference / Conference</label>
+              <select id="rule-conference-id" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
+                ${conferences.map(ev => `<option value="${esc(String(ev.id))}" ${String(ev.id) === String(editingRule?.conferenceId ?? '') ? 'selected' : ''}>${esc(ev.name)}${ev.stateName ? ' (' + esc(ev.stateName) + ')' : ''}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -178,17 +178,17 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             <div>
               <label for="rule-recipient-scope">Who Receives It</label>
               <select id="rule-recipient-scope" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
-                <option value="EVENT_SIGNUPS" ${(editingRule?.recipientScope || 'EVENT_SIGNUPS') === 'EVENT_SIGNUPS' ? 'selected' : ''}>Users signed up for the event (plus admins if selected)</option>
+                <option value="CONFERENCE_SIGNUPS" ${(editingRule?.recipientScope || 'CONFERENCE_SIGNUPS') === 'CONFERENCE_SIGNUPS' ? 'selected' : ''}>Users signed up for the conference (plus admins if selected)</option>
                 <option value="STATE_USERS" ${editingRule?.recipientScope === 'STATE_USERS' ? 'selected' : ''}>All users of selected role(s) in the state</option>
               </select>
             </div>
             <div>
               <label for="rule-trigger-type">When to Send</label>
               <select id="rule-trigger-type" ${isEditingBuiltinJudgeRule ? 'disabled' : ''}>
-                <option value="RELATIVE_TO_EVENT" ${defaultTrigger === 'RELATIVE_TO_EVENT' ? 'selected' : ''}>Relative to Event Start / End</option>
+                <option value="RELATIVE_TO_CONFERENCE" ${defaultTrigger === 'RELATIVE_TO_CONFERENCE' ? 'selected' : ''}>Relative to Conference Start / End</option>
                 <option value="SPECIFIC_DATE" ${defaultTrigger === 'SPECIFIC_DATE' ? 'selected' : ''}>Specific Date &amp; Time</option>
-                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Immediate: Signup for Event</option>
-                <option value="ON_UNREGISTER" ${defaultTrigger === 'ON_UNREGISTER' ? 'selected' : ''}>Immediate: Drop / Unregister Event</option>
+                <option value="ON_SIGNUP" ${defaultTrigger === 'ON_SIGNUP' ? 'selected' : ''}>Immediate: Signup for Conference</option>
+                <option value="ON_UNREGISTER" ${defaultTrigger === 'ON_UNREGISTER' ? 'selected' : ''}>Immediate: Drop / Unregister Conference</option>
                 <option value="ON_JUDGE_REMOVED" ${defaultTrigger === 'ON_JUDGE_REMOVED' ? 'selected' : ''}>Immediate: Judge Removed by Admin</option>
                 <option value="ON_NEW_USER_PASSWORD" ${defaultTrigger === 'ON_NEW_USER_PASSWORD' ? 'selected' : ''}>Immediate: New User Temporary Password</option>
               </select>
@@ -221,8 +221,8 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             <div>
               <label for="rule-ref-point">Reference Point</label>
               <select id="rule-ref-point">
-                <option value="EVENT_START" ${(editingRule?.referencePoint || 'EVENT_START') === 'EVENT_START' ? 'selected' : ''}>Event Start</option>
-                <option value="EVENT_END" ${editingRule?.referencePoint === 'EVENT_END' ? 'selected' : ''}>Event End</option>
+                <option value="CONFERENCE_START" ${(editingRule?.referencePoint || 'CONFERENCE_START') === 'CONFERENCE_START' ? 'selected' : ''}>Conference Start</option>
+                <option value="CONFERENCE_END" ${editingRule?.referencePoint === 'CONFERENCE_END' ? 'selected' : ''}>Conference End</option>
               </select>
             </div>
           </div>
@@ -238,7 +238,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
 
           <div class="email-composer-fields">
             <label for="rule-subject">Email Subject</label>
-            <input type="text" id="rule-subject" value="${esc(editingRule?.subject || '')}" placeholder="e.g. Reminder: {event_name} starts soon!" required maxlength="300">
+            <input type="text" id="rule-subject" value="${esc(editingRule?.subject || '')}" placeholder="e.g. Reminder: {conference_name} starts soon!" required maxlength="300">
           </div>
 
           <div class="email-composer-fields">
@@ -257,7 +257,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
 
           <div class="email-composer-fields">
             <label for="rule-body">Email Body</label>
-            <textarea id="rule-body" class="email-body-textarea" rows="14" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {event_name} ({event_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
+            <textarea id="rule-body" class="email-body-textarea" rows="14" placeholder="Hello {recipient_name},&#10;&#10;Thank you reminder for {conference_name} ({conference_starts_at})..." required maxlength="20000">${esc(editingRule?.body || '')}</textarea>
           </div>
 
           <div class="email-composer-fields" id="rule-attachments-wrap">
@@ -289,7 +289,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             <tr>
               <th>Sent</th>
               <th>Rule</th>
-              <th>Event</th>
+              <th>Conference</th>
               <th>Recipient</th>
               <th>Role</th>
               <th>Trigger</th>
@@ -302,7 +302,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               <tr>
                 <td>${esc(fmtDate(d.sentAt))}</td>
                 <td>${esc(d.ruleName || ('#' + d.ruleId))}</td>
-                <td>${esc(d.eventName || '—')}</td>
+                <td>${esc(d.conferenceName || '—')}</td>
                 <td>${esc(d.recipientEmail)}</td>
                 <td><span class="badge">${esc(d.recipientRole || '')}</span></td>
                 <td>${esc(d.triggerType || '')}</td>
@@ -451,7 +451,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
       const formEl = hostEl.querySelector('#email-rule-form');
       const scopeEl = hostEl.querySelector('#rule-scope');
       const stateWrap = hostEl.querySelector('#rule-state-wrap');
-      const eventWrap = hostEl.querySelector('#rule-event-wrap');
+      const conferenceWrap = hostEl.querySelector('#rule-conference-wrap');
       const triggerEl = hostEl.querySelector('#rule-trigger-type');
       const relWrap = hostEl.querySelector('#rule-relative-wrap');
       const specWrap = hostEl.querySelector('#rule-specific-wrap');
@@ -489,16 +489,16 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
             ccEl.value = existing.length ? `${existing.join(', ')}, ${email}` : email;
           }
           ccUserEl.value = '';
-          ccEl.dispatchEvent(new Event('input', { bubbles: true }));
+          ccEl.dispatchEvent(new Conference('input', { bubbles: true }));
         });
       }
 
       const syncFormVisibility = () => {
         const sc = scopeEl.value;
         stateWrap.style.display = sc === 'STATE' ? 'block' : 'none';
-        eventWrap.style.display = sc === 'EVENT' ? 'block' : 'none';
+        conferenceWrap.style.display = sc === 'CONFERENCE' ? 'block' : 'none';
         const tr = triggerEl.value;
-        relWrap.style.display = tr === 'RELATIVE_TO_EVENT' ? 'grid' : 'none';
+        relWrap.style.display = tr === 'RELATIVE_TO_CONFERENCE' ? 'grid' : 'none';
         specWrap.style.display = tr === 'SPECIFIC_DATE' ? 'block' : 'none';
         signupHint.style.display = tr.startsWith('ON_') ? 'block' : 'none';
       };
@@ -540,7 +540,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
           const res = await apiPost('/admin/email-rules/preview', {
             subject: subjectEl.value,
             body: bodyEl.value,
-            eventId: scopeEl.value === 'EVENT' && hostEl.querySelector('#rule-event-id').value ? Number(hostEl.querySelector('#rule-event-id').value) : null,
+            conferenceId: scopeEl.value === 'CONFERENCE' && hostEl.querySelector('#rule-conference-id').value ? Number(hostEl.querySelector('#rule-conference-id').value) : null,
             stateId: scopeEl.value === 'STATE' && hostEl.querySelector('#rule-state-id').value ? Number(hostEl.querySelector('#rule-state-id').value) : null,
             recipientRole: roles[0] || 'JUDGE',
           });
@@ -578,14 +578,14 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               attachmentDocIds: readDocAttachmentPickerIds(formEl),
               scope,
               stateId: scope === 'STATE' ? Number(hostEl.querySelector('#rule-state-id').value) : null,
-              eventId: scope === 'EVENT' ? Number(hostEl.querySelector('#rule-event-id').value) : null,
+              conferenceId: scope === 'CONFERENCE' ? Number(hostEl.querySelector('#rule-conference-id').value) : null,
               recipientRoles,
               recipientScope: hostEl.querySelector('#rule-recipient-scope').value,
               triggerType,
-              offsetValue: triggerType === 'RELATIVE_TO_EVENT' ? Number(hostEl.querySelector('#rule-offset-val').value || 0) : null,
-              offsetUnit: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-unit').value : null,
-              offsetDirection: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-offset-dir').value : null,
-              referencePoint: triggerType === 'RELATIVE_TO_EVENT' ? hostEl.querySelector('#rule-ref-point').value : null,
+              offsetValue: triggerType === 'RELATIVE_TO_CONFERENCE' ? Number(hostEl.querySelector('#rule-offset-val').value || 0) : null,
+              offsetUnit: triggerType === 'RELATIVE_TO_CONFERENCE' ? hostEl.querySelector('#rule-offset-unit').value : null,
+              offsetDirection: triggerType === 'RELATIVE_TO_CONFERENCE' ? hostEl.querySelector('#rule-offset-dir').value : null,
+              referencePoint: triggerType === 'RELATIVE_TO_CONFERENCE' ? hostEl.querySelector('#rule-ref-point').value : null,
               scheduledAt: triggerType === 'SPECIFIC_DATE' ? toIsoLocal(hostEl.querySelector('#rule-scheduled-at').value) : null,
               subject: subjectEl.value.trim(),
               body: bodyEl.value,
@@ -613,9 +613,9 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
                 attachmentDocIds: editingRule.attachmentDocIds || [],
                 scope: editingRule.scope,
                 stateId: editingRule.stateId ?? null,
-                eventId: editingRule.eventId ?? null,
+                conferenceId: editingRule.conferenceId ?? null,
                 recipientRoles: editingRule.recipientRoles || ['JUDGE'],
-                recipientScope: editingRule.recipientScope || 'EVENT_SIGNUPS',
+                recipientScope: editingRule.recipientScope || 'CONFERENCE_SIGNUPS',
                 triggerType: editingRule.triggerType,
                 offsetValue: editingRule.offsetValue ?? null,
                 offsetUnit: editingRule.offsetUnit ?? null,

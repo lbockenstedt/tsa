@@ -188,13 +188,13 @@ def _start_login_and_get_state(client: TestClient) -> str:
     return parse_qs(urlparse(response.headers["location"]).query)["state"][0]
 
 
-def test_entra_callback_creates_user_and_sets_session(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
+def test_entra_callback_creates_user_and_sets_event(super_admin: TestClient, fake_httpx: _FakeHttpx) -> None:
     _enable_entra(super_admin)
     state = _start_login_and_get_state(super_admin)
     response = super_admin.get(f"/api/auth/entra/callback?code=auth-code-1&state={state}", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "/"
-    assert "tsa_session" in response.cookies or "tsa_session" in super_admin.cookies
+    assert "tsa_event" in response.cookies or "tsa_event" in super_admin.cookies
 
     token_calls = [c for c in fake_httpx.calls if c["method"] == "POST"]
     assert len(token_calls) == 1

@@ -1,634 +1,679 @@
 from __future__ import annotations
-import csv
-import io
-from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
-from pydantic import BaseModel, Field, ValidationError
-from tsa.auth import require_auth, require_role, is_super_admin, assert_state_access
-from tsa.services.notifications import format_csv_dt, normalize_dt_iso
-from tsa.store import JsonStore, utc_now_iso
-from tsa.utils.csv_export import to_csv
+
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
+
+from tsa.auth import assert_state_access, get_current_user, require_auth, is_super_admin, require_role
+from tsa.store import JsonStore
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
+JUDGE_HOLD_TTL_SECONDS = 15 * 60
+
+
+# ── Pydantic input models ────────────────────────────────────────────────
+
+class TimeSlotIn(BaseModel):
+    startsAt: str
+    endsAt: str
+    capacity: int = Field(default=1, ge=1)
+    room: str = "Main"
+    judgeCapacity: int = Field(default=2, ge=0)
+
 
 class EventCreateIn(BaseModel):
-    stateId: Optional[int] = None
-    name: str = Field(..., min_length=1)
-    level: Literal["STATE", "REGIONAL", "CHAPTER", "NATIONAL"] = "STATE"
+    conferenceId: int
+    name: str
     description: str = ""
     details: str = ""
     location: str = ""
-    startsAt: str
-    endsAt: str
+    startsAt: Optional[str] = None
+    endsAt: Optional[str] = None
+    signupClosesAt: Optional[str] = None
+    eventType: Literal["COMPETITION", "INTERVIEW", "VIRTUAL"] = "COMPETITION"
+    participationMode: Literal["INDIVIDUAL", "TEAM", "BOTH"] = "BOTH"
+    maxTeamSize: int = Field(default=4, ge=1, le=20)
     category: Literal["PUBLIC", "RESTRICTED"] = "PUBLIC"
+    timeSlots: list[TimeSlotIn]
 
 
 class EventUpdateIn(BaseModel):
     name: Optional[str] = None
-    level: Optional[Literal["STATE", "REGIONAL", "CHAPTER", "NATIONAL"]] = None
     description: Optional[str] = None
     details: Optional[str] = None
     location: Optional[str] = None
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
+    signupClosesAt: Optional[str] = None
+    eventType: Optional[Literal["COMPETITION", "INTERVIEW", "VIRTUAL"]] = None
+    participationMode: Optional[Literal["INDIVIDUAL", "TEAM", "BOTH"]] = None
+    maxTeamSize: Optional[int] = Field(default=None, ge=1, le=20)
+    status: Optional[Literal["OPEN", "CLOSED", "ASSIGNED"]] = None
     category: Optional[Literal["PUBLIC", "RESTRICTED"]] = None
+    linkedSessionId: Optional[int] = None
 
 
-def _allowed_org_event_ids(store: JsonStore, user: Dict[str, Any]) -> Optional[set[int]]:
+class JudgeHoldIn(BaseModel):
+    timeSlotId: int
+    holdToken: str = Field(..., min_length=4, max_length=128)
+
+
+class SlotUpdateIn(BaseModel):
+    startsAt: Optional[str] = None
+    endsAt: Optional[str] = None
+    room: Optional[str] = None
+    capacity: Optional[int] = Field(default=None, ge=1)
+    judgeCapacity: Optional[int] = Field(default=None, ge=0)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────
+
+def active_judge_holds(event: dict, now: Optional[datetime] = None) -> list[dict]:
+    now_dt = now or datetime.now(timezone.utc)
+    active = []
+    for h in event.get("judgeSlotHolds", []) or []:
+        exp = h.get("expiresAt")
+        if not exp:
+            continue
+        try:
+            exp_dt = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if exp_dt > now_dt:
+            active.append(h)
+    return active
+
+def _enrich_slots(event: dict, hold_token: Optional[str] = None) -> list[dict]:
+    enriched_slots = []
+    holds = active_judge_holds(event)
+    for slot in event.get("timeSlots", []):
+        sid = slot["id"]
+        comp_cap = 1 if event.get("eventType") == "INTERVIEW" else int(slot.get("capacity", 1))
+        judge_cap = int(slot.get("judgeCapacity", 2))
+        comp_taken = sum(1 for su in event.get("signups", []) if su.get("role") == "COMPETITOR" and su.get("timeSlotId") == sid)
+        judge_taken = sum(1 for su in event.get("signups", []) if su.get("role") == "JUDGE" and su.get("timeSlotId") == sid)
+        slot_holds = [h for h in holds if h.get("timeSlotId") == sid]
+        my_hold = next((h for h in slot_holds if hold_token and h.get("holdToken") == hold_token), None)
+        other_holds = [h for h in slot_holds if not hold_token or h.get("holdToken") != hold_token]
+        judge_remaining = max(0, judge_cap - judge_taken - len(other_holds))
+        enriched_slots.append({
+            **slot,
+            "capacity": comp_cap,
+            "judgeCapacity": judge_cap,
+            "competitorTaken": comp_taken,
+            "competitorRemaining": max(0, comp_cap - comp_taken),
+            "judgeTaken": judge_taken,
+            "judgeRemaining": judge_remaining,
+            "heldByMe": my_hold is not None,
+            "heldByOther": len(other_holds) > 0,
+            "holdExpiresAt": my_hold["expiresAt"] if my_hold else (other_holds[0]["expiresAt"] if other_holds else None),
+        })
+    return enriched_slots
+
+
+def _enrich_summary(event: dict, conferences: list, states: list, hold_token: Optional[str] = None) -> dict:
+    ev = next((e for e in conferences if e["id"] == event.get("conferenceId")), {})
+    st = next((s for s in states if s["id"] == event.get("stateId")), {})
+    enriched_slots = _enrich_slots(event, hold_token=hold_token)
+    return {
+        **event,
+        "conferenceName": ev.get("name", ""),
+        "conferenceLevel": ev.get("level", ""),
+        "conferenceCategory": ev.get("category") or "PUBLIC",
+        "category": event.get("category") or "PUBLIC",
+        "description": event.get("description", ""),
+        "details": event.get("details", ""),
+        "stateName": st.get("name", ""),
+        "signupCount": len(event.get("signups", [])),
+        "slotCount": len(event.get("timeSlots", [])),
+        "timeSlots": enriched_slots,
+        "availableJudgeSlots": [sl for sl in enriched_slots if sl["judgeRemaining"] > 0],
+        "openJudgeSlots": sum(sl["judgeRemaining"] for sl in enriched_slots),
+        "availableCompetitorSlots": [sl for sl in enriched_slots if sl["competitorRemaining"] > 0],
+    }
+
+
+def _public_event_summary(event: dict, conferences: list, states: list, hold_token: Optional[str] = None) -> dict:
+    summary = _enrich_summary(event, conferences, states, hold_token=hold_token)
+    slot_keys = ("id", "startsAt", "endsAt", "room", "judgeCapacity", "judgeTaken", "judgeRemaining", "heldByMe", "heldByOther", "holdExpiresAt")
+    return {
+        "id": summary.get("id"),
+        "conferenceId": summary.get("conferenceId"),
+        "stateId": summary.get("stateId"),
+        "conferenceName": summary.get("conferenceName", ""),
+        "conferenceLevel": summary.get("conferenceLevel", ""),
+        "conferenceCategory": summary.get("conferenceCategory") or "PUBLIC",
+        "category": event.get("category") or "PUBLIC",
+        "stateName": summary.get("stateName", ""),
+        "name": summary.get("name", ""),
+        "description": summary.get("description", ""),
+        "details": summary.get("details", ""),
+        "location": summary.get("location", ""),
+        "eventType": summary.get("eventType"),
+        "status": summary.get("status"),
+        "startsAt": summary.get("startsAt"),
+        "endsAt": summary.get("endsAt"),
+        "signupClosesAt": summary.get("signupClosesAt"),
+        "slotCount": summary.get("slotCount", 0),
+        "timeSlots": [{k: sl.get(k) for k in slot_keys} for sl in summary.get("timeSlots", [])],
+        "availableJudgeSlots": [{k: sl.get(k) for k in slot_keys} for sl in summary.get("availableJudgeSlots", [])],
+        "openJudgeSlots": summary.get("openJudgeSlots", 0),
+    }
+
+
+def _org_allowed_filters(store: JsonStore, user: dict) -> tuple[Optional[set[int]], Optional[set[int]]]:
     if user.get("role") == "ADMIN":
-        return None
+        return None, None
     db_user = store.get_user(user["sub"])
     org_id = (db_user or {}).get("organizationId") or user.get("organizationId")
     if org_id is None:
-        return None
+        return None, None
     org = store.get_organization(org_id)
-    return set(org.get("allowedEventIds", [])) if org else set()
+    if not org:
+        return set(), set()
+    ev_ids = set(org.get("allowedEventIds", []))
+    sess_ids = set(org["allowedSessionIds"]) if org.get("allowedSessionIds") is not None else None
+    return ev_ids, sess_ids
 
 
-# Columns whose non-empty value makes an import row carry session/slot data
-# (participationMode is applied only when a session is created, never a trigger)
-SESSION_TRIGGER_COLUMNS = (
-    "sessionTitle", "sessionType", "room",
-    "slotStartsAt", "slotEndsAt", "competitorCapacity", "judgeSlots",
-)
+def _slot_matches_schedule(slot: dict, date_filter: Optional[str], schedule_filter: Optional[str]) -> bool:
+    """Check a single time slot against date/schedule filters (AND when both provided)."""
+    if date_filter and date_filter.strip():
+        df = date_filter.strip()[:10]
+        starts_at = str(slot.get("startsAt") or "")
+        ends_at = str(slot.get("endsAt") or "")
+        start_d, end_d = starts_at[:10], ends_at[:10]
+        date_ok = (
+            df == start_d
+            or df == end_d
+            or (len(start_d) == 10 and len(end_d) == 10 and start_d <= df <= end_d)
+        )
+        if not date_ok:
+            return False
+    if schedule_filter and schedule_filter.strip():
+        sf = schedule_filter.strip().lower()
+        candidates = []
+        for key in ("startsAt", "endsAt", "room"):
+            val = slot.get(key)
+            if val:
+                candidates.append(str(val))
+        for ts_key in ("startsAt", "endsAt"):
+            ts = slot.get(ts_key)
+            if not ts:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            candidates.append(dt.strftime("%Y-%m-%d %H:%M"))
+            candidates.append(dt.strftime("%b %d"))
+            candidates.append(dt.strftime("%I:%M %p"))
+            # strip leading zeros variants (e.g. "05" -> "5", "09:00" -> "9:00")
+            candidates.append(dt.strftime("%Y-%m-%d %H:%M").replace("-0", "-"))
+            candidates.append(dt.strftime("%I:%M %p").replace(" 0", " "))
+        for cand in candidates:
+            if sf in cand.lower():
+                return True
+        return False
+    return True
 
 
-def _apply_imported_session(store: JsonStore, event: Dict[str, Any], parsed: Dict[str, Any]) -> None:
-    """Apply an import row's session/slot columns to a just-saved event.
+def _matches_schedule(event: dict, date_filter: Optional[str], schedule_filter: Optional[str], only_open_judge: bool = False) -> bool:
+    """Check a event (with enriched timeSlots) against date/schedule filters."""
+    has_date = bool(date_filter and date_filter.strip())
+    has_schedule = bool(schedule_filter and schedule_filter.strip())
+    if not has_date and not has_schedule:
+        return True
 
-    With no sessions on the event, create one session carrying a single time
-    slot built from the row, falling back to the event's startsAt/endsAt for
-    the slot times, competitorCapacity 10, judgeSlots 2, sessionType
-    "COMPETITION" and participationMode "INDIVIDUAL". With existing sessions,
-    overwrite the time slots of the session matching `sessionTitle` (or the
-    first session) with the row's judgeSlots/competitorCapacity/room values.
-    """
-    sessions = store.list_sessions(state_id=event["stateId"], event_id=event["id"])
-    if not sessions:
-        slot_starts = parsed["slotStarts"] or event.get("startsAt") or ""
-        slot_ends = parsed["slotEnds"] or event.get("endsAt") or ""
-        session = {
-            "id": store.next_id("session"),
-            "eventId": event["id"],
-            "stateId": event["stateId"],
-            "name": parsed["sessionTitle"] or f"{event.get('name', '')} Session",
-            "description": "",
-            "details": "",
-            "location": "",
-            "startsAt": slot_starts,
-            "endsAt": slot_ends,
-            "signupClosesAt": slot_starts,
-            "sessionType": parsed["sessionType"] or "COMPETITION",
-            "participationMode": parsed["participationMode"] or "INDIVIDUAL",
-            "maxTeamSize": 4,
-            "category": event.get("category") or "PUBLIC",
-            "timeSlots": [
-                {
-                    "id": store.next_id("slot"),
-                    "startsAt": slot_starts,
-                    "endsAt": slot_ends,
-                    "capacity": 10 if parsed["competitorCapacity"] is None else parsed["competitorCapacity"],
-                    "room": parsed["room"],
-                    "judgeCapacity": 2 if parsed["judgeSlots"] is None else parsed["judgeSlots"],
-                }
-            ],
-            "status": "OPEN",
-            "signups": [],
-            "assignments": [],
-        }
-        store.save_session(session)
-        return
+    slots = event.get("timeSlots", []) or []
+    if only_open_judge:
+        slots = [sl for sl in slots if sl.get("judgeRemaining", 0) > 0]
+    for sl in slots:
+        if _slot_matches_schedule(sl, date_filter, schedule_filter):
+            return True
 
-    target = sessions[0]
-    if parsed["sessionTitle"]:
-        target = next((s for s in sessions if s.get("name") == parsed["sessionTitle"]), target)
-    changed = False
-    for slot in target.get("timeSlots") or []:
-        if parsed["judgeSlots"] is not None:
-            slot["judgeCapacity"] = parsed["judgeSlots"]
-            changed = True
-        if parsed["competitorCapacity"] is not None:
-            slot["capacity"] = parsed["competitorCapacity"]
-            changed = True
-        if parsed["room"]:
-            slot["room"] = parsed["room"]
-            changed = True
-    if changed:
-        store.save_session(target)
+    if not only_open_judge or not slots:
+        # Fallback: check event top-level fields
+        top = {"startsAt": event.get("startsAt"), "endsAt": event.get("endsAt"), "room": event.get("location")}
+        if _slot_matches_schedule(top, date_filter, schedule_filter):
+            return True
+    return False
 
 
-@router.get("", response_model=List[Dict[str, Any]])
+# ── Routes ────────────────────────────────────────────────────────────────
+
+@router.get("")
 async def list_events(
     request: Request,
-    user: Dict[str, Any] = Depends(require_auth),
     stateId: Optional[int] = Query(None),
-    level: Optional[str] = Query(None)
+    conferenceId: Optional[int] = Query(None),
+    eventType: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    onlyOpenJudgeSlots: bool = Query(False),
+    date: Optional[str] = Query(None),
+    schedule: Optional[str] = Query(None),
+    holdToken: Optional[str] = Query(None),
+    user: dict = Depends(require_auth),
 ):
     store: JsonStore = request.app.state.store
+    events = store.list_events(state_id=stateId, conference_id=conferenceId)
 
-    if not is_super_admin(user) and user.get("stateId") is not None:
-        if stateId is not None and stateId != user["stateId"]:
-            raise HTTPException(403, "Access denied: resource belongs to another state")
-        effective_state_id = user["stateId"]
-    else:
-        effective_state_id = stateId
+    # Enforce state scope for non-super-admins
+    if not is_super_admin(user):
+        user_state = user.get("stateId")
+        if stateId is not None and stateId != user_state:
+            raise HTTPException(status_code=403, detail="Cannot access another state's events.")
+        events = [s for s in events if s.get("stateId") == user_state]
 
-    events = store.list_events(state_id=effective_state_id)
-    if level:
-        events = [e for e in events if e.get("level") == level]
+    if stateId is not None:
+        events = [s for s in events if s.get("stateId") == stateId]
+    if conferenceId is not None:
+        events = [s for s in events if s.get("conferenceId") == conferenceId]
+    if eventType is not None:
+        events = [s for s in events if s.get("eventType") == eventType]
+
+    conferences = store.list_conferences()
+    conferences_by_id = {e["id"]: e for e in conferences}
+    states = store.list_states()
 
     if user.get("role") != "ADMIN":
-        events = [e for e in events if (e.get("category") or "PUBLIC") == "PUBLIC"]
-    allowed_ids = _allowed_org_event_ids(store, user)
-    if allowed_ids is not None:
-        events = [e for e in events if e["id"] in allowed_ids]
-    for event in events:
-        event["category"] = event.get("category") or "PUBLIC"
-        event["description"] = event.get("description", "")
-        event["details"] = event.get("details", "")
+        events = [
+            s for s in events
+            if (conferences_by_id.get(s.get("conferenceId"), {}).get("category") or "PUBLIC") == "PUBLIC"
+            and (s.get("category") or "PUBLIC") == "PUBLIC"
+        ]
+        allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, user)
+        if allowed_ev_ids is not None:
+            events = [s for s in events if s.get("conferenceId") in allowed_ev_ids]
+        if allowed_sess_ids is not None:
+            events = [s for s in events if s.get("id") in allowed_sess_ids]
 
-    states = {s["id"]: s["name"] for s in store.list_states()}
-    for event in events:
-        event["stateName"] = states.get(event["stateId"], "Unknown")
-        event["sessionCount"] = len(store.list_sessions(state_id=event["stateId"], event_id=event["id"]))
+    enriched = [_enrich_summary(s, conferences, states, hold_token=holdToken) for s in events]
 
-    return events
+    if q:
+        q_low = q.strip().lower()
+        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "details", "location", "conferenceName", "stateName"))]
+
+    if onlyOpenJudgeSlots:
+        enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
+
+    if date or (schedule and schedule.strip()):
+        enriched = [s for s in enriched if _matches_schedule(s, date, schedule, only_open_judge=onlyOpenJudgeSlots)]
+
+    if user.get("role") == "ADMIN":
+        users_by_id = {u["id"]: u for u in store.list_users()}
+        for s in enriched:
+            s["judgeSignups"] = [
+                {
+                    "id": su["id"],
+                    "userId": su["userId"],
+                    "userName": (users_by_id.get(su["userId"]) or {}).get("name", ""),
+                    "userEmail": (users_by_id.get(su["userId"]) or {}).get("email", ""),
+                    "userPhone": su.get("phone") or (users_by_id.get(su["userId"]) or {}).get("phone") or "",
+                    "timeSlotId": su.get("timeSlotId"),
+                    "approved": bool(su.get("approved")),
+                }
+                for su in s.get("signups", [])
+                if su.get("role") == "JUDGE"
+            ]
+
+    return enriched
 
 
-@router.get("/public", response_model=List[Dict[str, Any]])
+@router.get("/public")
 async def list_public_events(
     request: Request,
     stateId: Optional[int] = Query(None),
-    level: Optional[str] = Query(None),
-    orgToken: Optional[str] = Query(None)
+    conferenceId: Optional[int] = Query(None),
+    eventType: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    onlyOpenJudgeSlots: bool = Query(True),
+    date: Optional[str] = Query(None),
+    schedule: Optional[str] = Query(None),
+    holdToken: Optional[str] = Query(None),
+    orgToken: Optional[str] = Query(None),
 ):
     store: JsonStore = request.app.state.store
+    events = store.list_events(state_id=stateId, conference_id=conferenceId)
 
-    events = store.list_events(state_id=stateId)
-    if level:
-        events = [e for e in events if e.get("level") == level]
+    if stateId is not None:
+        events = [s for s in events if s.get("stateId") == stateId]
+    if conferenceId is not None:
+        events = [s for s in events if s.get("conferenceId") == conferenceId]
+    if eventType is not None:
+        events = [s for s in events if s.get("eventType") == eventType]
 
-    events = [e for e in events if (e.get("category") or "PUBLIC") == "PUBLIC"]
+    conferences = store.list_conferences()
+    conferences_by_id = {e["id"]: e for e in conferences}
+    states = store.list_states()
 
+    events = [s for s in events if (conferences_by_id.get(s.get("conferenceId"), {}).get("category") or "PUBLIC") == "PUBLIC" and (s.get("category") or "PUBLIC") == "PUBLIC"]
     if orgToken and orgToken.strip():
         org = store.find_organization_by_token(orgToken.strip())
         if not org:
-            raise HTTPException(404, "Invalid organization link")
+            raise HTTPException(status_code=404, detail="Invalid organization link.")
         allowed_ids = set(org.get("allowedEventIds", []))
-        events = [e for e in events if e.get("stateId") == org["stateId"] and e["id"] in allowed_ids]
+        events = [s for s in events if s.get("stateId") == org["stateId"] and s.get("conferenceId") in allowed_ids]
+        if org.get("allowedSessionIds") is not None:
+            events = [s for s in events if s.get("id") in set(org["allowedSessionIds"])]
 
-    states = {s["id"]: s["name"] for s in store.list_states()}
-    public_events = []
-    for event in events:
-        public_events.append({
-            "id": event["id"],
-            "stateId": event.get("stateId"),
-            "stateName": states.get(event.get("stateId"), "Unknown"),
-            "name": event.get("name", ""),
-            "level": event.get("level", ""),
-            "description": event.get("description", ""),
-            "details": event.get("details", ""),
-            "location": event.get("location", ""),
-            "startsAt": event.get("startsAt"),
-            "endsAt": event.get("endsAt"),
-            "category": event.get("category") or "PUBLIC",
-            "sessionCount": len(store.list_sessions(state_id=event.get("stateId"), event_id=event["id"])),
-        })
+    enriched = [_public_event_summary(s, conferences, states, hold_token=holdToken) for s in events]
 
-    return public_events
+    if q:
+        q_low = q.strip().lower()
+        enriched = [s for s in enriched if any(q_low in str(s.get(k) or "").lower() for k in ("name", "description", "details", "location", "conferenceName", "stateName"))]
+
+    if onlyOpenJudgeSlots:
+        enriched = [s for s in enriched if s.get("status") == "OPEN" and s.get("openJudgeSlots", 0) > 0]
+
+    if date or (schedule and schedule.strip()):
+        enriched = [s for s in enriched if _matches_schedule(s, date, schedule, only_open_judge=onlyOpenJudgeSlots)]
+
+    return enriched
 
 
-@router.get("/export.csv")
-async def export_events_csv(
-    request: Request,
-    user: Dict[str, Any] = Depends(require_role("ADMIN")),
-    stateId: Optional[int] = Query(None)
-) -> Response:
+@router.post("/{event_id}/judge-holds")
+async def acquire_judge_hold(event_id: int, body: JudgeHoldIn, request: Request):
     store: JsonStore = request.app.state.store
-
-    if is_super_admin(user):
-        effective_state_id = stateId
-    else:
-        if stateId is not None and stateId != user["stateId"]:
-            raise HTTPException(403, "Access denied: resource belongs to another state")
-        effective_state_id = user["stateId"]
-
-    events = store.list_events(state_id=effective_state_id)
-    headers = [
-        "name", "level", "description", "details", "location",
-        "startsAt", "endsAt", "category", "stateId", "judgeSlots",
-        "sessionTitle", "sessionType", "participationMode",
-        "room", "slotStartsAt", "slotEndsAt", "competitorCapacity",
-    ]
-    rows = []
-    for event in events:
-        sessions = store.list_sessions(state_id=event["stateId"], event_id=event["id"])
-        judge_slots = sum(
-            int(slot.get("judgeCapacity", 2))
-            for session in sessions
-            for slot in session.get("timeSlots", [])
-        )
-        # Session/slot columns describe the event's first session and its
-        # first time slot; blank when the event has no sessions yet
-        first_session = sessions[0] if sessions else {}
-        first_slot = (first_session.get("timeSlots") or [{}])[0]
-        rows.append([
-            event.get("name", ""),
-            event.get("level", ""),
-            event.get("description", ""),
-            event.get("details", ""),
-            event.get("location", ""),
-            format_csv_dt(event.get("startsAt", "")),
-            format_csv_dt(event.get("endsAt", "")),
-            event.get("category") or "PUBLIC",
-            event.get("stateId"),
-            judge_slots,
-            first_session.get("name", ""),
-            first_session.get("sessionType", ""),
-            first_session.get("participationMode", ""),
-            first_slot.get("room", ""),
-            format_csv_dt(first_slot.get("startsAt", "")),
-            format_csv_dt(first_slot.get("endsAt", "")),
-            first_slot.get("capacity", ""),
-        ])
-
-    return Response(
-        content=to_csv(headers, rows),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="events.csv"'}
-    )
-
-
-@router.post("/import", response_model=Dict[str, Any])
-async def import_events_csv(
-    request: Request,
-    file: UploadFile = File(...),
-    stateId: Optional[int] = Query(None),
-    user: Dict[str, Any] = Depends(require_role("ADMIN"))
-) -> Dict[str, Any]:
-    """Import events from an uploaded CSV file (UTF-8, BOM tolerated).
-
-    Rows are matched against existing events by `name` + `stateId`: a match
-    updates the event's fields (non-blank cells only). Unmatched rows are
-    created. Blank `level` defaults to "STATE" and blank `category` to
-    "PUBLIC". `stateId` comes from the row if present, else the query param,
-    else the caller's state. Row numbers in `errors` are 1-based CSV line
-    numbers (the header line is row 1). Datetime cells (`startsAt`, `endsAt`,
-    `slotStartsAt`, `slotEndsAt`) accept ISO-8601 or human-readable formats
-    (e.g. "2027-04-15 09:00", "Apr 15, 2027 9:00 AM") and are normalized to
-    ISO-8601 on save; a non-blank unparseable value rejects the row.
-
-    The optional session/slot columns (`sessionTitle`, `sessionType`,
-    `participationMode`, `room`, `slotStartsAt`, `slotEndsAt`,
-    `competitorCapacity`, `judgeSlots`) are applied after the event is created
-    or updated: when any of them except `participationMode` is non-empty and
-    the event has no sessions, one session with a single time slot is created
-    (blank cells fall back to the event's times, competitorCapacity 10,
-    judgeSlots 2, sessionType "COMPETITION", participationMode "INDIVIDUAL",
-    session title "<event name> Session"). When the event already has
-    sessions, the session matching `sessionTitle` (or the first session) gets
-    its time slots' `judgeCapacity` overwritten from `judgeSlots`, and
-    `capacity`/`room` overwritten when those cells are provided.
-    """
-    store: JsonStore = request.app.state.store
-
-    try:
-        text = (await file.read()).decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise HTTPException(400, "CSV file must be UTF-8 encoded")
-
-    created_events: List[Dict[str, Any]] = []
-    updated_events: List[Dict[str, Any]] = []
-    errors: List[Dict[str, Any]] = []
-    states = {s["id"]: s["name"] for s in store.list_states()}
-
-    reader = csv.DictReader(io.StringIO(text))
-    for line_no, row in enumerate(reader, start=2):
-        row_state_id = (row.get("stateId") or "").strip()
-        if row_state_id:
+    with store.transaction():
+        event = store.get_event(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        ev = store.get_conference(event.get("conferenceId"))
+        is_restricted = ((ev or {}).get("category") or "PUBLIC") != "PUBLIC" or (event.get("category") or "PUBLIC") != "PUBLIC"
+        current_user = await get_current_user(request)
+        if is_restricted and (not current_user or current_user.get("role") != "ADMIN"):
+            raise HTTPException(status_code=403, detail="This conference is restricted to administrators.")
+        if current_user and current_user.get("role") != "ADMIN":
+            allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, current_user)
+            if (allowed_ev_ids is not None and event.get("conferenceId") not in allowed_ev_ids) or (allowed_sess_ids is not None and event.get("id") not in allowed_sess_ids):
+                raise HTTPException(status_code=403, detail="Access denied: conference is not in your organization's allowed list.")
+        if event.get("status") != "OPEN":
+            raise HTTPException(status_code=409, detail="Event is not open.")
+        now = datetime.now(timezone.utc)
+        closes_at = event.get("signupClosesAt")
+        if closes_at:
             try:
-                target_state_id = int(row_state_id)
+                if now > datetime.fromisoformat(str(closes_at).replace("Z", "+00:00")):
+                    raise HTTPException(status_code=409, detail="Signup period has closed.")
             except ValueError:
-                errors.append({"row": line_no, "error": "stateId must be an integer"})
-                continue
-        elif stateId is not None:
-            target_state_id = stateId
-        else:
-            target_state_id = user.get("stateId")
-
-        if target_state_id is None:
-            errors.append({"row": line_no, "error": "stateId is required"})
-            continue
-
-        try:
-            assert_state_access(user, target_state_id)
-        except HTTPException as exc:
-            errors.append({"row": line_no, "error": str(exc.detail)})
-            continue
-
-        if not store.get_state(target_state_id):
-            errors.append({"row": line_no, "error": "State not found"})
-            continue
-
-        name = (row.get("name") or "").strip()
-        if not name:
-            errors.append({"row": line_no, "error": "name is required"})
-            continue
-
-        # Datetime cells accept ISO-8601 or human-readable formats and are
-        # normalized to ISO-8601 on save; a non-blank unparseable value
-        # rejects the row with a per-field error
-        normalized_dts: Dict[str, str] = {}
-        invalid_dt_field: Optional[str] = None
-        for field in ("startsAt", "endsAt", "slotStartsAt", "slotEndsAt"):
-            raw_value = (row.get(field) or "").strip()
-            if not raw_value:
-                normalized_dts[field] = ""
-                continue
-            normalized = normalize_dt_iso(raw_value)
-            if normalized is None:
-                invalid_dt_field = field
-                break
-            normalized_dts[field] = normalized
-        if invalid_dt_field is not None:
-            errors.append({
-                "row": line_no,
-                "error": (
-                    f"{invalid_dt_field} must be a valid date/time (ISO-8601 or e.g. "
-                    "'2027-04-15 09:00', 'Apr 15, 2027 9:00 AM')"
-                ),
-            })
-            continue
-
-        judge_slots: Optional[int] = None
-        judge_slots_raw = (row.get("judgeSlots") or "").strip()
-        if judge_slots_raw:
-            try:
-                parsed_judge_slots = int(judge_slots_raw)
-            except ValueError:
-                parsed_judge_slots = None
-            if parsed_judge_slots is None or parsed_judge_slots < 0:
-                errors.append({"row": line_no, "error": "judgeSlots must be a non-negative integer"})
-                continue
-            judge_slots = parsed_judge_slots
-
-        session_title = (row.get("sessionTitle") or "").strip()
-        session_type = (row.get("sessionType") or "").strip()
-        participation_mode = (row.get("participationMode") or "").strip()
-        room = (row.get("room") or "").strip()
-        slot_starts_at = normalized_dts["slotStartsAt"]
-        slot_ends_at = normalized_dts["slotEndsAt"]
-        competitor_capacity_raw = (row.get("competitorCapacity") or "").strip()
-
-        if session_type and session_type not in ("COMPETITION", "INTERVIEW"):
-            errors.append({"row": line_no, "error": "sessionType must be COMPETITION or INTERVIEW"})
-            continue
-        if participation_mode and participation_mode not in ("INDIVIDUAL", "TEAM", "BOTH"):
-            errors.append({"row": line_no, "error": "participationMode must be INDIVIDUAL, TEAM, or BOTH"})
-            continue
-
-        competitor_capacity: Optional[int] = None
-        if competitor_capacity_raw:
-            try:
-                competitor_capacity = int(competitor_capacity_raw)
-            except ValueError:
-                competitor_capacity = None
-            if competitor_capacity is None or competitor_capacity < 1:
-                errors.append({"row": line_no, "error": "competitorCapacity must be an integer of 1 or more"})
-                continue
-
-        session_columns_present = any(
-            (row.get(column) or "").strip() for column in SESSION_TRIGGER_COLUMNS
+                pass
+        slot = next((ts for ts in event.get("timeSlots", []) if ts["id"] == body.timeSlotId), None)
+        if slot is None:
+            raise HTTPException(status_code=400, detail="Invalid time slot.")
+        raw_holds = event.get("judgeSlotHolds", []) or []
+        holds = active_judge_holds(event, now)
+        if len(holds) != len(raw_holds):
+            event["judgeSlotHolds"] = holds
+            store.save_event(event)
+        judge_cap = int(slot.get("judgeCapacity", 2))
+        judge_taken = sum(
+            1 for su in event.get("signups", [])
+            if su.get("role") == "JUDGE" and su.get("timeSlotId") == body.timeSlotId
         )
-        parsed_session: Dict[str, Any] = {
-            "sessionTitle": session_title,
-            "sessionType": session_type,
-            "participationMode": participation_mode,
-            "room": room,
-            "slotStarts": slot_starts_at,
-            "slotEnds": slot_ends_at,
-            "competitorCapacity": competitor_capacity,
-            "judgeSlots": judge_slots,
-        }
-
-        existing_event = next(
-            (e for e in store.list_events(state_id=target_state_id) if e.get("name") == name),
-            None,
-        )
-        if existing_event is not None:
-            # Upsert path: apply only the fields the row actually provides
-            updates: Dict[str, Any] = {}
-            for field in ("level", "location", "category"):
-                val = (row.get(field) or "").strip()
-                if val:
-                    updates[field] = val
-            for field in ("startsAt", "endsAt"):
-                if normalized_dts[field]:
-                    updates[field] = normalized_dts[field]
-            for field in ("description", "details"):
-                val = row.get(field) or ""
-                if val.strip():
-                    updates[field] = val
-            try:
-                update_body = EventUpdateIn(**updates)
-            except ValidationError as exc:
-                detail = "; ".join(
-                    f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
-                    for err in exc.errors()
-                )
-                errors.append({"row": line_no, "error": detail})
-                continue
-
-            existing_event.update(update_body.model_dump(exclude_none=True))
-            updated_event = store.save_event(existing_event)
-
-            if session_columns_present:
-                _apply_imported_session(store, updated_event, parsed_session)
-
-            updated_event["stateName"] = states.get(updated_event["stateId"], "Unknown")
-            updated_event["sessionCount"] = len(store.list_sessions(state_id=updated_event["stateId"], event_id=updated_event["id"]))
-            updated_event["description"] = updated_event.get("description", "")
-            updated_event["details"] = updated_event.get("details", "")
-            updated_events.append(updated_event)
-            continue
-
-        payload = {
-            "name": name,
-            "level": (row.get("level") or "").strip() or "STATE",
-            "description": row.get("description") or "",
-            "details": row.get("details") or "",
-            "location": row.get("location") or "",
-            "startsAt": normalized_dts["startsAt"],
-            "endsAt": normalized_dts["endsAt"],
-            "category": (row.get("category") or "").strip() or "PUBLIC"
-        }
-        try:
-            body = EventCreateIn(**payload)
-        except ValidationError as exc:
-            detail = "; ".join(
-                f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}"
-                for err in exc.errors()
+        base_remaining = max(0, judge_cap - judge_taken)
+        if base_remaining <= 0:
+            raise HTTPException(status_code=409, detail="No judge slots remaining for that time window.")
+        if base_remaining > 1:
+            return {
+                "locked": False,
+                "reason": "multiple_slots_available",
+                "timeSlotId": body.timeSlotId,
+                "judgeRemaining": base_remaining,
+                "expiresAt": None,
+                "remainingSeconds": 0,
+            }
+        slot_holds = [h for h in holds if h.get("timeSlotId") == body.timeSlotId]
+        my_hold = next((h for h in slot_holds if h.get("holdToken") == body.holdToken), None)
+        if my_hold:
+            exp_dt = datetime.fromisoformat(str(my_hold["expiresAt"]).replace("Z", "+00:00"))
+            rem_sec = max(1, int((exp_dt - now).total_seconds()))
+            return {
+                "locked": True,
+                "timeSlotId": body.timeSlotId,
+                "expiresAt": my_hold["expiresAt"],
+                "remainingSeconds": rem_sec,
+                "judgeRemaining": 1,
+            }
+        if slot_holds:
+            raise HTTPException(
+                status_code=409,
+                detail="This last judge slot is currently held by another volunteer completing signup. Please try again shortly.",
             )
-            errors.append({"row": line_no, "error": detail})
-            continue
-
-        event = {
-            "id": store.next_id("event"),
-            "stateId": target_state_id,
-            "name": body.name,
-            "level": body.level,
-            "description": body.description,
-            "details": body.details,
-            "location": body.location,
-            "startsAt": body.startsAt,
-            "endsAt": body.endsAt,
-            "category": body.category,
-            "createdAt": utc_now_iso()
+        expires_at = (now + timedelta(seconds=JUDGE_HOLD_TTL_SECONDS)).isoformat().replace("+00:00", "Z")
+        holds.append({
+            "timeSlotId": body.timeSlotId,
+            "holdToken": body.holdToken,
+            "createdAt": now.isoformat().replace("+00:00", "Z"),
+            "expiresAt": expires_at,
+        })
+        event["judgeSlotHolds"] = holds
+        store.save_event(event)
+        return {
+            "locked": True,
+            "timeSlotId": body.timeSlotId,
+            "expiresAt": expires_at,
+            "remainingSeconds": JUDGE_HOLD_TTL_SECONDS,
+            "judgeRemaining": 1,
         }
 
-        created_event = store.save_event(event)
-        if session_columns_present:
-            _apply_imported_session(store, event, parsed_session)
-        created_event["stateName"] = states.get(created_event["stateId"], "Unknown")
-        created_event["sessionCount"] = len(store.list_sessions(state_id=target_state_id, event_id=event["id"]))
-        created_events.append(created_event)
 
+@router.post("/{event_id}/judge-holds/release")
+async def release_judge_hold(event_id: int, body: JudgeHoldIn, request: Request):
+    store: JsonStore = request.app.state.store
+    with store.transaction():
+        event = store.get_event(event_id)
+        if event is None:
+            return {"released": False}
+        holds = active_judge_holds(event)
+        new_holds = [
+            h for h in holds
+            if not (h.get("timeSlotId") == body.timeSlotId and h.get("holdToken") == body.holdToken)
+        ]
+        released = len(new_holds) < len(holds)
+        if released or len(holds) != len(event.get("judgeSlotHolds", []) or []):
+            event["judgeSlotHolds"] = new_holds
+            store.save_event(event)
+        return {"released": released}
+
+
+@router.get("/{event_id}")
+async def get_event(event_id: int, request: Request, user: dict = Depends(require_auth)):
+    store: JsonStore = request.app.state.store
+    event = store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found.")
+
+    assert_state_access(user, event["stateId"])
+
+    conferences = store.list_conferences()
+    ev = next((e for e in conferences if e["id"] == event.get("conferenceId")), {})
+    if user.get("role") != "ADMIN":
+        if (ev.get("category") or "PUBLIC") != "PUBLIC" or (s_cat := event.get("category") or "PUBLIC") != "PUBLIC":
+            raise HTTPException(status_code=403, detail="This conference is restricted to administrators.")
+        allowed_ev_ids, allowed_sess_ids = _org_allowed_filters(store, user)
+        if (allowed_ev_ids is not None and event.get("conferenceId") not in allowed_ev_ids) or (allowed_sess_ids is not None and event.get("id") not in allowed_sess_ids):
+            raise HTTPException(status_code=403, detail="Access denied: conference is not in your organization's allowed list.")
+    states = store.list_states()
+    users = {u["id"]: u for u in store.list_users()}
+
+    ev = next((e for e in conferences if e["id"] == event.get("conferenceId")), {})
+    st = next((s for s in states if s["id"] == event.get("stateId")), {})
+
+    # Enrich signups
+    slots_by_id = {sl["id"]: sl for sl in event.get("timeSlots", [])}
+    enriched_signups = []
+    for su in event.get("signups", []):
+        u = users.get(su.get("userId"), {})
+        slot = slots_by_id.get(su.get("slotId"))
+        user_view = {"id": u.get("id"), "name": u.get("name"), "email": u.get("email")}
+        if user.get("role") == "ADMIN" or su.get("userId") == user.get("sub"):
+            user_view["phone"] = u.get("phone")
+        enriched_signups.append({**su, "user": user_view, "timeSlot": slot})
+
+    # Enrich assignments
+    signups_by_id = {s["id"]: s for s in event.get("signups", [])}
+    enriched_assignments = []
+    for a in event.get("assignments", []):
+        comp = users.get(a.get("competitorUserId"), {})
+        judge = users.get(a.get("judgeUserId"), {})
+        slot = slots_by_id.get(a.get("slotId"))
+        su = signups_by_id.get(a.get("signupId"))
+        enriched_assignments.append({**a, "competitor": {"id": comp.get("id"), "name": comp.get("name")}, "judge": {"id": judge.get("id"), "name": judge.get("name")}, "timeSlot": slot, "signup": su})
+
+    enriched_slots = _enrich_slots(event)
     return {
-        "created": len(created_events),
-        "updated": len(updated_events),
-        "errors": errors,
-        "events": created_events,
-        "updatedEvents": updated_events,
+        **event,
+        "signups": enriched_signups,
+        "assignments": enriched_assignments,
+        "conferenceName": ev.get("name", ""),
+        "conferenceLevel": ev.get("level", ""),
+        "stateName": st.get("name", ""),
+        "description": event.get("description", ""),
+        "details": event.get("details", ""),
+        "timeSlots": enriched_slots,
+        "availableJudgeSlots": [sl for sl in enriched_slots if sl["judgeRemaining"] > 0],
+        "openJudgeSlots": sum(sl["judgeRemaining"] for sl in enriched_slots),
     }
 
 
-@router.get("/{event_id}", response_model=Dict[str, Any])
-async def get_event(
-    request: Request,
-    event_id: int,
-    user: Dict[str, Any] = Depends(require_auth)
-):
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_event(body: EventCreateIn, request: Request, user: dict = Depends(require_role("ADMIN"))):
     store: JsonStore = request.app.state.store
 
-    event = store.get_event(event_id)
-    if not event:
-        raise HTTPException(404, "Event not found")
-    assert_state_access(user, event["stateId"])
+    conference = store.get_conference(body.conferenceId)
+    if conference is None:
+        raise HTTPException(status_code=404, detail="Conference not found.")
+    assert_state_access(user, conference["stateId"])
 
-    event["category"] = event.get("category") or "PUBLIC"
-    event["description"] = event.get("description", "")
-    event["details"] = event.get("details", "")
-    if user.get("role") != "ADMIN":
-        if event["category"] != "PUBLIC":
-            raise HTTPException(403, "This event is restricted to administrators")
-        allowed_ids = _allowed_org_event_ids(store, user)
-        if allowed_ids is not None and event["id"] not in allowed_ids:
-            raise HTTPException(403, "Access denied: event is not in your organization's allowed list")
+    if len(body.timeSlots) < 1:
+        raise HTTPException(status_code=400, detail="At least one time slot is required.")
 
-    event["stateName"] = next((s["name"] for s in store.list_states() if s["id"] == event["stateId"]), "Unknown")
-    event["sessions"] = [
-        {
-            "id": s["id"],
-            "name": s["name"],
-            "sessionType": s["sessionType"],
-            "participationMode": s["participationMode"],
-            "maxTeamSize": s["maxTeamSize"],
-            "status": s["status"],
-            "startsAt": s["startsAt"],
-            "endsAt": s["endsAt"],
-            "signupClosesAt": s.get("signupClosesAt"),
-            "location": s.get("location", ""),
-            "slotCount": s.get("slotCount", len(s.get("timeSlots", []))),
-            "signupCount": s.get("signupCount", len(s.get("signups", []))),
-            "description": s.get("description", ""),
-            "details": s.get("details", "")
-        }
-        for s in store.list_sessions(state_id=event["stateId"], event_id=event["id"])
-    ]
+    slots = []
+    for sl in body.timeSlots:
+        slot_data = sl.model_dump()
+        if body.eventType == "INTERVIEW":
+            slot_data["capacity"] = 1
+        slot_data["id"] = store.next_id("slot")
+        slots.append(slot_data)
 
-    return event
-
-
-@router.post("", status_code=201, response_model=Dict[str, Any])
-async def create_event(
-    request: Request,
-    body: EventCreateIn,
-    user: Dict[str, Any] = Depends(require_role("ADMIN"))
-):
-    store: JsonStore = request.app.state.store
-
-    if is_super_admin(user):
-        if body.stateId is None:
-            raise HTTPException(400, "Super admin must specify stateId")
-        target_state_id = body.stateId
-    else:
-        if body.stateId is not None and body.stateId != user["stateId"]:
-            raise HTTPException(403, "Access denied: resource belongs to another state")
-        target_state_id = user["stateId"]
-
-    if not store.get_state(target_state_id):
-        raise HTTPException(404, "State not found")
+    starts_at = body.startsAt or (slots[0]["startsAt"] if slots else conference["startsAt"])
+    ends_at = body.endsAt or (slots[-1]["endsAt"] if slots else conference["endsAt"])
+    signup_closes_at = body.signupClosesAt or starts_at
 
     event = {
         "id": store.next_id("event"),
-        "stateId": target_state_id,
+        "conferenceId": body.conferenceId,
+        "stateId": conference["stateId"],
         "name": body.name,
-        "level": body.level,
         "description": body.description,
         "details": body.details,
         "location": body.location,
-        "startsAt": body.startsAt,
-        "endsAt": body.endsAt,
+        "startsAt": starts_at,
+        "endsAt": ends_at,
+        "signupClosesAt": signup_closes_at,
+        "eventType": body.eventType,
+        "participationMode": body.participationMode,
+        "maxTeamSize": body.maxTeamSize,
         "category": body.category,
-        "createdAt": utc_now_iso()
+        "timeSlots": slots,
+        "status": "OPEN",
+        "signups": [],
+        "assignments": [],
     }
-
-    created_event = store.save_event(event)
-    created_event["stateName"] = next((s["name"] for s in store.list_states() if s["id"] == created_event["stateId"]), "Unknown")
-    created_event["sessionCount"] = 0
-
-    return created_event
+    store.save_event(event)
+    return event
 
 
-@router.patch("/{event_id}", response_model=Dict[str, Any])
-async def update_event(
-    request: Request,
-    event_id: int,
-    body: EventUpdateIn,
-    user: Dict[str, Any] = Depends(require_role("ADMIN"))
-):
+@router.patch("/{event_id}")
+async def update_event(event_id: int, body: EventUpdateIn, request: Request, user: dict = Depends(require_role("ADMIN"))):
     store: JsonStore = request.app.state.store
-
     event = store.get_event(event_id)
-    if not event:
-        raise HTTPException(404, "Event not found")
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found.")
     assert_state_access(user, event["stateId"])
 
-    update_data = body.model_dump(exclude_unset=True)
-    event.update(update_data)
-    updated_event = store.save_event(event)
+    updates = body.model_dump(exclude_none=True)
+    for key, val in updates.items():
+        if key != "linkedSessionId":
+            event[key] = val
 
-    updated_event["stateName"] = next((s["name"] for s in store.list_states() if s["id"] == updated_event["stateId"]), "Unknown")
-    updated_event["sessionCount"] = len(store.list_sessions(state_id=updated_event["stateId"], event_id=updated_event["id"]))
-    updated_event["description"] = updated_event.get("description", "")
-    updated_event["details"] = updated_event.get("details", "")
+    if "linkedSessionId" in body.model_fields_set:
+        old_linked_id = event.get("linkedSessionId")
+        if old_linked_id is not None and int(old_linked_id) != event_id:
+            old_target = store.get_event(int(old_linked_id))
+            if old_target and old_target.get("linkedSessionId") == event_id:
+                old_target["linkedSessionId"] = None
+                store.save_event(old_target)
+        new_linked_id = body.linkedSessionId
+        if new_linked_id is None:
+            event["linkedSessionId"] = None
+        else:
+            if int(new_linked_id) == event_id:
+                raise HTTPException(status_code=400, detail="Cannot link a event to itself.")
+            target = store.get_event(int(new_linked_id))
+            if not target:
+                raise HTTPException(status_code=404, detail="Linked event not found.")
+            if int(target["stateId"]) != int(event["stateId"]):
+                raise HTTPException(status_code=400, detail="Linked event must be in the same state.")
+            event["linkedSessionId"] = int(new_linked_id)
+            target["linkedSessionId"] = event_id
+            store.save_event(target)
 
-    return updated_event
+    store.save_event(event)
+    event["description"] = event.get("description", "")
+    event["details"] = event.get("details", "")
+    return event
 
 
-@router.delete("/{event_id}", status_code=204)
-async def delete_event(
-    request: Request,
+@router.patch("/{event_id}/slots/{slot_id}")
+async def update_slot(
     event_id: int,
-    user: Dict[str, Any] = Depends(require_role("ADMIN"))
+    slot_id: int,
+    body: SlotUpdateIn,
+    request: Request,
+    user: dict = Depends(require_role("ADMIN")),
 ):
+    """Admin-only: update editable fields on one time slot of an existing event."""
     store: JsonStore = request.app.state.store
-
     event = store.get_event(event_id)
-    if not event:
-        raise HTTPException(404, "Event not found")
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found.")
+    assert_state_access(user, event["stateId"])
+
+    slot = next((ts for ts in event.get("timeSlots", []) if ts["id"] == slot_id), None)
+    if slot is None:
+        raise HTTPException(status_code=404, detail="Time slot not found.")
+
+    updates = body.model_dump(exclude_none=True)
+    for key, val in updates.items():
+        slot[key] = val
+    store.save_event(event)
+    return {**slot}
+
+
+@router.patch("/{event_id}/close")
+async def close_event(event_id: int, request: Request, user: dict = Depends(require_role("ADMIN"))):
+    store: JsonStore = request.app.state.store
+    event = store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found.")
+    assert_state_access(user, event["stateId"])
+
+    event["status"] = "CLOSED"
+    store.save_event(event)
+    return event
+
+
+@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_event(event_id: int, request: Request, user: dict = Depends(require_role("ADMIN"))):
+    store: JsonStore = request.app.state.store
+    event = store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found.")
     assert_state_access(user, event["stateId"])
 
     store.delete_event(event_id)
-    return None

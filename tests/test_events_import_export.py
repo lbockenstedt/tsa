@@ -5,18 +5,18 @@ import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import login_as
 
-EVENT_CSV_HEADERS = (
+CONFERENCE_CSV_HEADERS = (
     "name,level,description,details,location,startsAt,endsAt,category,stateId,judgeSlots,"
-    "sessionTitle,sessionType,participationMode,room,slotStartsAt,slotEndsAt,competitorCapacity"
+    "eventTitle,eventType,participationMode,room,slotStartsAt,slotEndsAt,competitorCapacity"
 )
 
 
-def _events_csv(rows: list[dict]) -> str:
-    """Build an events CSV whose header matches EVENT_CSV_HEADERS.
+def _conferences_csv(rows: list[dict]) -> str:
+    """Build an conferences CSV whose header matches CONFERENCE_CSV_HEADERS.
 
     Each row dict maps column names to cell values; absent columns are blank.
     """
-    headers = EVENT_CSV_HEADERS.split(",")
+    headers = CONFERENCE_CSV_HEADERS.split(",")
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\r\n")
     writer.writerow(headers)
@@ -31,7 +31,7 @@ def _create_state(client: TestClient, name: str, code: str) -> int:
     return response.json()["id"]
 
 
-def _create_event(client: TestClient, state_id: int, name: str, starts_at: str, **overrides) -> dict:
+def _create_conference(client: TestClient, state_id: int, name: str, starts_at: str, **overrides) -> dict:
     payload = {
         "stateId": state_id,
         "name": name,
@@ -39,7 +39,7 @@ def _create_event(client: TestClient, state_id: int, name: str, starts_at: str, 
         "endsAt": "2099-12-31T17:00:00Z",
     }
     payload.update(overrides)
-    response = client.post("/api/events", json=payload)
+    response = client.post("/api/conferences", json=payload)
     assert response.status_code == 201
     return response.json()
 
@@ -55,19 +55,19 @@ def _create_judge(client: TestClient, state_id: int, email: str = "judge@tsa.loc
     assert response.status_code == 201
 
 
-def test_export_events_csv_admin(client: TestClient):
+def test_export_conferences_csv_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    graphics_event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z",
+    graphics_conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z",
                   level="STATE", description="Design contest", details="Line one\nLine two",
                   location="Topeka", category="PUBLIC")
-    _create_event(client, ks_id, "Kansas Coding", "2099-06-01T08:00:00Z",
+    _create_conference(client, ks_id, "Kansas Coding", "2099-06-01T08:00:00Z",
                   level="REGIONAL", category="RESTRICTED")
 
     # judgeSlots is the sum of judgeCapacity across all time slots of all
-    # sessions for the event (3 + 4 = 7 here)
-    session_response = client.post("/api/sessions", json={
-        "eventId": graphics_event["id"],
+    # events for the conference (3 + 4 = 7 here)
+    event_response = client.post("/api/events", json={
+        "conferenceId": graphics_conference["id"],
         "name": "Graphics Design Round",
         "startsAt": "2099-05-01T08:00:00Z",
         "endsAt": "2099-05-01T17:00:00Z",
@@ -78,15 +78,15 @@ def test_export_events_csv_admin(client: TestClient):
              "capacity": 10, "room": "Room B", "judgeCapacity": 4},
         ],
     })
-    assert session_response.status_code == 201
+    assert event_response.status_code == 201
 
-    response = client.get("/api/events/export.csv")
+    response = client.get("/api/conferences/export.csv")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/csv")
-    assert response.headers["content-disposition"] == 'attachment; filename="events.csv"'
+    assert response.headers["content-disposition"] == 'attachment; filename="conferences.csv"'
 
     lines = response.text.splitlines()
-    assert lines[0] == EVENT_CSV_HEADERS
+    assert lines[0] == CONFERENCE_CSV_HEADERS
     assert "judgeSlots" in lines[0].split(",")
 
     rows = list(csv.DictReader(io.StringIO(response.text)))
@@ -101,41 +101,41 @@ def test_export_events_csv_admin(client: TestClient):
     assert rows[0]["judgeSlots"] == "7"
     assert rows[1]["level"] == "REGIONAL"
     assert rows[1]["category"] == "RESTRICTED"
-    # An event without sessions exports judgeSlots 0
+    # An conference without events exports judgeSlots 0
     assert rows[1]["judgeSlots"] == "0"
 
-    # Session/slot columns describe the first session's first time slot
-    assert rows[0]["sessionTitle"] == "Graphics Design Round"
-    assert rows[0]["sessionType"] == "COMPETITION"
+    # Event/slot columns describe the first event's first time slot
+    assert rows[0]["eventTitle"] == "Graphics Design Round"
+    assert rows[0]["eventType"] == "COMPETITION"
     assert rows[0]["participationMode"] == "BOTH"
     assert rows[0]["room"] == "Room A"
     assert rows[0]["slotStartsAt"] == "2099-05-01 08:00"
     assert rows[0]["slotEndsAt"] == "2099-05-01 12:00"
     assert rows[0]["competitorCapacity"] == "10"
-    # An event without sessions exports blank session/slot columns
-    assert rows[1]["sessionTitle"] == ""
-    assert rows[1]["sessionType"] == ""
+    # An conference without events exports blank event/slot columns
+    assert rows[1]["eventTitle"] == ""
+    assert rows[1]["eventType"] == ""
     assert rows[1]["room"] == ""
     assert rows[1]["competitorCapacity"] == ""
 
 
-def test_export_events_csv_non_admin(client: TestClient):
+def test_export_conferences_csv_non_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
     _create_judge(client, ks_id)
 
     login_as(client, "judge@tsa.local", "password123")
-    response = client.get("/api/events/export.csv")
+    response = client.get("/api/conferences/export.csv")
     assert response.status_code == 403
 
 
-def test_export_events_csv_state_scoped(client: TestClient):
+def test_export_conferences_csv_state_scoped(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
     mo_id = _create_state(client, "Missouri", "MO")
-    _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
-    _create_event(client, mo_id, "Missouri Coding", "2099-06-01T08:00:00Z")
+    _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    _create_conference(client, mo_id, "Missouri Coding", "2099-06-01T08:00:00Z")
 
     response = client.post("/api/admin/users", json={
         "name": "KS Admin",
@@ -147,24 +147,24 @@ def test_export_events_csv_state_scoped(client: TestClient):
     assert response.status_code == 201
 
     login_as(client, "ks.admin@tsa.local", "password123")
-    response = client.get("/api/events/export.csv")
+    response = client.get("/api/conferences/export.csv")
     assert response.status_code == 200
     rows = list(csv.DictReader(io.StringIO(response.text)))
     assert [row["name"] for row in rows] == ["Kansas Graphics Design"]
 
-    # State admin may not export another state's events via the query param
-    response = client.get(f"/api/events/export.csv?stateId={mo_id}")
+    # State admin may not export another state's conferences via the query param
+    response = client.get(f"/api/conferences/export.csv?stateId={mo_id}")
     assert response.status_code == 403
 
 
-def test_import_events_csv_valid_rows_with_bom(client: TestClient):
+def test_import_conferences_csv_valid_rows_with_bom(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
     csv_text = (
-        EVENT_CSV_HEADERS + "\r\n"
-        # judgeSlots is a session trigger column: these rows create new
-        # events, so each event also gets a session with one time slot
+        CONFERENCE_CSV_HEADERS + "\r\n"
+        # judgeSlots is a event trigger column: these rows create new
+        # conferences, so each conference also gets a event with one time slot
         + f"Kansas Graphics Design,STATE,Design contest,,Topeka,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},7\r\n"
         # Blank level and category -> defaults to STATE / PUBLIC
         + f"Kansas Chapter Meet,,Chapter meet,,Wichita,2099-07-01T08:00:00Z,2099-07-02T17:00:00Z,,{ks_id},3\r\n"
@@ -173,50 +173,50 @@ def test_import_events_csv_valid_rows_with_bom(client: TestClient):
     file_bytes = b"\xef\xbb\xbf" + csv_text.encode("utf-8")
 
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", file_bytes, "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", file_bytes, "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 2
     assert body["errors"] == []
-    assert len(body["events"]) == 2
+    assert len(body["conferences"]) == 2
 
-    by_name = {event["name"]: event for event in body["events"]}
+    by_name = {conference["name"]: conference for conference in body["conferences"]}
     assert by_name["Kansas Graphics Design"]["level"] == "STATE"
     assert by_name["Kansas Graphics Design"]["category"] == "PUBLIC"
     assert by_name["Kansas Chapter Meet"]["level"] == "STATE"
     assert by_name["Kansas Chapter Meet"]["category"] == "PUBLIC"
-    for event in body["events"]:
-        assert event["stateId"] == ks_id
-        # judgeSlots triggered creation of one session per event
-        assert event["sessionCount"] == 1
+    for conference in body["conferences"]:
+        assert conference["stateId"] == ks_id
+        # judgeSlots triggered creation of one event per conference
+        assert conference["eventCount"] == 1
 
-    # Events were persisted
-    listed = client.get("/api/events").json()
-    assert {event["name"] for event in listed} >= {"Kansas Graphics Design", "Kansas Chapter Meet"}
+    # Conferences were persisted
+    listed = client.get("/api/conferences").json()
+    assert {conference["name"] for conference in listed} >= {"Kansas Graphics Design", "Kansas Chapter Meet"}
 
 
-def test_import_events_csv_partial_invalid_rows(client: TestClient):
+def test_import_conferences_csv_partial_invalid_rows(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
     csv_text = (
-        EVENT_CSV_HEADERS + "\r\n"
-        + f"Valid Event,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
+        CONFERENCE_CSV_HEADERS + "\r\n"
+        + f"Valid Conference,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
         + f",STATE,Missing name,,Topeka,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
         + f"Bad Level,PLANETS,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
     )
 
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 1
-    assert len(body["events"]) == 1
-    assert body["events"][0]["name"] == "Valid Event"
+    assert len(body["conferences"]) == 1
+    assert body["conferences"][0]["name"] == "Valid Conference"
 
     # Row numbers are 1-based CSV line numbers (header is row 1)
     assert [error["row"] for error in body["errors"]] == [3, 4]
@@ -224,7 +224,7 @@ def test_import_events_csv_partial_invalid_rows(client: TestClient):
     assert "level" in body["errors"][1]["error"].lower()
 
 
-def test_import_events_csv_state_admin_cross_state_row(client: TestClient):
+def test_import_conferences_csv_state_admin_cross_state_row(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
     mo_id = _create_state(client, "Missouri", "MO")
@@ -240,44 +240,44 @@ def test_import_events_csv_state_admin_cross_state_row(client: TestClient):
 
     login_as(client, "ks.admin@tsa.local", "password123")
     csv_text = (
-        EVENT_CSV_HEADERS + "\r\n"
-        + f"Kansas Event,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
-        + f"Missouri Event,STATE,,,,2099-06-01T08:00:00Z,2099-06-02T17:00:00Z,PUBLIC,{mo_id},2\r\n"
+        CONFERENCE_CSV_HEADERS + "\r\n"
+        + f"Kansas Conference,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
+        + f"Missouri Conference,STATE,,,,2099-06-01T08:00:00Z,2099-06-02T17:00:00Z,PUBLIC,{mo_id},2\r\n"
     )
 
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 1
-    assert body["events"][0]["name"] == "Kansas Event"
+    assert body["conferences"][0]["name"] == "Kansas Conference"
     assert len(body["errors"]) == 1
     assert body["errors"][0]["row"] == 3
     assert "another state" in body["errors"][0]["error"].lower()
 
 
-def test_import_events_csv_non_admin(client: TestClient):
+def test_import_conferences_csv_non_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
     _create_judge(client, ks_id)
 
     login_as(client, "judge@tsa.local", "password123")
-    csv_text = EVENT_CSV_HEADERS + f"\r\nKansas Event,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
+    csv_text = CONFERENCE_CSV_HEADERS + f"\r\nKansas Conference,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},2\r\n"
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 403
 
 
-def test_import_events_csv_human_readable_datetimes(client: TestClient):
+def test_import_conferences_csv_human_readable_datetimes(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
-    csv_text = _events_csv([{
-        "name": "Readable Event",
+    csv_text = _conferences_csv([{
+        "name": "Readable Conference",
         "stateId": str(ks_id),
         # "%Y-%m-%d %H:%M" and "%m/%d/%Y %I:%M %p"
         "startsAt": "2099-05-01 08:00",
@@ -288,35 +288,35 @@ def test_import_events_csv_human_readable_datetimes(client: TestClient):
         "room": "Room 1",
     }])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 1
     assert body["errors"] == []
-    event = body["events"][0]
+    conference = body["conferences"][0]
     # Human-readable cells are normalized to ISO-8601 (UTC) on save
-    assert event["startsAt"] == "2099-05-01T08:00:00Z"
-    assert event["endsAt"] == "2099-05-01T17:00:00Z"
+    assert conference["startsAt"] == "2099-05-01T08:00:00Z"
+    assert conference["endsAt"] == "2099-05-01T17:00:00Z"
 
-    sessions = client.get(f"/api/sessions?eventId={event['id']}").json()
-    assert len(sessions) == 1
-    slot = sessions[0]["timeSlots"][0]
+    events = client.get(f"/api/events?conferenceId={conference['id']}").json()
+    assert len(events) == 1
+    slot = events[0]["timeSlots"][0]
     assert slot["startsAt"] == "2099-05-01T09:00:00Z"
     assert slot["endsAt"] == "2099-05-01T11:30:00Z"
 
 
-def test_import_events_csv_invalid_datetime_row(client: TestClient):
+def test_import_conferences_csv_invalid_datetime_row(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
-    csv_text = _events_csv([
+    csv_text = _conferences_csv([
         {"name": "Bad Date", "stateId": str(ks_id), "startsAt": "somtime"},
     ])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -326,11 +326,11 @@ def test_import_events_csv_invalid_datetime_row(client: TestClient):
     assert "startsAt" in body["errors"][0]["error"]
 
 
-# ── judgeCapacity editing on existing sessions ─────────────────────────────
+# ── judgeCapacity editing on existing events ─────────────────────────────
 
-def _create_session_with_slots(client: TestClient, event_id: int) -> dict:
-    response = client.post("/api/sessions", json={
-        "eventId": event_id,
+def _create_event_with_slots(client: TestClient, conference_id: int) -> dict:
+    response = client.post("/api/events", json={
+        "conferenceId": conference_id,
         "name": "Graphics Design Round",
         "timeSlots": [
             {"startsAt": "2099-05-01T08:00:00Z", "endsAt": "2099-05-01T12:00:00Z",
@@ -346,12 +346,12 @@ def _create_session_with_slots(client: TestClient, event_id: int) -> dict:
 def test_patch_slot_judge_capacity_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
-    session = _create_session_with_slots(client, event["id"])
-    slot_id = session["timeSlots"][0]["id"]
+    conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    event = _create_event_with_slots(client, conference["id"])
+    slot_id = event["timeSlots"][0]["id"]
 
     response = client.patch(
-        f"/api/sessions/{session['id']}/slots/{slot_id}",
+        f"/api/events/{event['id']}/slots/{slot_id}",
         json={"judgeCapacity": 5},
     )
     assert response.status_code == 200
@@ -359,23 +359,23 @@ def test_patch_slot_judge_capacity_admin(client: TestClient):
     assert body["id"] == slot_id
     assert body["judgeCapacity"] == 5
 
-    # Persisted on the session's time slot
-    detail = client.get(f"/api/sessions/{session['id']}").json()
+    # Persisted on the event's time slot
+    detail = client.get(f"/api/events/{event['id']}").json()
     capacities = {sl["id"]: sl["judgeCapacity"] for sl in detail["timeSlots"]}
     assert capacities[slot_id] == 5
     # The other slot is untouched
-    assert capacities[session["timeSlots"][1]["id"]] == 3
+    assert capacities[event["timeSlots"][1]["id"]] == 3
 
     # Negative capacity is rejected (app maps validation errors to 400)
     response = client.patch(
-        f"/api/sessions/{session['id']}/slots/{slot_id}",
+        f"/api/events/{event['id']}/slots/{slot_id}",
         json={"judgeCapacity": -1},
     )
     assert response.status_code == 400
 
     # Unknown slot -> 404
     response = client.patch(
-        f"/api/sessions/{session['id']}/slots/999999",
+        f"/api/events/{event['id']}/slots/999999",
         json={"judgeCapacity": 5},
     )
     assert response.status_code == 404
@@ -384,14 +384,14 @@ def test_patch_slot_judge_capacity_admin(client: TestClient):
 def test_patch_slot_judge_capacity_non_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
-    session = _create_session_with_slots(client, event["id"])
-    slot_id = session["timeSlots"][0]["id"]
+    conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    event = _create_event_with_slots(client, conference["id"])
+    slot_id = event["timeSlots"][0]["id"]
 
     _create_judge(client, ks_id)
     login_as(client, "judge@tsa.local", "password123")
     response = client.patch(
-        f"/api/sessions/{session['id']}/slots/{slot_id}",
+        f"/api/events/{event['id']}/slots/{slot_id}",
         json={"judgeCapacity": 5},
     )
     assert response.status_code == 403
@@ -401,9 +401,9 @@ def test_patch_slot_judge_capacity_other_state_admin(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
     mo_id = _create_state(client, "Missouri", "MO")
-    event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
-    session = _create_session_with_slots(client, event["id"])
-    slot_id = session["timeSlots"][0]["id"]
+    conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    event = _create_event_with_slots(client, conference["id"])
+    slot_id = event["timeSlots"][0]["id"]
 
     response = client.post("/api/admin/users", json={
         "name": "MO Admin",
@@ -416,78 +416,78 @@ def test_patch_slot_judge_capacity_other_state_admin(client: TestClient):
 
     login_as(client, "mo.admin@tsa.local", "password123")
     response = client.patch(
-        f"/api/sessions/{session['id']}/slots/{slot_id}",
+        f"/api/events/{event['id']}/slots/{slot_id}",
         json={"judgeCapacity": 5},
     )
     assert response.status_code == 403
 
 
-# ── CSV import upsert (existing events + judgeSlots overwrite) ─────────────
+# ── CSV import upsert (existing conferences + judgeSlots overwrite) ─────────────
 
-def test_import_events_csv_updates_existing_event_and_judge_slots(client: TestClient):
+def test_import_conferences_csv_updates_existing_conference_and_judge_slots(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z",
+    conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z",
                           level="STATE", description="Old description", location="Topeka")
-    session = _create_session_with_slots(client, event["id"])
+    event = _create_event_with_slots(client, conference["id"])
 
     csv_text = (
-        EVENT_CSV_HEADERS + "\r\n"
+        CONFERENCE_CSV_HEADERS + "\r\n"
         # Same name + stateId -> update instead of create; judgeSlots 4
-        # overwrites judgeCapacity on every time slot of the event's sessions
+        # overwrites judgeCapacity on every time slot of the conference's events
         + f"Kansas Graphics Design,REGIONAL,New description,,Wichita,2099-05-01T08:00:00Z,2099-05-03T17:00:00Z,PUBLIC,{ks_id},4\r\n"
     )
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 0
     assert body["updated"] == 1
     assert body["errors"] == []
-    assert body["updatedEvents"][0]["id"] == event["id"]
+    assert body["updatedEvents"][0]["id"] == conference["id"]
     assert body["updatedEvents"][0]["level"] == "REGIONAL"
     assert body["updatedEvents"][0]["description"] == "New description"
     assert body["updatedEvents"][0]["location"] == "Wichita"
 
-    # No duplicate event was created
-    listed = client.get("/api/events").json()
+    # No duplicate conference was created
+    listed = client.get("/api/conferences").json()
     assert [e["name"] for e in listed] == ["Kansas Graphics Design"]
 
     # judgeCapacity overwritten on both time slots
-    detail = client.get(f"/api/sessions/{session['id']}").json()
+    detail = client.get(f"/api/events/{event['id']}").json()
     assert [sl["judgeCapacity"] for sl in detail["timeSlots"]] == [4, 4]
 
     # A follow-up import with a blank judgeSlots cell leaves capacity alone
     csv_text_blank = (
-        EVENT_CSV_HEADERS + "\r\n"
+        CONFERENCE_CSV_HEADERS + "\r\n"
         + f"Kansas Graphics Design,,,,,,,,{ks_id},\r\n"
     )
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text_blank.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text_blank.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 0
     assert body["updated"] == 1
-    detail = client.get(f"/api/sessions/{session['id']}").json()
+    detail = client.get(f"/api/events/{event['id']}").json()
     assert [sl["judgeCapacity"] for sl in detail["timeSlots"]] == [4, 4]
 
 
-def test_import_events_csv_invalid_judge_slots_row(client: TestClient):
+def test_import_conferences_csv_invalid_judge_slots_row(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
     csv_text = (
-        EVENT_CSV_HEADERS + "\r\n"
+        CONFERENCE_CSV_HEADERS + "\r\n"
         + f"Kansas Graphics Design,STATE,,,,2099-05-01T08:00:00Z,2099-05-02T17:00:00Z,PUBLIC,{ks_id},abc\r\n"
         + f"Kansas Coding,STATE,,,,2099-06-01T08:00:00Z,2099-06-02T17:00:00Z,PUBLIC,{ks_id},-1\r\n"
     )
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -497,13 +497,13 @@ def test_import_events_csv_invalid_judge_slots_row(client: TestClient):
     assert all("judgeSlots" in error["error"] for error in body["errors"])
 
 
-# ── CSV import of sessions + time slots ───────────────────────────────────
+# ── CSV import of events + time slots ───────────────────────────────────
 
-def test_import_events_csv_creates_event_with_session_and_time_slot(client: TestClient):
+def test_import_conferences_csv_creates_conference_with_event_and_time_slot(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
-    csv_text = _events_csv([{
+    csv_text = _conferences_csv([{
         "name": "Kansas Coding",
         "level": "STATE",
         "location": "Overland Park",
@@ -511,8 +511,8 @@ def test_import_events_csv_creates_event_with_session_and_time_slot(client: Test
         "endsAt": "2099-06-01T17:00:00Z",
         "category": "PUBLIC",
         "stateId": str(ks_id),
-        "sessionTitle": "Round 1",
-        "sessionType": "COMPETITION",
+        "eventTitle": "Round 1",
+        "eventType": "COMPETITION",
         "participationMode": "TEAM",
         "room": "Room 5",
         "slotStartsAt": "2099-06-01T09:00:00Z",
@@ -520,27 +520,27 @@ def test_import_events_csv_creates_event_with_session_and_time_slot(client: Test
         "competitorCapacity": "12",
     }])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 1
     assert body["errors"] == []
-    event = body["events"][0]
-    assert event["name"] == "Kansas Coding"
-    assert event["sessionCount"] == 1
+    conference = body["conferences"][0]
+    assert conference["name"] == "Kansas Coding"
+    assert conference["eventCount"] == 1
 
-    sessions = client.get(f"/api/sessions?eventId={event['id']}").json()
-    assert len(sessions) == 1
-    session = sessions[0]
-    assert session["name"] == "Round 1"
-    assert session["sessionType"] == "COMPETITION"
-    assert session["participationMode"] == "TEAM"
-    assert session["startsAt"] == "2099-06-01T09:00:00Z"
-    assert session["endsAt"] == "2099-06-01T11:00:00Z"
-    assert len(session["timeSlots"]) == 1
-    slot = session["timeSlots"][0]
+    events = client.get(f"/api/events?conferenceId={conference['id']}").json()
+    assert len(events) == 1
+    event = events[0]
+    assert event["name"] == "Round 1"
+    assert event["eventType"] == "COMPETITION"
+    assert event["participationMode"] == "TEAM"
+    assert event["startsAt"] == "2099-06-01T09:00:00Z"
+    assert event["endsAt"] == "2099-06-01T11:00:00Z"
+    assert len(event["timeSlots"]) == 1
+    slot = event["timeSlots"][0]
     assert slot["startsAt"] == "2099-06-01T09:00:00Z"
     assert slot["endsAt"] == "2099-06-01T11:00:00Z"
     assert slot["capacity"] == 12
@@ -549,11 +549,11 @@ def test_import_events_csv_creates_event_with_session_and_time_slot(client: Test
     assert slot["judgeCapacity"] == 2
 
 
-def test_import_events_csv_session_slot_defaults(client: TestClient):
+def test_import_conferences_csv_event_slot_defaults(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
-    csv_text = _events_csv([{
+    csv_text = _conferences_csv([{
         "name": "Kansas Graphics",
         "level": "STATE",
         "location": "Topeka",
@@ -561,28 +561,28 @@ def test_import_events_csv_session_slot_defaults(client: TestClient):
         "endsAt": "2099-05-01T17:00:00Z",
         "category": "PUBLIC",
         "stateId": str(ks_id),
-        # Only `room` is filled: the session is created with all defaults
+        # Only `room` is filled: the event is created with all defaults
         "room": "Main Hall",
     }])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["created"] == 1
     assert body["errors"] == []
-    event = body["events"][0]
+    conference = body["conferences"][0]
 
-    sessions = client.get(f"/api/sessions?eventId={event['id']}").json()
-    assert len(sessions) == 1
-    session = sessions[0]
-    assert session["name"] == "Kansas Graphics Session"
-    assert session["sessionType"] == "COMPETITION"
-    assert session["participationMode"] == "INDIVIDUAL"
-    assert len(session["timeSlots"]) == 1
-    slot = session["timeSlots"][0]
-    # Slot times fall back to the event's startsAt/endsAt
+    events = client.get(f"/api/events?conferenceId={conference['id']}").json()
+    assert len(events) == 1
+    event = events[0]
+    assert event["name"] == "Kansas Graphics Event"
+    assert event["eventType"] == "COMPETITION"
+    assert event["participationMode"] == "INDIVIDUAL"
+    assert len(event["timeSlots"]) == 1
+    slot = event["timeSlots"][0]
+    # Slot times fall back to the conference's startsAt/endsAt
     assert slot["startsAt"] == "2099-05-01T08:00:00Z"
     assert slot["endsAt"] == "2099-05-01T17:00:00Z"
     assert slot["capacity"] == 10
@@ -590,13 +590,13 @@ def test_import_events_csv_session_slot_defaults(client: TestClient):
     assert slot["judgeCapacity"] == 2
 
 
-def test_import_events_csv_updates_existing_session_time_slots(client: TestClient):
+def test_import_conferences_csv_updates_existing_event_time_slots(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    event = _create_event(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
-    session = _create_session_with_slots(client, event["id"])
+    conference = _create_conference(client, ks_id, "Kansas Graphics Design", "2099-05-01T08:00:00Z")
+    event = _create_event_with_slots(client, conference["id"])
 
-    csv_text = _events_csv([{
+    csv_text = _conferences_csv([{
         "name": "Kansas Graphics Design",
         "stateId": str(ks_id),
         "judgeSlots": "5",
@@ -604,8 +604,8 @@ def test_import_events_csv_updates_existing_session_time_slots(client: TestClien
         "room": "Room Z",
     }])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -613,23 +613,23 @@ def test_import_events_csv_updates_existing_session_time_slots(client: TestClien
     assert body["updated"] == 1
     assert body["errors"] == []
 
-    # The first session's time slots got judgeCapacity/capacity/room applied
-    detail = client.get(f"/api/sessions/{session['id']}").json()
+    # The first event's time slots got judgeCapacity/capacity/room applied
+    detail = client.get(f"/api/events/{event['id']}").json()
     slots = detail["timeSlots"]
     assert [sl["judgeCapacity"] for sl in slots] == [5, 5]
     assert [sl["capacity"] for sl in slots] == [8, 8]
     assert [sl["room"] for sl in slots] == ["Room Z", "Room Z"]
 
 
-def test_import_events_csv_session_matched_by_title(client: TestClient):
+def test_import_conferences_csv_event_matched_by_title(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
-    event = _create_event(client, ks_id, "Kansas Coding", "2099-06-01T08:00:00Z")
-    first = _create_session_with_slots(client, event["id"])
-    second_response = client.post("/api/sessions", json={
-        "eventId": event["id"],
+    conference = _create_conference(client, ks_id, "Kansas Coding", "2099-06-01T08:00:00Z")
+    first = _create_event_with_slots(client, conference["id"])
+    second_response = client.post("/api/events", json={
+        "conferenceId": conference["id"],
         "name": "Interview Room",
-        "sessionType": "INTERVIEW",
+        "eventType": "INTERVIEW",
         "timeSlots": [
             {"startsAt": "2099-06-01T14:00:00Z", "endsAt": "2099-06-01T15:00:00Z",
              "capacity": 1, "room": "Booth 1", "judgeCapacity": 1},
@@ -638,15 +638,15 @@ def test_import_events_csv_session_matched_by_title(client: TestClient):
     assert second_response.status_code == 201
     second = second_response.json()
 
-    csv_text = _events_csv([{
+    csv_text = _conferences_csv([{
         "name": "Kansas Coding",
         "stateId": str(ks_id),
-        "sessionTitle": "Interview Room",
+        "eventTitle": "Interview Room",
         "judgeSlots": "3",
     }])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -654,25 +654,25 @@ def test_import_events_csv_session_matched_by_title(client: TestClient):
     assert body["updated"] == 1
     assert body["errors"] == []
 
-    # Only the session matching sessionTitle was touched
-    first_detail = client.get(f"/api/sessions/{first['id']}").json()
+    # Only the event matching eventTitle was touched
+    first_detail = client.get(f"/api/events/{first['id']}").json()
     assert [sl["judgeCapacity"] for sl in first_detail["timeSlots"]] == [2, 3]
-    second_detail = client.get(f"/api/sessions/{second['id']}").json()
+    second_detail = client.get(f"/api/events/{second['id']}").json()
     assert [sl["judgeCapacity"] for sl in second_detail["timeSlots"]] == [3]
 
 
-def test_import_events_csv_invalid_session_columns(client: TestClient):
+def test_import_conferences_csv_invalid_event_columns(client: TestClient):
     login_as(client, "admin@tsa.local", "password")
     ks_id = _create_state(client, "Kansas", "KS")
 
-    csv_text = _events_csv([
+    csv_text = _conferences_csv([
         {"name": "Bad Capacity", "stateId": str(ks_id), "competitorCapacity": "0"},
-        {"name": "Bad Type", "stateId": str(ks_id), "sessionType": "PRACTICE"},
+        {"name": "Bad Type", "stateId": str(ks_id), "eventType": "PRACTICE"},
         {"name": "Bad Mode", "stateId": str(ks_id), "participationMode": "GROUP"},
     ])
     response = client.post(
-        "/api/events/import",
-        files={"file": ("events.csv", csv_text.encode("utf-8"), "text/csv")},
+        "/api/conferences/import",
+        files={"file": ("conferences.csv", csv_text.encode("utf-8"), "text/csv")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -680,5 +680,5 @@ def test_import_events_csv_invalid_session_columns(client: TestClient):
     assert body["updated"] == 0
     assert [error["row"] for error in body["errors"]] == [2, 3, 4]
     assert "competitorCapacity" in body["errors"][0]["error"]
-    assert "sessionType" in body["errors"][1]["error"]
+    assert "eventType" in body["errors"][1]["error"]
     assert "participationMode" in body["errors"][2]["error"]

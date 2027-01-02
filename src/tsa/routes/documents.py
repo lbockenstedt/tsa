@@ -43,7 +43,7 @@ class DocumentCreateIn(BaseModel):
     contentBase64: Optional[str] = None
     url: Optional[str] = Field(default=None, max_length=2000)
     visibility: Literal["PUBLIC", "JUDGE_SIGNED_UP", "COMPETITOR_SIGNED_UP"] = "PUBLIC"
-    repo: Literal["GENERAL", "SEARCH_EVENTS", "PORTAL"] = "GENERAL"
+    repo: Literal["GENERAL", "SEARCH_CONFERENCES", "PORTAL"] = "GENERAL"
 
 
 def _sanitize_filename(raw_name: Optional[str]) -> str:
@@ -92,45 +92,45 @@ def _decode_base64_file(content_b64: Optional[str]) -> bytes:
 def _user_signed_up_role_ids(
     store: JsonStore, user_id: int, role: str, state_id: int | None = None
 ) -> tuple[set[int], set[int]]:
-    """Return (event_ids, session_ids) where user has an approved signup for role."""
+    """Return (conference_ids, event_ids) where user has an approved signup for role."""
+    conference_ids: set[int] = set()
     event_ids: set[int] = set()
-    session_ids: set[int] = set()
-    for session in store.list_sessions(state_id=state_id):
-        for signup in session.get("signups", []):
+    for event in store.list_events(state_id=state_id):
+        for signup in event.get("signups", []):
             if (
                 signup.get("userId") == user_id
                 and signup.get("role") == role
                 and signup.get("approved") is True
                 and str(signup.get("status", "")).upper() not in ("CANCELLED", "WITHDRAWN")
             ):
-                session_ids.add(int(session["id"]))
-                if session.get("eventId") is not None:
-                    event_ids.add(int(session["eventId"]))
+                event_ids.add(int(event["id"]))
+                if event.get("conferenceId") is not None:
+                    conference_ids.add(int(event["conferenceId"]))
                 break
-    return event_ids, session_ids
+    return conference_ids, event_ids
 
 
 def _user_signed_up_judge_ids(
     store: JsonStore, user_id: int, state_id: int | None = None
 ) -> tuple[set[int], set[int]]:
-    """Return (event_ids, session_ids) where user has an approved JUDGE signup."""
+    """Return (conference_ids, event_ids) where user has an approved JUDGE signup."""
     return _user_signed_up_role_ids(store, user_id, "JUDGE", state_id=state_id)
+
+
+def _can_access_conference_docs(store: JsonStore, user: dict, conference: dict) -> bool:
+    assert_state_access(user, conference["stateId"])
+    if user.get("role") == "ADMIN":
+        return True
+    signed_conference_ids, _ = _user_signed_up_judge_ids(store, user["sub"], state_id=user.get("stateId"))
+    return int(conference["id"]) in signed_conference_ids
 
 
 def _can_access_event_docs(store: JsonStore, user: dict, event: dict) -> bool:
     assert_state_access(user, event["stateId"])
     if user.get("role") == "ADMIN":
         return True
-    signed_event_ids, _ = _user_signed_up_judge_ids(store, user["sub"], state_id=user.get("stateId"))
+    _, signed_event_ids = _user_signed_up_judge_ids(store, user["sub"], state_id=user.get("stateId"))
     return int(event["id"]) in signed_event_ids
-
-
-def _can_access_session_docs(store: JsonStore, user: dict, session: dict) -> bool:
-    assert_state_access(user, session["stateId"])
-    if user.get("role") == "ADMIN":
-        return True
-    _, signed_session_ids = _user_signed_up_judge_ids(store, user["sub"], state_id=user.get("stateId"))
-    return int(session["id"]) in signed_session_ids
 
 
 def _doc_visibility(doc: Dict[str, Any]) -> str:
@@ -146,8 +146,8 @@ def _doc_public(doc: Dict[str, Any]) -> Dict[str, Any]:
         "visibility": _doc_visibility(doc),
         "repo": doc.get("repo") or "GENERAL",
         "stateId": doc.get("stateId"),
+        "conferenceId": doc.get("conferenceId"),
         "eventId": doc.get("eventId"),
-        "sessionId": doc.get("sessionId"),
         "kind": doc["kind"],
         "title": doc["title"],
         "description": doc.get("description", ""),
@@ -165,10 +165,10 @@ def _build_document_record(
     store: JsonStore,
     body: DocumentCreateIn,
     admin: dict,
-    scope: Literal["EVENT", "SESSION"],
+    scope: Literal["CONFERENCE", "EVENT"],
     state_id: int,
-    event_id: int,
-    session_id: Optional[int] = None,
+    conference_id: int,
+    event_id: Optional[int] = None,
 ) -> tuple[Dict[str, Any], Optional[bytes]]:
     title = body.title.strip()
     if not title:
@@ -179,8 +179,8 @@ def _build_document_record(
         "id": doc_id,
         "scope": scope,
         "stateId": state_id,
+        "conferenceId": conference_id,
         "eventId": event_id,
-        "sessionId": session_id,
         "kind": body.kind,
         "title": title,
         "description": (body.description or "").strip(),
@@ -224,19 +224,19 @@ async def list_visible_documents(
 
     ADMINs see all documents; PUBLIC documents are visible to any logged-in
     user; JUDGE_SIGNED_UP documents require an approved JUDGE signup for the
-    document's event (or ADMIN).
+    document's conference (or ADMIN).
     """
     store: JsonStore = request.app.state.store
     is_admin = user.get("role") == "ADMIN"
+    signed_conference_ids: set[int] = set()
     signed_event_ids: set[int] = set()
-    signed_session_ids: set[int] = set()
+    comp_conference_ids: set[int] = set()
     comp_event_ids: set[int] = set()
-    comp_session_ids: set[int] = set()
     if not is_admin:
-        signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(
+        signed_conference_ids, signed_event_ids = _user_signed_up_judge_ids(
             store, user["sub"], state_id=user.get("stateId")
         )
-        comp_event_ids, comp_session_ids = _user_signed_up_role_ids(
+        comp_conference_ids, comp_event_ids = _user_signed_up_role_ids(
             store, user["sub"], "COMPETITOR", state_id=user.get("stateId")
         )
     documents: list[Dict[str, Any]] = []
@@ -247,14 +247,14 @@ async def list_visible_documents(
         vis = _doc_visibility(doc)
         if not is_admin:
             scope = doc.get("scope")
-            if scope == "EVENT":
+            if scope == "CONFERENCE":
                 if vis != "PUBLIC":
-                    ev_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else signed_event_ids
-                    if int(doc.get("eventId") or 0) not in ev_ids:
+                    ev_ids = comp_conference_ids if vis == "COMPETITOR_SIGNED_UP" else signed_conference_ids
+                    if int(doc.get("conferenceId") or 0) not in ev_ids:
                         continue
-            elif scope == "SESSION":
-                sess_ids = comp_session_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_session_ids | comp_session_ids if vis == "PUBLIC" else signed_session_ids)
-                if int(doc.get("sessionId") or 0) not in sess_ids:
+            elif scope == "EVENT":
+                sess_ids = comp_event_ids if vis == "COMPETITOR_SIGNED_UP" else (signed_event_ids | comp_event_ids if vis == "PUBLIC" else signed_event_ids)
+                if int(doc.get("eventId") or 0) not in sess_ids:
                     continue
             elif vis != "PUBLIC":
                 continue
@@ -269,28 +269,28 @@ async def list_visible_documents(
 async def list_public_documents(request: Request):
     """Return only PUBLIC documents. No authentication required."""
     store: JsonStore = request.app.state.store
-    events_by_id = {int(e["id"]): e for e in store.list_events()}
+    conferences_by_id = {int(e["id"]): e for e in store.list_conferences()}
     documents: list[Dict[str, Any]] = []
     for doc in store.list_all_documents():
         if _doc_visibility(doc) != "PUBLIC":
             continue
         entry = _doc_public(doc)
-        event = events_by_id.get(int(doc.get("eventId") or 0))
-        entry["eventName"] = event["name"] if event else None
+        conference = conferences_by_id.get(int(doc.get("conferenceId") or 0))
+        entry["conferenceName"] = conference["name"] if conference else None
         documents.append(entry)
     return {"documents": documents}
 
 
-@router.get("/search-events", response_model=Dict[str, Any])
-async def list_search_event_documents(request: Request):
-    """Return every document tagged for the public Search Events page.
+@router.get("/search-conferences", response_model=Dict[str, Any])
+async def list_search_conference_documents(request: Request):
+    """Return every document tagged for the public Search Conferences page.
 
     No authentication required; admins tag documents via the Repository
-    selector on the document upload form (repo == "SEARCH_EVENTS").
+    selector on the document upload form (repo == "SEARCH_CONFERENCES").
     """
     store: JsonStore = request.app.state.store
     documents: list[Dict[str, Any]] = [
-        _doc_public(doc) for doc in store.list_documents_by_repo("SEARCH_EVENTS")
+        _doc_public(doc) for doc in store.list_documents_by_repo("SEARCH_CONFERENCES")
     ]
     return {"documents": documents}
 
@@ -300,92 +300,118 @@ async def get_my_judge_documents(
     request: Request,
     user: dict = Depends(require_auth),
 ):
-    """Return event and session document repositories ONLY for events the logged-in user is signed up to judge."""
+    """Return conference and event document repositories ONLY for conferences the logged-in user is signed up to judge."""
     store: JsonStore = request.app.state.store
     state_filter = None if is_super_admin(user) else user.get("stateId")
-    signed_event_ids, signed_session_ids = _user_signed_up_judge_ids(store, user["sub"], state_id=state_filter)
-    if not signed_event_ids:
+    signed_conference_ids, signed_event_ids = _user_signed_up_judge_ids(store, user["sub"], state_id=state_filter)
+    if not signed_conference_ids:
         return {"conferences": []}
 
     states_by_id = {s["id"]: s["name"] for s in store.list_states()}
-    all_sessions = store.list_sessions(state_id=state_filter)
+    all_events = store.list_events(state_id=state_filter)
 
     conferences: list[dict[str, Any]] = []
-    for event in store.list_events(state_id=state_filter):
-        eid = int(event["id"])
-        if eid not in signed_event_ids:
+    for conference in store.list_conferences(state_id=state_filter):
+        eid = int(conference["id"])
+        if eid not in signed_conference_ids:
             continue
-        event_docs = [_doc_public(d) for d in store.list_event_documents(eid)]
+        conference_docs = [_doc_public(d) for d in store.list_conference_documents(eid)]
         sess_entries: list[dict[str, Any]] = []
-        for sess in all_sessions:
-            if int(sess.get("eventId") or 0) == eid and int(sess["id"]) in signed_session_ids:
-                sess_docs = [_doc_public(d) for d in store.list_session_documents(int(sess["id"]))]
+        for sess in all_events:
+            if int(sess.get("conferenceId") or 0) == eid and int(sess["id"]) in signed_event_ids:
+                sess_docs = [_doc_public(d) for d in store.list_event_documents(int(sess["id"]))]
                 sess_entries.append({
-                    "sessionId": sess["id"],
-                    "sessionName": sess["name"],
-                    "sessionType": sess.get("sessionType"),
+                    "eventId": sess["id"],
+                    "eventName": sess["name"],
+                    "eventType": sess.get("eventType"),
                     "documents": sess_docs,
                 })
         conferences.append({
-            "eventId": eid,
-            "eventName": event["name"],
-            "eventLevel": event.get("level", ""),
-            "stateName": states_by_id.get(event.get("stateId"), ""),
-            "documents": event_docs,
-            "sessions": sess_entries,
+            "conferenceId": eid,
+            "conferenceName": conference["name"],
+            "conferenceLevel": conference.get("level", ""),
+            "stateName": states_by_id.get(conference.get("stateId"), ""),
+            "documents": conference_docs,
+            "events": sess_entries,
         })
 
     return {"conferences": conferences}
+
+
+@router.get("/conferences/{conference_id}", response_model=Dict[str, Any])
+async def list_conference_repository(
+    request: Request,
+    conference_id: int,
+    user: dict = Depends(require_auth),
+):
+    """List documents for a conference/conference (admins or judges signed up for that conference)."""
+    store: JsonStore = request.app.state.store
+    conference = store.get_conference(conference_id)
+    if not conference:
+        raise HTTPException(404, "Conference not found")
+    if not _can_access_conference_docs(store, user, conference):
+        raise HTTPException(403, "Documents are only available to judges signed up for this conference")
+    docs = [_doc_public(d) for d in store.list_conference_documents(conference_id)]
+    return {
+        "conferenceId": conference["id"],
+        "conferenceName": conference["name"],
+        "canManage": user.get("role") == "ADMIN",
+        "documents": docs,
+    }
 
 
 @router.get("/events/{event_id}", response_model=Dict[str, Any])
 async def list_event_repository(
     request: Request,
     event_id: int,
+    includeEventDocs: bool = Query(False),
     user: dict = Depends(require_auth),
 ):
-    """List documents for a conference/event (admins or judges signed up for that conference)."""
+    """List documents for an individual conference/event (admins or judges signed up for that event)."""
     store: JsonStore = request.app.state.store
     event = store.get_event(event_id)
     if not event:
         raise HTTPException(404, "Event not found")
     if not _can_access_event_docs(store, user, event):
-        raise HTTPException(403, "Documents are only available to judges signed up for this event")
-    docs = [_doc_public(d) for d in store.list_event_documents(event_id)]
+        raise HTTPException(403, "Documents are only available to judges signed up for this conference")
+    conference = store.get_conference(event["conferenceId"])
+    sess_docs = [_doc_public(d) for d in store.list_event_documents(event_id)]
+    conference_docs = [_doc_public(d) for d in store.list_conference_documents(event["conferenceId"])] if includeEventDocs else []
     return {
         "eventId": event["id"],
         "eventName": event["name"],
+        "conferenceId": event["conferenceId"],
+        "conferenceName": conference["name"] if conference else "",
         "canManage": user.get("role") == "ADMIN",
-        "documents": docs,
+        "eventDocuments": sess_docs,
+        "conferenceDocuments": conference_docs,
     }
 
 
-@router.get("/sessions/{session_id}", response_model=Dict[str, Any])
-async def list_session_repository(
+@router.post("/conferences/{conference_id}", status_code=201, response_model=Dict[str, Any])
+async def create_conference_document(
     request: Request,
-    session_id: int,
-    includeEventDocs: bool = Query(False),
-    user: dict = Depends(require_auth),
+    conference_id: int,
+    body: DocumentCreateIn,
+    admin: dict = Depends(require_role("ADMIN")),
 ):
-    """List documents for an individual event/session (admins or judges signed up for that session)."""
+    """Upload a file or add an external link to a conference/conference repository."""
     store: JsonStore = request.app.state.store
-    session = store.get_session(session_id)
-    if not session:
-        raise HTTPException(404, "Session not found")
-    if not _can_access_session_docs(store, user, session):
-        raise HTTPException(403, "Documents are only available to judges signed up for this event")
-    event = store.get_event(session["eventId"])
-    sess_docs = [_doc_public(d) for d in store.list_session_documents(session_id)]
-    event_docs = [_doc_public(d) for d in store.list_event_documents(session["eventId"])] if includeEventDocs else []
-    return {
-        "sessionId": session["id"],
-        "sessionName": session["name"],
-        "eventId": session["eventId"],
-        "eventName": event["name"] if event else "",
-        "canManage": user.get("role") == "ADMIN",
-        "sessionDocuments": sess_docs,
-        "eventDocuments": event_docs,
-    }
+    conference = store.get_conference(conference_id)
+    if not conference:
+        raise HTTPException(404, "Conference not found")
+    assert_state_access(admin, conference["stateId"])
+    doc, raw_bytes = _build_document_record(
+        store=store,
+        body=body,
+        admin=admin,
+        scope="CONFERENCE",
+        state_id=int(conference["stateId"]),
+        conference_id=int(conference["id"]),
+        event_id=None,
+    )
+    saved = store.save_document(doc, raw_bytes=raw_bytes)
+    return _doc_public(saved)
 
 
 @router.post("/events/{event_id}", status_code=201, response_model=Dict[str, Any])
@@ -395,48 +421,22 @@ async def create_event_document(
     body: DocumentCreateIn,
     admin: dict = Depends(require_role("ADMIN")),
 ):
-    """Upload a file or add an external link to a conference/event repository."""
+    """Upload a file or add an external link to an individual conference/event repository."""
     store: JsonStore = request.app.state.store
     event = store.get_event(event_id)
     if not event:
         raise HTTPException(404, "Event not found")
     assert_state_access(admin, event["stateId"])
+    if body.visibility == "PUBLIC":
+        raise HTTPException(400, "Event documents cannot be PUBLIC; choose JUDGE_SIGNED_UP or COMPETITOR_SIGNED_UP")
     doc, raw_bytes = _build_document_record(
         store=store,
         body=body,
         admin=admin,
         scope="EVENT",
         state_id=int(event["stateId"]),
+        conference_id=int(event["conferenceId"]),
         event_id=int(event["id"]),
-        session_id=None,
-    )
-    saved = store.save_document(doc, raw_bytes=raw_bytes)
-    return _doc_public(saved)
-
-
-@router.post("/sessions/{session_id}", status_code=201, response_model=Dict[str, Any])
-async def create_session_document(
-    request: Request,
-    session_id: int,
-    body: DocumentCreateIn,
-    admin: dict = Depends(require_role("ADMIN")),
-):
-    """Upload a file or add an external link to an individual event/session repository."""
-    store: JsonStore = request.app.state.store
-    session = store.get_session(session_id)
-    if not session:
-        raise HTTPException(404, "Session not found")
-    assert_state_access(admin, session["stateId"])
-    if body.visibility == "PUBLIC":
-        raise HTTPException(400, "Session documents cannot be PUBLIC; choose JUDGE_SIGNED_UP or COMPETITOR_SIGNED_UP")
-    doc, raw_bytes = _build_document_record(
-        store=store,
-        body=body,
-        admin=admin,
-        scope="SESSION",
-        state_id=int(session["stateId"]),
-        event_id=int(session["eventId"]),
-        session_id=int(session["id"]),
     )
     saved = store.save_document(doc, raw_bytes=raw_bytes)
     return _doc_public(saved)
@@ -451,7 +451,7 @@ async def download_document(
 
     PUBLIC documents are downloadable by anyone (no login required).
     JUDGE_SIGNED_UP documents require an approved JUDGE signup for the
-    document's event/session, or ADMIN.
+    document's conference/event, or ADMIN.
     """
     store: JsonStore = request.app.state.store
     user = await get_current_user(request)
@@ -464,19 +464,19 @@ async def download_document(
     vis = _doc_visibility(doc)
     if vis != "PUBLIC":
         if not user:
-            raise HTTPException(403, "Documents are only available to signed-up participants for this event")
+            raise HTTPException(403, "Documents are only available to signed-up participants for this conference")
         assert_state_access(user, doc.get("stateId"))
         if user.get("role") != "ADMIN":
             req_role = "COMPETITOR" if vis == "COMPETITOR_SIGNED_UP" else "JUDGE"
-            signed_event_ids, signed_session_ids = _user_signed_up_role_ids(
+            signed_conference_ids, signed_event_ids = _user_signed_up_role_ids(
                 store, user["sub"], req_role, state_id=user.get("stateId")
             )
-            if doc.get("scope") == "EVENT":
-                if int(doc.get("eventId") or 0) not in signed_event_ids:
-                    raise HTTPException(403, "Documents are only available to signed-up participants for this event")
+            if doc.get("scope") == "CONFERENCE":
+                if int(doc.get("conferenceId") or 0) not in signed_conference_ids:
+                    raise HTTPException(403, "Documents are only available to signed-up participants for this conference")
             else:
-                if int(doc.get("sessionId") or 0) not in signed_session_ids:
-                    raise HTTPException(403, "Documents are only available to signed-up participants for this event")
+                if int(doc.get("eventId") or 0) not in signed_event_ids:
+                    raise HTTPException(403, "Documents are only available to signed-up participants for this conference")
 
     raw = store.read_document_blob(doc_id)
     if raw is None:
@@ -500,7 +500,7 @@ async def delete_document(
     doc_id: int,
     admin: dict = Depends(require_role("ADMIN")),
 ):
-    """Delete a document from an event or session repository."""
+    """Delete a document from an conference or event repository."""
     store: JsonStore = request.app.state.store
     doc = store.get_document(doc_id)
     if not doc:
@@ -510,7 +510,7 @@ async def delete_document(
     return None
 
 
-# ── Public Event Portal (timed password-protected document release) ─────────
+# ── Public Conference Portal (timed password-protected document release) ─────────
 
 def _parse_release_at(raw: Optional[str]) -> Optional[datetime]:
     """Parse an ISO-8601 release timestamp; naive values are treated as UTC.
@@ -541,39 +541,39 @@ class PortalUnlockIn(BaseModel):
 
 @portal_router.get("/overview", response_model=Dict[str, Any])
 async def portal_overview(request: Request):
-    """Public event portal overview: PUBLIC events with their session times,
+    """Public conference portal overview: PUBLIC conferences with their event times,
     the configured document release time, and whether that time is reached."""
     store: JsonStore = request.app.state.store
     states_by_id = {s["id"]: s["name"] for s in store.list_states()}
-    events_out: list[Dict[str, Any]] = []
-    for event in store.list_events():
-        if (event.get("category") or "PUBLIC") != "PUBLIC":
+    conferences_out: list[Dict[str, Any]] = []
+    for conference in store.list_conferences():
+        if (conference.get("category") or "PUBLIC") != "PUBLIC":
             continue
-        sessions_out = [
+        events_out = [
             {
                 "id": sess["id"],
                 "name": sess.get("name", ""),
-                "sessionType": sess.get("sessionType"),
+                "eventType": sess.get("eventType"),
                 "startsAt": sess.get("startsAt"),
                 "endsAt": sess.get("endsAt"),
             }
-            for sess in store.list_sessions(state_id=event.get("stateId"), event_id=event["id"])
+            for sess in store.list_events(state_id=conference.get("stateId"), conference_id=conference["id"])
         ]
-        events_out.append({
-            "id": event["id"],
-            "stateId": event.get("stateId"),
-            "stateName": states_by_id.get(event.get("stateId"), "Unknown"),
-            "name": event.get("name", ""),
-            "level": event.get("level", ""),
-            "location": event.get("location", ""),
-            "startsAt": event.get("startsAt"),
-            "endsAt": event.get("endsAt"),
-            "sessions": sessions_out,
+        conferences_out.append({
+            "id": conference["id"],
+            "stateId": conference.get("stateId"),
+            "stateName": states_by_id.get(conference.get("stateId"), "Unknown"),
+            "name": conference.get("name", ""),
+            "level": conference.get("level", ""),
+            "location": conference.get("location", ""),
+            "startsAt": conference.get("startsAt"),
+            "endsAt": conference.get("endsAt"),
+            "events": events_out,
         })
     cfg = store.get_portal_config()
     release_at = cfg.get("releaseAt", "")
     return {
-        "events": events_out,
+        "conferences": conferences_out,
         "releaseAt": release_at,
         "isTimeReached": _portal_is_time_reached(release_at),
     }
@@ -594,13 +594,13 @@ async def portal_unlock(request: Request, body: PortalUnlockIn):
     stored_hash = cfg.get("accessPasswordHash", "")
     if not stored_hash or not verify_password(body.password, stored_hash):
         raise HTTPException(403, "Invalid portal password")
-    events_by_id = {int(e["id"]): e for e in store.list_events()}
+    conferences_by_id = {int(e["id"]): e for e in store.list_conferences()}
     documents: list[Dict[str, Any]] = []
     for doc in store.list_all_documents():
         if _doc_visibility(doc) != "JUDGE_SIGNED_UP":
             continue
         entry = _doc_public(doc)
-        event = events_by_id.get(int(doc.get("eventId") or 0))
-        entry["eventName"] = event["name"] if event else None
+        conference = conferences_by_id.get(int(doc.get("conferenceId") or 0))
+        entry["conferenceName"] = conference["name"] if conference else None
         documents.append(entry)
     return {"documents": documents}

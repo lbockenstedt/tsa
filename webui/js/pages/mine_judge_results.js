@@ -4,8 +4,8 @@ import { renderDocItemsHtml } from './admin_email_docs.js';
 export async function renderMySignups(container, { user }) {
   container.innerHTML = '<p>Loading…</p>';
   const [signups, assignments] = await Promise.all([
-    apiGet('/sessions/me/signups'),
-    apiGet('/sessions/me/assignments')
+    apiGet('/events/me/signups'),
+    apiGet('/events/me/assignments')
   ]);
 
   let html = '';
@@ -17,21 +17,21 @@ export async function renderMySignups(container, { user }) {
   } else {
     const isJudgeUser = user?.role === 'JUDGE';
     html += '<table class="data-table"><thead><tr>' +
-      '<th>Session</th><th>Event / State</th>' +
+      '<th>Event</th><th>Conference / State</th>' +
       (isJudgeUser ? '' : '<th>Role</th><th>Team / Chapter</th>') +
       '<th>Time Window</th><th class="actions-col"></th></tr></thead><tbody>';
     for (const s of signups) {
       const timeStart = fmtDate(s.timeSlot?.startsAt);
       const timeEnd = fmtDate(s.timeSlot?.endsAt);
       html += '<tr>' +
-        `<td><a href="#/sessions/${encodeURIComponent(s.sessionId)}">${esc(s.session?.name ?? '')}</a></td>` +
-        `<td>${esc(s.eventName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
+        `<td><a href="#/events/${encodeURIComponent(s.eventId)}">${esc(s.event?.name ?? '')}</a></td>` +
+        `<td>${esc(s.conferenceName ?? '')} / ${esc(s.stateName ?? '')}</td>` +
         (isJudgeUser ? '' : `<td>${esc(s.role ?? '')}</td><td>${esc(s.teamName ?? s.chapterName ?? '')}</td>`) +
         `<td>${timeStart} – ${timeEnd}</td>` +
         '<td class="actions-col">';
-      if (s.session?.status === 'OPEN') {
+      if (s.event?.status === 'OPEN') {
         html += `<button type="button" class="btn-danger btn-small" data-cancel-signup="${esc(String(s.id))}" ` +
-          `data-session-id="${esc(String(s.sessionId))}">Cancel</button>`;
+          `data-event-id="${esc(String(s.eventId))}">Cancel</button>`;
       }
       html += '</td></tr>';
     }
@@ -46,13 +46,13 @@ export async function renderMySignups(container, { user }) {
     html += '<p>No competitor assignments yet.</p>';
   } else {
     html += '<table class="data-table"><thead><tr>' +
-      '<th>Session</th><th>Event</th><th>Room</th><th>Time Window</th><th>Assigned Judge</th></tr></thead><tbody>';
+      '<th>Event</th><th>Conference</th><th>Room</th><th>Time Window</th><th>Assigned Judge</th></tr></thead><tbody>';
     for (const a of compAssignments) {
       const timeStart = fmtDate(a.timeSlot?.startsAt);
       const timeEnd = fmtDate(a.timeSlot?.endsAt);
       html += '<tr>' +
-        `<td>${esc(a.session?.name ?? '')}</td>` +
-        `<td>${esc(a.eventName ?? '')}</td>` +
+        `<td>${esc(a.event?.name ?? '')}</td>` +
+        `<td>${esc(a.conferenceName ?? '')}</td>` +
         `<td>${esc(a.room ?? a.timeSlot?.room ?? '')}</td>` +
         `<td>${timeStart} – ${timeEnd}</td>` +
         `<td>${esc(a.assignedJudgeName ?? 'Unassigned')}</td>` +
@@ -69,8 +69,8 @@ export async function renderMySignups(container, { user }) {
     btn.addEventListener('click', async () => {
       if (!(await showConfirmModal('Are you sure you want to remove this signup?'))) return;
       const signupId = btn.getAttribute('data-cancel-signup');
-      const sessionId = btn.getAttribute('data-session-id');
-      await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
+      const eventId = btn.getAttribute('data-event-id');
+      await apiDelete('/events/' + encodeURIComponent(eventId) + '/signups/' + encodeURIComponent(signupId));
       await renderMySignups(container, { user });
     });
   });
@@ -79,12 +79,12 @@ export async function renderMySignups(container, { user }) {
 function getHoldToken() {
   const KEY = 'tsa_judge_hold_token';
   try {
-    let tok = sessionStorage.getItem(KEY);
+    let tok = eventStorage.getItem(KEY);
     if (tok && tok.length >= 8) return tok;
     tok = (window.crypto && crypto.randomUUID)
       ? crypto.randomUUID()
       : ('hold-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
-    sessionStorage.setItem(KEY, tok);
+    eventStorage.setItem(KEY, tok);
     return tok;
   } catch (_) {
     return 'hold-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -138,36 +138,36 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   const selectedSlots = new Map();
 
   // --- Fetch data (public endpoints when logged out) ---
-  let events, allSignups, assignments, myDocRepo, searchEventDocs;
+  let conferences, allSignups, assignments, myDocRepo, searchEventDocs;
   if (isAuthed) {
-    [events, allSignups, assignments, myDocRepo, searchEventDocs] = await Promise.all([
-      apiGet('/events'),
-      apiGet('/sessions/me/signups'),
-      apiGet('/sessions/me/assignments'),
+    [conferences, allSignups, assignments, myDocRepo, searchEventDocs] = await Promise.all([
+      apiGet('/conferences'),
+      apiGet('/events/me/signups'),
+      apiGet('/events/me/assignments'),
       apiGet('/documents/my').catch(() => ({ conferences: [] })),
-      apiGet('/documents/search-events').catch(() => ({ documents: [] })),
+      apiGet('/documents/search-conferences').catch(() => ({ documents: [] })),
     ]);
   } else {
-    const eventsUrl = orgToken ? '/events/public?orgToken=' + encodeURIComponent(orgToken) : '/events/public';
-    events = await apiGet(eventsUrl);
+    const conferencesUrl = orgToken ? '/conferences/public?orgToken=' + encodeURIComponent(orgToken) : '/conferences/public';
+    conferences = await apiGet(conferencesUrl);
     allSignups = [];
     assignments = { asJudge: [] };
     myDocRepo = { conferences: [] };
-    searchEventDocs = await apiGet('/documents/search-events').catch(() => ({ documents: [] }));
+    searchEventDocs = await apiGet('/documents/search-conferences').catch(() => ({ documents: [] }));
   }
   const judgeSignups = allSignups.filter(s => s.role === 'JUDGE');
   const judgeAssignments = assignments.asJudge || [];
 
   let html = '';
 
-  // --- Section 1: Find & Signup for an Event ---
-  html += '<h2>Find &amp; Signup for an Event</h2>';
+  // --- Section 1: Find & Signup for an Conference ---
+  html += '<h2>Find &amp; Signup for an Conference</h2>';
   if (orgInfo) {
-    html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing events available for this organization.</div>`;
+    html += `<div class="judge-org-banner">Organization View: <strong>${esc(orgInfo.name)}</strong> — Showing conferences available for this organization.</div>`;
   }
   html += '<div class="judge-filter-bar"><div class="judge-filter-grid">';
-  html += '<div class="judge-filter-field"><label for="judge-event-search">Event Search</label>' +
-    `<input type="search" id="judge-event-search" placeholder="Search by event name, level, session, or location..." value="${esc(initialQuery)}"></div>`;
+  html += '<div class="judge-filter-field"><label for="judge-conference-search">Conference Search</label>' +
+    `<input type="search" id="judge-conference-search" placeholder="Search by conference name, level, event, or location..." value="${esc(initialQuery)}"></div>`;
   html += '<div class="judge-filter-field"><label for="judge-schedule-date">Schedule Date</label>' +
     `<input type="date" id="judge-schedule-date" value="${esc(initialDate)}"></div>`;
   html += '<div class="judge-filter-field"><label for="judge-schedule-search">Schedule Search</label>' +
@@ -175,8 +175,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   html += '</div><div class="judge-filter-actions" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">';
   html += '<div class="judge-filter-field" style="min-width:180px;"><label for="judge-location-select">Location</label>' +
     '<select id="judge-location-select"><option value="">All Locations</option>';
-  const sortedEvents = [...events].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  const uniqueLocations = [...new Set(events.map(ev => String(ev.location || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const sortedEvents = [...conferences].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const uniqueLocations = [...new Set(conferences.map(ev => String(ev.location || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   for (const loc of uniqueLocations) {
     html += `<option value="${esc(loc)}">${esc(loc)}</option>`;
   }
@@ -185,7 +185,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     '<select id="judge-division-select"><option value="">All Levels</option>' +
     '<option value="HS">High School (HS)</option>' +
     '<option value="MS">Middle School (MS)</option></select></div>';
-  html += '<label class="judge-only-open-label" style="margin-left:auto;display:flex;align-items:center;gap:0.45rem;white-space:nowrap;"><input type="checkbox" id="judge-only-open" checked style="width:auto;margin:0;"> Only events with open judge slots</label>';
+  html += '<label class="judge-only-open-label" style="margin-left:auto;display:flex;align-items:center;gap:0.45rem;white-space:nowrap;"><input type="checkbox" id="judge-only-open" checked style="width:auto;margin:0;"> Only conferences with open judge slots</label>';
   html += '<button id="judge-clear-filters" class="secondary">Clear Filters</button>';
   html += '</div></div>';
   html += '<div id="judge-results-summary" class="judge-results-summary"></div>';
@@ -211,13 +211,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     if (judgeAssignments.length) {
       html += '<div class="section-header-row"><h2>My Judge Schedule</h2><div class="actions-right"><button type="button" id="print-schedule-btn" class="btn-primary btn-small">Print Schedule</button></div></div>';
       html += '<table class="data-table"><thead><tr>' +
-        '<th>Session</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
+        '<th>Event</th><th>Room</th><th>Time Window</th><th>Competitor / Team</th>' +
         '<th>Chapter</th><th>Members</th></tr></thead><tbody>';
       for (const a of judgeAssignments) {
         const timeStart = fmtDate(a.timeSlot?.startsAt);
         const timeEnd = fmtDate(a.timeSlot?.endsAt);
         html += '<tr>' +
-          `<td>${esc(a.sessionName ?? '')}</td>` +
+          `<td>${esc(a.eventName ?? '')}</td>` +
           `<td>${esc(a.room ?? a.timeSlot?.room ?? '')}</td>` +
           `<td>${timeStart} – ${timeEnd}</td>` +
           `<td>${esc(a.signup?.isTeam ? a.signup.teamName : (a.competitor?.name ?? ''))}</td>` +
@@ -228,13 +228,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       html += '</tbody></table>';
     }
   } else {
-    html += '<div class="card"><p class="subtle">Log in or create an account when signing up for a slot to view and manage your judge schedule and access event documents.</p></div>';
+    html += '<div class="card"><p class="subtle">Log in or create an account when signing up for a slot to view and manage your judge schedule and access conference documents.</p></div>';
   }
 
   container.innerHTML = html;
 
   // --- Declare ALL DOM element refs BEFORE wiring any listeners (fixes TDZ bug) ---
-  const searchInput = container.querySelector('#judge-event-search');
+  const searchInput = container.querySelector('#judge-conference-search');
   const locationSelect = container.querySelector('#judge-location-select');
   const divisionSelect = container.querySelector('#judge-division-select');
   const scheduleDate = container.querySelector('#judge-schedule-date');
@@ -289,7 +289,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     const overlap = count > 1 ? findSelectedOverlap() : null;
     container.querySelectorAll('[data-selection-summary]').forEach(span => {
       if (overlap) {
-        span.textContent = `Time conflict between selected slots (${overlap[0].sessionName} & ${overlap[1].sessionName}) — deselect one to submit.`;
+        span.textContent = `Time conflict between selected slots (${overlap[0].eventName} & ${overlap[1].eventName}) — deselect one to submit.`;
         span.style.color = '#991b1b';
         span.style.fontWeight = '700';
       } else {
@@ -413,26 +413,26 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     const entries = [...selectedSlots.entries()];
     if (!entries.length) return { succeededCount: 0, failedMessages: [] };
     const items = entries.map(([, item]) => ({
-      sessionId: Number(item.sessionId),
+      eventId: Number(item.eventId),
       timeSlotId: Number(item.slotId),
       holdToken,
     }));
     try {
-      const res = await apiPost('/sessions/judge-signups/batch', {
+      const res = await apiPost('/events/judge-signups/batch', {
         items,
         ...(phone ? { phone } : {}),
         ...(orgToken ? { orgToken } : {}),
         ...(orgInfo?.name ? { chapter: orgInfo.name } : {}),
       });
       const succeededSet = new Set(
-        (res.signups || []).map(su => `${su.sessionId}:${su.timeSlotId}`)
+        (res.signups || []).map(su => `${su.eventId}:${su.timeSlotId}`)
       );
       for (const [key] of entries) {
         if (succeededSet.has(key)) selectedSlots.delete(key);
       }
       const failedMessages = (res.failed || []).map(f => {
-        const match = entries.find(([, it]) => Number(it.sessionId) === Number(f.sessionId) && Number(it.slotId) === Number(f.timeSlotId));
-        const label = match ? match[1].sessionName : `Session ${f.sessionId}`;
+        const match = entries.find(([, it]) => Number(it.eventId) === Number(f.eventId) && Number(it.slotId) === Number(f.timeSlotId));
+        const label = match ? match[1].eventName : `Event ${f.eventId}`;
         return `${label}: ${f.detail}`;
       });
       return { succeededCount: (res.signups || []).length, failedMessages };
@@ -447,7 +447,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   // --- Wire clear-selection buttons (once) ---
   container.querySelectorAll('[data-clear-selection]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await Promise.all([...selectedSlots.values()].filter(i => i.holdExpiresAt).map(i => apiPost('/sessions/' + encodeURIComponent(i.sessionId) + '/judge-holds/release', { timeSlotId: Number(i.slotId), holdToken }).catch(() => {})));
+      await Promise.all([...selectedSlots.values()].filter(i => i.holdExpiresAt).map(i => apiPost('/events/' + encodeURIComponent(i.eventId) + '/judge-holds/release', { timeSlotId: Number(i.slotId), holdToken }).catch(() => {})));
       selectedSlots.clear();
       container.querySelectorAll('[data-select-slot]').forEach(cb => {
         cb.checked = false;
@@ -519,13 +519,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     btn.addEventListener('click', async () => {
       if (!(await showConfirmModal('Are you sure you want to remove this signup?'))) return;
       const signupId = btn.getAttribute('data-cancel-signup');
-      const sessionId = btn.getAttribute('data-session-id');
-      await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
+      const eventId = btn.getAttribute('data-event-id');
+      await apiDelete('/events/' + encodeURIComponent(eventId) + '/signups/' + encodeURIComponent(signupId));
       await refreshJudgeSections();
     });
   });
 
-  // --- Load & browse open judge sessions (no empty-query early return) ---
+  // --- Load & browse open judge events (no empty-query early return) ---
   async function loadJudgeEvents({ keepMsg = false } = {}) {
     const query = searchInput.value.trim();
     const locationFilter = locationSelect.value;
@@ -542,28 +542,28 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       if (!isAuthed && orgToken) params.set('orgToken', orgToken);
       if (dateFilter) params.set('date', dateFilter);
       if (scheduleFilter) params.set('schedule', scheduleFilter);
-      const sessionsEndpoint = isAuthed ? '/sessions' : '/sessions/public';
-      const sessions = await apiGet(sessionsEndpoint + '?' + params.toString());
+      const eventsEndpoint = isAuthed ? '/events' : '/events/public';
+      const events = await apiGet(eventsEndpoint + '?' + params.toString());
 
-      // Group open sessions by eventId
-      const sessionsByEvent = {};
-      for (const s of sessions) {
-        const key = String(s.eventId);
-        if (!sessionsByEvent[key]) sessionsByEvent[key] = [];
-        sessionsByEvent[key].push(s);
+      // Group open events by conferenceId
+      const eventsByEvent = {};
+      for (const s of events) {
+        const key = String(s.conferenceId);
+        if (!eventsByEvent[key]) eventsByEvent[key] = [];
+        eventsByEvent[key].push(s);
       }
 
-      // Filter events client-side (browse ALL events when no filters set)
+      // Filter conferences client-side (browse ALL conferences when no filters set)
       const q = query.toLowerCase();
       const filteredEvents = sortedEvents.filter(ev => {
         if (locationFilter && String(ev.location || '').trim() !== locationFilter) return false;
         if (divisionFilter) {
           const evLvl = String(ev.division || ev.level || '').toUpperCase();
-          const hasSessLvl = (ev.sessions || []).some(s => String(s.level || '').toUpperCase() === divisionFilter);
+          const hasSessLvl = (ev.events || []).some(s => String(s.level || '').toUpperCase() === divisionFilter);
           if (evLvl !== divisionFilter && !hasSessLvl) return false;
         }
-        const evSessions = sessionsByEvent[String(ev.id)] || [];
-        const eventMatches = q && (
+        const evSessions = eventsByEvent[String(ev.id)] || [];
+        const conferenceMatches = q && (
           String(ev.name || '').toLowerCase().includes(q) ||
           String(ev.level || '').toLowerCase().includes(q) ||
           String(ev.stateName || '').toLowerCase().includes(q) ||
@@ -577,7 +577,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             String(s.details || '').toLowerCase().includes(q)
           )
         );
-        if (q && !eventMatches) return false;
+        if (q && !conferenceMatches) return false;
         if (dateFilter || scheduleFilter || onlyOpen) {
           const hasOpenSlot = evSessions.some(s => (s.timeSlots || []).some(sl => (sl.judgeRemaining ?? 0) > 0));
           if (!hasOpenSlot) return false;
@@ -588,9 +588,9 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       let rHtml = '';
       let totalOpen = 0;
       for (const ev of filteredEvents) {
-        const evSessions = sessionsByEvent[String(ev.id)] || [];
-        let eventOpenCount = 0;
-        let sessionHtml = '';
+        const evSessions = eventsByEvent[String(ev.id)] || [];
+        let conferenceOpenCount = 0;
+        let eventHtml = '';
         for (const s of evSessions) {
           let openSlots = (!isAdmin || onlyOpen)
             ? (s.timeSlots || []).filter(sl => (sl.judgeRemaining ?? 0) > 0)
@@ -614,24 +614,24 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             });
           }
           if (!openSlots.length) continue;
-          eventOpenCount += openSlots.reduce((n, sl) => n + (sl.judgeRemaining ?? 0), 0);
-          sessionHtml += `<div class="search-result-card"><h3>${esc(s.name)}${s.level ? ` <span class="badge">${esc(s.level)}</span>` : ''}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
-            `<p>Event: ${esc(s.eventName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
+          conferenceOpenCount += openSlots.reduce((n, sl) => n + (sl.judgeRemaining ?? 0), 0);
+          eventHtml += `<div class="search-result-card"><h3>${esc(s.name)}${s.level ? ` <span class="badge">${esc(s.level)}</span>` : ''}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
+            `<p>Conference: ${esc(s.conferenceName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
           if (s.description) {
-            sessionHtml += `<p class="event-short-desc">${esc(s.description)}</p>`;
+            eventHtml += `<p class="conference-short-desc">${esc(s.description)}</p>`;
           }
           if (s.details) {
-            sessionHtml += `<div class="event-details">${esc(s.details)}</div>`;
+            eventHtml += `<div class="conference-details">${esc(s.details)}</div>`;
           }
           for (const sl of openSlots) {
             const slotKey = `${s.id}:${sl.id}`;
             if (sl.heldByMe && sl.holdExpiresAt) {
               if (!selectedSlots.has(slotKey)) {
                 selectedSlots.set(slotKey, {
-                  sessionId: String(s.id),
+                  eventId: String(s.id),
                   slotId: String(sl.id),
                   stateId: String(s.stateId ?? ev.stateId ?? ''),
-                  sessionName: String(s.name || ev.name || ''),
+                  eventName: String(s.name || ev.name || ''),
                   timeLabel: `${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}`,
                   startsAt: sl.startsAt,
                   endsAt: sl.endsAt,
@@ -644,19 +644,19 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             }
             const isSelected = selectedSlots.has(slotKey);
             const alreadySignedUpSession = judgeSignups.some(
-              js => Number(js.sessionId) === Number(s.id) && !['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())
+              js => Number(js.eventId) === Number(s.id) && !['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())
             );
             const slotStart = Date.parse(sl.startsAt);
             const slotEnd = Date.parse(sl.endsAt);
             const hasTimeConflict = !alreadySignedUpSession && judgeSignups.some(js => {
               if (['CANCELLED', 'WITHDRAWN'].includes(String(js.status || '').toUpperCase())) return false;
-              if (Number(js.sessionId) === Number(s.id)) return false;
+              if (Number(js.eventId) === Number(s.id)) return false;
               const exStart = Date.parse(js.timeSlot?.startsAt);
               const exEnd = Date.parse(js.timeSlot?.endsAt);
               return Number.isFinite(slotStart) && Number.isFinite(slotEnd) && Number.isFinite(exStart) && Number.isFinite(exEnd)
                 && slotStart < exEnd && exStart < slotEnd;
             });
-            sessionHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${s.id}:${sl.id}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
+            eventHtml += `<div class="slot-row${isSelected ? ' slot-selected' : ''}" data-slot-key="${s.id}:${sl.id}" data-slot-start="${esc(sl.startsAt || '')}" data-slot-end="${esc(sl.endsAt || '')}"${hasTimeConflict ? ' data-assigned-conflict="1" style="border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:6px;padding:0.5rem;"' : ''}>` +
               '<div class="slot-info">' +
               `<span>${fmtDate(sl.startsAt)} – ${fmtDate(sl.endsAt)}</span>` +
               `<span>Room: ${esc(sl.room ?? '')}</span>` +
@@ -668,17 +668,17 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                   : '')) +
               '</div>';
             if (alreadySignedUpSession) {
-              sessionHtml += '<div class="slot-action"><span class="badge">Already Signed Up</span></div>';
+              eventHtml += '<div class="slot-action"><span class="badge">Already Signed Up</span></div>';
             } else if (hasTimeConflict) {
-              sessionHtml += '<div class="slot-action"><span class="badge" style="background:#dc2626;color:#fff;">Time Conflict</span></div>';
+              eventHtml += '<div class="slot-action"><span class="badge" style="background:#dc2626;color:#fff;">Time Conflict</span></div>';
             } else if ((sl.judgeRemaining ?? 0) > 0) {
-              sessionHtml += '<div class="slot-action">' +
+              eventHtml += '<div class="slot-action">' +
                 `<label class="slot-select-box${isSelected ? ' selected' : ''}">` +
                 `<input type="checkbox" data-select-slot="${esc(slotKey)}" ` +
-                `data-signup-session="${esc(String(s.id))}" ` +
+                `data-signup-event="${esc(String(s.id))}" ` +
                 `data-slot-id="${esc(String(sl.id))}" ` +
                 `data-state-id="${esc(String(s.stateId ?? ev.stateId ?? ''))}" ` +
-                `data-session-name="${esc(String(s.name || ev.name || ''))}" ` +
+                `data-event-name="${esc(String(s.name || ev.name || ''))}" ` +
                 `data-time-label="${esc(fmtDate(sl.startsAt) + ' – ' + fmtDate(sl.endsAt))}" ` +
                 `data-starts-at="${esc(sl.startsAt || '')}" ` +
                 `data-ends-at="${esc(sl.endsAt || '')}" ` +
@@ -687,50 +687,50 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
                 `<span class="slot-select-label">${isSelected ? 'Selected' : 'Signup'}</span>` +
                 '</label></div>';
             }
-            sessionHtml += '</div>';
+            eventHtml += '</div>';
             if (isAdmin) {
               const slotJudges = (s.judgeSignups || []).filter(js => String(js.timeSlotId ?? '') === String(sl.id));
               if (slotJudges.length) {
-                sessionHtml += '<div class="judge-admin-signups">';
+                eventHtml += '<div class="judge-admin-signups">';
                 for (const js of slotJudges) {
-                  sessionHtml += '<div class="judge-admin-signup-row">' +
+                  eventHtml += '<div class="judge-admin-signup-row">' +
                     `<span>${js.userId ? `<a href="#/admin/users/${esc(String(js.userId))}"><strong>${esc(js.userName || js.userEmail)}</strong></a>` : esc(js.userName || js.userEmail)}${js.userPhone ? ' · ' + esc(js.userPhone) : ''} ` +
                     `<span class="judge-badge-${js.approved ? 'open' : 'none'}">${js.approved ? 'APPROVED' : 'PENDING'}</span></span>` +
-                    `<button type="button" class="danger btn-small" data-deny-session="${esc(String(s.id))}" ` +
+                    `<button type="button" class="danger btn-small" data-deny-event="${esc(String(s.id))}" ` +
                     `data-deny-signup="${esc(String(js.id))}">Deny Approval</button>` +
                     '</div>';
                 }
-                sessionHtml += '</div>';
+                eventHtml += '</div>';
               }
             }
           }
-          sessionHtml += '</div>';
+          eventHtml += '</div>';
         }
-        totalOpen += eventOpenCount;
-        const badge = eventOpenCount > 0
-          ? `<span class="judge-badge-open">${eventOpenCount} open judge slot(s)</span>`
+        totalOpen += conferenceOpenCount;
+        const badge = conferenceOpenCount > 0
+          ? `<span class="judge-badge-open">${conferenceOpenCount} open judge slot(s)</span>`
           : '<span class="judge-badge-none">No open judge slots</span>';
-        rHtml += '<div class="judge-event-group">';
-        rHtml += '<div class="judge-event-header"><h3>' + esc(ev.name) +
+        rHtml += '<div class="judge-conference-group">';
+        rHtml += '<div class="judge-conference-header"><h3>' + esc(ev.name) +
           (isAdmin && (ev.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : '') +
           '</h3>' +
-          `<div class="judge-event-meta">${esc(ev.level || '')}${ev.stateName ? ' · ' + esc(ev.stateName) : ''}` +
+          `<div class="judge-conference-meta">${esc(ev.level || '')}${ev.stateName ? ' · ' + esc(ev.stateName) : ''}` +
           `${ev.location ? ' · ' + esc(ev.location) : ''}</div>${badge}</div>`;
         if (ev.description) {
-          rHtml += `<p class="event-short-desc">${esc(ev.description)}</p>`;
+          rHtml += `<p class="conference-short-desc">${esc(ev.description)}</p>`;
         }
         if (ev.details) {
-          rHtml += `<div class="event-details">${esc(ev.details)}</div>`;
+          rHtml += `<div class="conference-details">${esc(ev.details)}</div>`;
         }
-        rHtml += sessionHtml || '<p class="judge-event-empty">No open judge slots for this event right now.</p>';
+        rHtml += eventHtml || '<p class="judge-conference-empty">No open judge slots for this conference right now.</p>';
         rHtml += '</div>';
       }
 
       if (!filteredEvents.length) {
-        rHtml = '<p>No events match your filters.</p>';
+        rHtml = '<p>No conferences match your filters.</p>';
       }
       resultsDiv.innerHTML = rHtml;
-      summaryDiv.textContent = `${filteredEvents.length} event(s) shown · ${totalOpen} open judge slot(s)`;
+      summaryDiv.textContent = `${filteredEvents.length} conference(s) shown · ${totalOpen} open judge slot(s)`;
       if (!keepMsg) msgDiv.textContent = '';
       updateSubmitBars();
       syncHoldTimers();
@@ -739,17 +739,17 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       resultsDiv.querySelectorAll('[data-select-slot]').forEach(cb => {
         cb.addEventListener('change', async () => {
           const key = cb.getAttribute('data-select-slot');
-          const sid = cb.getAttribute('data-signup-session');
+          const sid = cb.getAttribute('data-signup-event');
           const slotId = cb.getAttribute('data-slot-id');
           if (cb.checked) {
             cb.disabled = true;
             try {
-              const res = await apiPost('/sessions/' + encodeURIComponent(sid) + '/judge-holds', { timeSlotId: Number(slotId), holdToken });
+              const res = await apiPost('/events/' + encodeURIComponent(sid) + '/judge-holds', { timeSlotId: Number(slotId), holdToken });
               selectedSlots.set(key, {
-                sessionId: sid,
+                eventId: sid,
                 slotId,
                 stateId: cb.getAttribute('data-state-id'),
-                sessionName: cb.getAttribute('data-session-name'),
+                eventName: cb.getAttribute('data-event-name'),
                 timeLabel: cb.getAttribute('data-time-label'),
                 startsAt: cb.getAttribute('data-starts-at'),
                 endsAt: cb.getAttribute('data-ends-at'),
@@ -804,7 +804,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
             updateSubmitBars();
             syncHoldTimers();
             if (prev && prev.holdExpiresAt) {
-              apiPost('/sessions/' + encodeURIComponent(prev.sessionId) + '/judge-holds/release', { timeSlotId: Number(prev.slotId), holdToken }).catch(() => {});
+              apiPost('/events/' + encodeURIComponent(prev.eventId) + '/judge-holds/release', { timeSlotId: Number(prev.slotId), holdToken }).catch(() => {});
             }
           }
         });
@@ -813,10 +813,10 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
       // Wire admin deny-approval buttons
       resultsDiv.querySelectorAll('[data-deny-signup]').forEach(btn => {
         btn.addEventListener('click', async () => {
-          const sid = btn.getAttribute('data-deny-session');
+          const sid = btn.getAttribute('data-deny-event');
           const signupId = btn.getAttribute('data-deny-signup');
           try {
-            await apiPost('/sessions/' + encodeURIComponent(sid) + '/signups/' + encodeURIComponent(signupId) + '/reject');
+            await apiPost('/events/' + encodeURIComponent(sid) + '/signups/' + encodeURIComponent(signupId) + '/reject');
             await refreshJudgeSections('Judge approval denied and slot freed.');
           } catch (err) {
             msgDiv.textContent = 'Deny failed: ' + (err.message || String(err));
@@ -855,7 +855,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
     loadJudgeEvents();
   });
 
-  // --- Initial load: browse ALL events on page load (preserve initial notice) ---
+  // --- Initial load: browse ALL conferences on page load (preserve initial notice) ---
   msgDiv.textContent = initialNotice || '';
   await loadJudgeEvents({ keepMsg: Boolean(initialNotice) });
 
@@ -880,7 +880,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           <h3 id="judge-modal-title">Signup to Judge</h3>
           <button type="button" class="judge-modal-close" aria-label="Close">&times;</button>
         </div>
-        <p class="judge-modal-context">Selected ${count} judge slot(s): ${esc(items.map(i => i.sessionName).join(', '))}</p>
+        <p class="judge-modal-context">Selected ${count} judge slot(s): ${esc(items.map(i => i.eventName).join(', '))}</p>
         <div id="judge-modal-hold-timer" class="judge-hold-timer" style="display:none;"></div>
         <div class="judge-modal-tabs">
           <button type="button" class="judge-modal-tab active" data-tab="login">Log In</button>

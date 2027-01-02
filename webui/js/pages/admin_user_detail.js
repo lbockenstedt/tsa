@@ -45,8 +45,8 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
         <table>
           <thead>
             <tr>
+              <th>Conference</th>
               <th>Event</th>
-              <th>Session</th>
               <th>Role</th>
               <th>Status</th>
               <th>Room</th>
@@ -56,8 +56,8 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
           <tbody>
             ${signups.map(su => `
               <tr>
-                <td>${esc(su.eventName || '—')}</td>
-                <td><a href="#/sessions/${esc(String(su.sessionId))}">${esc(su.sessionName || ('Session #' + su.sessionId))}</a></td>
+                <td>${esc(su.conferenceName || '—')}</td>
+                <td><a href="#/events/${esc(String(su.eventId))}">${esc(su.eventName || ('Event #' + su.eventId))}</a></td>
                 <td><span class="badge">${esc(su.role || '')}</span></td>
                 <td>${su.approved ? '<span class="badge ok">Approved</span>' : '<span class="badge warn">Pending</span>'}</td>
                 <td>${esc(su.room || '—')}</td>
@@ -67,7 +67,7 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
           </tbody>
         </table>
       `
-      : '<p class="muted" style="margin:0;">This user has not signed up for any events or sessions yet.</p>';
+      : '<p class="muted" style="margin:0;">This user has not signed up for any conferences or events yet.</p>';
 
     container.innerHTML = `
       <div class="page-header-row">
@@ -146,7 +146,7 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
 
       <div class="card">
         <div class="card-header-row">
-          <h3>Event &amp; Session Signups</h3>
+          <h3>Conference &amp; Event Signups</h3>
           <span class="badge">${signups.length} signup(s)</span>
         </div>
         ${signupRows}

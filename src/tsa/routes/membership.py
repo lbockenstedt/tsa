@@ -15,8 +15,8 @@ chapters_router = APIRouter(prefix="/api/chapters", tags=["membership"])
 members_router = APIRouter(prefix="/api/members", tags=["membership"])
 registrations_router = APIRouter(prefix="/api/registrations", tags=["registration"])
 
-# Fee model for conference registration: a flat base fee (overridable per event
-# via the event's `registrationFee`), with a chapter-member discount when the
+# Fee model for conference registration: a flat base fee (overridable per conference
+# via the conference's `registrationFee`), with a chapter-member discount when the
 # registrant email matches a stored member.
 DEFAULT_REGISTRATION_FEE = 50.00
 CHAPTER_MEMBER_DISCOUNT_RATE = 0.10
@@ -303,16 +303,16 @@ async def import_members_csv(
 # ── Conference Registrations ────────────────────────────────────────────────
 
 class RegistrationIn(BaseModel):
-    eventId: int
+    conferenceId: int
     name: str = Field(..., min_length=1, max_length=150)
     email: str = Field(..., min_length=3, max_length=254)
     chapterId: Optional[int] = None
 
 
-def _compute_registration_fee(store: JsonStore, event: Dict[str, Any], email: str, chapter_id: Optional[int]) -> Dict[str, Any]:
+def _compute_registration_fee(store: JsonStore, conference: Dict[str, Any], email: str, chapter_id: Optional[int]) -> Dict[str, Any]:
     """Compute base fee, chapter-member discount, and total for a registration."""
     try:
-        base_fee = round(float(event.get("registrationFee") or DEFAULT_REGISTRATION_FEE), 2)
+        base_fee = round(float(conference.get("registrationFee") or DEFAULT_REGISTRATION_FEE), 2)
     except (TypeError, ValueError):
         base_fee = DEFAULT_REGISTRATION_FEE
     member = store.find_member_by_email(email)
@@ -334,16 +334,16 @@ async def create_registration(
     user: Dict[str, Any] = Depends(require_registration_user),
 ):
     store: JsonStore = request.app.state.store
-    event = store.get_event(body.eventId)
-    if not event:
-        raise HTTPException(404, "Conference/event not found")
+    conference = store.get_conference(body.conferenceId)
+    if not conference:
+        raise HTTPException(404, "Conference/conference not found")
     if body.chapterId is not None and not store.get_chapter(body.chapterId):
         raise HTTPException(400, f"Chapter {body.chapterId} not found")
-    fees = _compute_registration_fee(store, event, body.email, body.chapterId)
+    fees = _compute_registration_fee(store, conference, body.email, body.chapterId)
     registration = store.save_registration({
-        "eventId": event["id"],
-        "conferenceName": event.get("name"),
-        "stateId": event.get("stateId"),
+        "conferenceId": conference["id"],
+        "conferenceName": conference.get("name"),
+        "stateId": conference.get("stateId"),
         "name": body.name.strip(),
         "email": body.email.strip().lower(),
         "chapterId": body.chapterId,

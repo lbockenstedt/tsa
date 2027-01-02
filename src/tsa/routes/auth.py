@@ -6,13 +6,13 @@ from tsa.auth import (
     get_current_user,
     require_auth,
     require_role,
-    set_session_cookie,
+    set_event_cookie,
     verify_password,
     hash_password,
     is_super_admin,
     require_super_admin,
     assert_state_access,
-    SESSION_COOKIE
+    EVENT_COOKIE
 )
 import httpx
 from tsa.store import JsonStore, utc_now_iso
@@ -240,7 +240,7 @@ async def register(request: Request, response: Response, body: RegisterIn):
             "createdAt": utc_now_iso()
         }
         store.save_user(user)
-    set_session_cookie(response, user)
+    set_event_cookie(response, user)
     state_name = store.get_state(user["stateId"])["name"] if user.get("stateId") else None
     return _public_user(user, state_name)
 
@@ -258,14 +258,14 @@ async def login(request: Request, response: Response, body: LoginIn):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     elif not verify_password(body.password, user.get("passwordHash", "")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-    set_session_cookie(response, user)
+    set_event_cookie(response, user)
     state_name = store.get_state(user["stateId"])["name"] if user.get("stateId") else None
     return _public_user(user, state_name)
 
 
 @router.post("/logout")
 async def logout(response: Response):
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(EVENT_COOKIE, path="/")
     return {"ok": True}
 
 
@@ -295,7 +295,7 @@ async def get_me(request: Request, response: Response, user: dict = Depends(requ
     if not db_user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     if db_user["role"] != user["role"] or db_user.get("stateId") != user.get("stateId") or db_user.get("organizationId") != user.get("organizationId"):
-        set_session_cookie(response, db_user)
+        set_event_cookie(response, db_user)
     state_name = store.get_state(db_user["stateId"])["name"] if db_user.get("stateId") else None
     return _public_user(db_user, state_name)
 
@@ -347,7 +347,7 @@ async def entra_login(request: Request, response: Response):
 
 @router.get("/entra/callback", name="entra_callback")
 async def entra_callback(request: Request, code: str = "", state: str = ""):
-    """Exchange the authorization code for a Graph profile and start a TSA session."""
+    """Exchange the authorization code for a Graph profile and start a TSA event."""
     store: JsonStore = request.app.state.store
     cfg = _require_entra_enabled(store)
     if not code:
@@ -463,6 +463,6 @@ async def entra_callback(request: Request, code: str = "", state: str = ""):
             store.save_user(user)
 
     redirect = RedirectResponse("/", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-    set_session_cookie(redirect, user)
+    set_event_cookie(redirect, user)
     redirect.delete_cookie(ENTRA_STATE_COOKIE, path="/")
     return redirect

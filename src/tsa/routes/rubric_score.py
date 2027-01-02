@@ -34,13 +34,13 @@ def _module_dependency(staff_only: bool):
 require_rubric_score_staff = _module_dependency(staff_only=True)
 
 
-def _assert_event_access(user: Dict[str, Any], store: JsonStore, event_id: int) -> Dict[str, Any]:
-    """Load an event or 404, then enforce state-admin boundaries."""
-    event = store.get_event(event_id)
-    if not event:
-        raise HTTPException(404, "Conference/event not found")
-    assert_state_access(user, event.get("stateId"))
-    return event
+def _assert_conference_access(user: Dict[str, Any], store: JsonStore, conference_id: int) -> Dict[str, Any]:
+    """Load an conference or 404, then enforce state-admin boundaries."""
+    conference = store.get_conference(conference_id)
+    if not conference:
+        raise HTTPException(404, "Conference/conference not found")
+    assert_state_access(user, conference.get("stateId"))
+    return conference
 
 
 # ── Rubrics ──────────────────────────────────────────────────────────────────
@@ -52,14 +52,14 @@ class CriterionIn(BaseModel):
 
 
 class RubricIn(BaseModel):
-    eventId: int
+    conferenceId: int
     name: str = Field("", max_length=150)
     criteria: List[CriterionIn] = Field(..., min_length=1)
 
 
 class RubricOut(BaseModel):
     id: int
-    eventId: int
+    conferenceId: int
     name: str = ""
     criteria: List[Dict[str, Any]]
 
@@ -82,18 +82,18 @@ def _normalize_criteria(criteria: List[CriterionIn]) -> List[Dict[str, Any]]:
 @router.get("/rubrics", response_model=List[RubricOut])
 async def list_rubrics(
     request: Request,
-    eventId: Optional[int] = None,
+    conferenceId: Optional[int] = None,
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
-    rubrics = store.list_rubrics(event_id=eventId)
+    rubrics = store.list_rubrics(conference_id=conferenceId)
     if not is_super_admin(user) and user.get("stateId") is not None:
-        # Non-super-admins only see rubrics for events in their own state.
+        # Non-super-admins only see rubrics for conferences in their own state.
         allowed = {
-            event["id"]
-            for event in store.list_events(state_id=user.get("stateId"))
+            conference["id"]
+            for conference in store.list_conferences(state_id=user.get("stateId"))
         }
-        rubrics = [r for r in rubrics if r.get("eventId") in allowed]
+        rubrics = [r for r in rubrics if r.get("conferenceId") in allowed]
     return rubrics
 
 
@@ -104,9 +104,9 @@ async def create_rubric(
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
-    _assert_event_access(user, store, body.eventId)
+    _assert_conference_access(user, store, body.conferenceId)
     rubric = store.save_rubric({
-        "eventId": body.eventId,
+        "conferenceId": body.conferenceId,
         "name": body.name.strip(),
         "criteria": _normalize_criteria(body.criteria),
         "createdBy": user.get("email"),
@@ -117,7 +117,7 @@ async def create_rubric(
 # ── Submissions ──────────────────────────────────────────────────────────────
 
 class SubmissionIn(BaseModel):
-    eventId: int
+    conferenceId: int
     competitorId: int
     fileUrl: str = Field(..., min_length=1, max_length=2048)
 
@@ -125,15 +125,15 @@ class SubmissionIn(BaseModel):
 @router.get("/submissions", response_model=List[Dict[str, Any]])
 async def list_submissions(
     request: Request,
-    eventId: Optional[int] = None,
+    conferenceId: Optional[int] = None,
     competitorId: Optional[int] = None,
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
-    submissions = store.list_submissions(event_id=eventId, competitor_id=competitorId)
+    submissions = store.list_submissions(conference_id=conferenceId, competitor_id=competitorId)
     if not is_super_admin(user) and user.get("stateId") is not None:
-        allowed = {event["id"] for event in store.list_events(state_id=user.get("stateId"))}
-        submissions = [s for s in submissions if s.get("eventId") in allowed]
+        allowed = {conference["id"] for conference in store.list_conferences(state_id=user.get("stateId"))}
+        submissions = [s for s in submissions if s.get("conferenceId") in allowed]
     return submissions
 
 
@@ -144,9 +144,9 @@ async def create_submission(
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
-    _assert_event_access(user, store, body.eventId)
+    _assert_conference_access(user, store, body.conferenceId)
     submission = store.save_submission({
-        "eventId": body.eventId,
+        "conferenceId": body.conferenceId,
         "competitorId": body.competitorId,
         "fileUrl": body.fileUrl.strip(),
         "submittedBy": user.get("email"),
@@ -187,14 +187,14 @@ def _compute_score(rubric: Dict[str, Any], criterion_scores: Dict[str, float]) -
 @router.get("/scores", response_model=List[Dict[str, Any]])
 async def list_scores(
     request: Request,
-    eventId: Optional[int] = None,
+    conferenceId: Optional[int] = None,
     rubricId: Optional[int] = None,
     competitorId: Optional[int] = None,
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
     store: JsonStore = request.app.state.store
     scores = store.list_scores(
-        event_id=eventId, rubric_id=rubricId, competitor_id=competitorId
+        conference_id=conferenceId, rubric_id=rubricId, competitor_id=competitorId
     )
     # Judges only see their own scoring; admins see everything in scope.
     if user.get("role") != "ADMIN":
@@ -212,7 +212,7 @@ async def create_score(
     rubric = store.get_rubric(body.rubricId)
     if not rubric:
         raise HTTPException(404, "Rubric not found")
-    _assert_event_access(user, store, rubric.get("eventId"))
+    _assert_conference_access(user, store, rubric.get("conferenceId"))
     if user.get("role") != "ADMIN":
         # Non-admins may only score as themselves.
         judge_user_id = user.get("id")
@@ -233,18 +233,18 @@ async def create_score(
 
 # ── Tabulation ───────────────────────────────────────────────────────────────
 
-@router.get("/scores/tabulate/{event_id}", response_model=Dict[str, Any])
+@router.get("/scores/tabulate/{conference_id}", response_model=Dict[str, Any])
 async def tabulate_scores(
     request: Request,
-    event_id: int,
+    conference_id: int,
     user: Dict[str, Any] = Depends(require_rubric_score_staff),
 ):
-    """Aggregate every rubric score for an event into a weighted, ranked leaderboard."""
+    """Aggregate every rubric score for an conference into a weighted, ranked leaderboard."""
     store: JsonStore = request.app.state.store
-    event = _assert_event_access(user, store, event_id)
-    rubrics = store.list_rubrics(event_id=event_id)
-    scores = store.list_scores(event_id=event_id)
-    submissions = store.list_submissions(event_id=event_id)
+    conference = _assert_conference_access(user, store, conference_id)
+    rubrics = store.list_rubrics(conference_id=conference_id)
+    scores = store.list_scores(conference_id=conference_id)
+    submissions = store.list_submissions(conference_id=conference_id)
 
     competitors: Dict[int, Dict[str, Any]] = {}
     for score in scores:
@@ -311,8 +311,8 @@ async def tabulate_scores(
         row["rank"] = rank
 
     return {
-        "eventId": event_id,
-        "eventName": event.get("name"),
+        "conferenceId": conference_id,
+        "conferenceName": conference.get("name"),
         "rubricCount": len(rubrics),
         "scoreCount": len(scores),
         "competitors": leaderboard,

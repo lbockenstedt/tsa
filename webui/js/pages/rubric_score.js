@@ -24,7 +24,7 @@ export async function renderRubricScore(container, { user }) {
     return;
   }
 
-  const events = await apiGet('/events');
+  const conferences = await apiGet('/conferences');
   let rubrics = [];
   let submissions = [];
   let scores = [];
@@ -38,38 +38,38 @@ export async function renderRubricScore(container, { user }) {
     // Keep empty lists when a section is unavailable.
   }
 
-  const eventId = events.length ? events[0].id : '';
-  const eventRubrics = rubrics.filter((r) => r.eventId === Number(eventId));
+  const conferenceId = conferences.length ? conferences[0].id : '';
+  const conferenceRubrics = rubrics.filter((r) => r.conferenceId === Number(conferenceId));
 
   container.innerHTML = `
     <h2>Digital Scoring</h2>
     <div class="card-grid">
       <div class="card">
-        <h3>Event</h3>
+        <h3>Conference</h3>
         <div class="form-grid">
           <div class="span-full">
-            <label for="jp-event">Event:</label>
-            <select id="jp-event">
-              ${events.map((ev) => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('')}
+            <label for="jp-conference">Conference:</label>
+            <select id="jp-conference">
+              ${conferences.map((ev) => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('')}
             </select>
           </div>
         </div>
-        <p class="subtle">Select the event whose rubrics, submissions, and scores you are managing.</p>
+        <p class="subtle">Select the conference whose rubrics, submissions, and scores you are managing.</p>
       </div>
 
       <div class="card">
-        <h3>Rubrics (${eventRubrics.length})</h3>
-        ${eventRubrics.length ? `
+        <h3>Rubrics (${conferenceRubrics.length})</h3>
+        ${conferenceRubrics.length ? `
           <table class="data-table">
             <thead><tr><th>Name</th><th>Criteria</th></tr></thead>
             <tbody>
-              ${eventRubrics.map((r) => `
+              ${conferenceRubrics.map((r) => `
                 <tr>
                   <td>${esc(r.name || `Rubric #${r.id}`)}</td>
                   <td>${(r.criteria || []).map((c) => `${esc(c.name)} (max ${c.maxPoints}, w ${c.weight})`).join(', ')}</td>
                 </tr>`).join('')}
             </tbody>
-          </table>` : '<p class="subtle">No rubrics for this event yet.</p>'}
+          </table>` : '<p class="subtle">No rubrics for this conference yet.</p>'}
         <div class="form-grid" style="margin-top:0.75rem;">
           <div><label for="jp-rubric-name">Rubric name:</label><input type="text" id="jp-rubric-name"></div>
           <div><label for="jp-criteria">Criteria (name:maxPoints:weight, comma-separated):</label>
@@ -82,7 +82,7 @@ export async function renderRubricScore(container, { user }) {
       </div>
 
       <div class="card">
-        <h3>Submissions (${submissions.filter((s) => s.eventId === Number(eventId)).length})</h3>
+        <h3>Submissions (${submissions.filter((s) => s.conferenceId === Number(conferenceId)).length})</h3>
         <div class="form-grid" style="margin-top:0.5rem;">
           <div><label for="jp-comp-id">Competitor ID:</label><input type="number" id="jp-comp-id" min="1"></div>
           <div><label for="jp-file-url">File URL:</label><input type="text" id="jp-file-url" placeholder="https://…"></div>
@@ -107,12 +107,12 @@ export async function renderRubricScore(container, { user }) {
 
       <div class="card">
         <h3>Score a Submission</h3>
-        ${eventRubrics.length ? `
+        ${conferenceRubrics.length ? `
           <div class="form-grid" style="margin-top:0.5rem;">
             <div>
               <label for="jp-score-rubric">Rubric:</label>
               <select id="jp-score-rubric">
-                ${eventRubrics.map((r) => `<option value="${r.id}">${esc(r.name || `Rubric #${r.id}`)}</option>`).join('')}
+                ${conferenceRubrics.map((r) => `<option value="${r.id}">${esc(r.name || `Rubric #${r.id}`)}</option>`).join('')}
               </select>
             </div>
             <div><label for="jp-score-comp">Competitor ID:</label><input type="number" id="jp-score-comp" min="1"></div>
@@ -144,21 +144,21 @@ export async function renderRubricScore(container, { user }) {
             </tbody>
           </table>` : '<p class="subtle">No scores recorded yet.</p>'}
         <div class="actions-right" style="margin-top:0.75rem;">
-          <button type="button" id="btn-tabulate">Tabulate Event</button>
+          <button type="button" id="btn-tabulate">Tabulate Conference</button>
         </div>
         <div id="tabulation-result"></div>
       </div>
     </div>
   `;
 
-  const eventSelect = document.getElementById('jp-event');
-  if (eventSelect && events.length) {
-    eventSelect.addEventListener('change', () => renderRubricScore(container, { user }));
+  const conferenceSelect = document.getElementById('jp-conference');
+  if (conferenceSelect && conferences.length) {
+    conferenceSelect.addEventListener('change', () => renderRubricScore(container, { user }));
   }
 
   function renderCriteriaInputs() {
     const rubricId = Number(document.getElementById('jp-score-rubric')?.value);
-    const rubric = eventRubrics.find((r) => r.id === rubricId);
+    const rubric = conferenceRubrics.find((r) => r.id === rubricId);
     const host = document.getElementById('jp-score-criteria');
     if (!host || !rubric) return;
     host.innerHTML = (rubric.criteria || []).map((c) => `
@@ -186,7 +186,7 @@ export async function renderRubricScore(container, { user }) {
     }
     try {
       await apiPost('/rubrics', {
-        eventId: Number(eventId),
+        conferenceId: Number(conferenceId),
         name: document.getElementById('jp-rubric-name').value,
         criteria,
       });
@@ -201,7 +201,7 @@ export async function renderRubricScore(container, { user }) {
     const fb = document.getElementById('submission-feedback');
     try {
       await apiPost('/submissions', {
-        eventId: Number(eventId),
+        conferenceId: Number(conferenceId),
         competitorId: Number(document.getElementById('jp-comp-id').value),
         fileUrl: document.getElementById('jp-file-url').value,
       });
@@ -215,7 +215,7 @@ export async function renderRubricScore(container, { user }) {
   document.getElementById('btn-add-score')?.addEventListener('click', async () => {
     const fb = document.getElementById('score-feedback');
     const rubricId = Number(document.getElementById('jp-score-rubric').value);
-    const rubric = eventRubrics.find((r) => r.id === rubricId);
+    const rubric = conferenceRubrics.find((r) => r.id === rubricId);
     const criterionScores = {};
     (rubric?.criteria || []).forEach((c) => {
       const input = document.getElementById(`jp-crit-${rubricId}-${esc(c.name)}`);
@@ -238,7 +238,7 @@ export async function renderRubricScore(container, { user }) {
   document.getElementById('btn-tabulate')?.addEventListener('click', async () => {
     const host = document.getElementById('tabulation-result');
     try {
-      const result = await apiGet(`/scores/tabulate/${eventId}`);
+      const result = await apiGet(`/scores/tabulate/${conferenceId}`);
       host.innerHTML = result.competitors.length ? `
         <table class="data-table" style="margin-top:0.75rem;">
           <thead><tr><th>Rank</th><th>Competitor</th><th>Judges</th><th>Weighted Total</th></tr></thead>

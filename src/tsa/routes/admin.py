@@ -959,21 +959,21 @@ async def reject_judge(
     return _user_summary(target, state_map)
 
 def _collect_user_signups(store: JsonStore, target: dict) -> list[dict[str, Any]]:
-    events_by_id = {e["id"]: e for e in store.list_events()}
+    conferences_by_id = {e["id"]: e for e in store.list_conferences()}
     signups: list[dict[str, Any]] = []
-    for sess in store.list_sessions(state_id=target.get("stateId")):
+    for sess in store.list_events(state_id=target.get("stateId")):
         slots_by_id = {sl["id"]: sl for sl in sess.get("timeSlots", [])}
-        ev = events_by_id.get(sess.get("eventId"), {})
+        ev = conferences_by_id.get(sess.get("conferenceId"), {})
         for su in sess.get("signups", []):
             if su.get("userId") != target["id"]:
                 continue
             slot = slots_by_id.get(su.get("timeSlotId"), {})
             signups.append({
                 "id": su.get("id"),
-                "sessionId": sess.get("id"),
-                "sessionName": sess.get("name", ""),
-                "eventId": sess.get("eventId"),
-                "eventName": ev.get("name", ""),
+                "eventId": sess.get("id"),
+                "eventName": sess.get("name", ""),
+                "conferenceId": sess.get("conferenceId"),
+                "conferenceName": ev.get("name", ""),
                 "role": su.get("role", ""),
                 "approved": bool(su.get("approved")),
                 "startsAt": slot.get("startsAt", sess.get("startsAt", "")),
@@ -1229,8 +1229,8 @@ def _sample_judge_slots(store: JsonStore, state_id: Optional[int]) -> list[dict[
         {
             "stateId": state_id,
             "stateName": state_name,
-            "eventName": f"{state_name} State Conference",
-            "sessionName": "Software Development",
+            "conferenceName": f"{state_name} State Conference",
+            "eventName": "Software Development",
             "startsAt": "2027-04-10T09:00:00Z",
             "endsAt": "2027-04-10T11:30:00Z",
             "room": "Room 204",
@@ -1239,8 +1239,8 @@ def _sample_judge_slots(store: JsonStore, state_id: Optional[int]) -> list[dict[
         {
             "stateId": state_id,
             "stateName": state_name,
-            "eventName": f"{state_name} State Conference",
-            "sessionName": "Robotics & Automation",
+            "conferenceName": f"{state_name} State Conference",
+            "eventName": "Robotics & Automation",
             "startsAt": "2027-04-10T13:00:00Z",
             "endsAt": "2027-04-10T15:00:00Z",
             "room": "Hall B",
@@ -1438,22 +1438,22 @@ SYSTEM_EMAIL_TEMPLATE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         ),
     },
     "judgeRemoved": {
-        "label": "Judge Removed from Event Email",
-        "placeholders": ["{{name}}", "{{email}}", "{{event_name}}", "{{session_name}}", "{{base_url}}"],
-        "subject": "Removed from {{session_name}} ({{event_name}})",
+        "label": "Judge Removed from Conference Email",
+        "placeholders": ["{{name}}", "{{email}}", "{{conference_name}}", "{{event_name}}", "{{base_url}}"],
+        "subject": "Removed from {{event_name}} ({{conference_name}})",
         "body": (
             "Hello {{name}},\n\n"
-            "An administrator has removed you as a judge from {{session_name}} ({{event_name}}).\n"
+            "An administrator has removed you as a judge from {{event_name}} ({{conference_name}}).\n"
             "If you have questions, please contact your conference administrator.\n"
         ),
     },
     "userUnregistered": {
-        "label": "User Unregistered from Event Email",
-        "placeholders": ["{{name}}", "{{email}}", "{{event_name}}", "{{session_name}}", "{{base_url}}"],
-        "subject": "Unregistered from {{session_name}} ({{event_name}})",
+        "label": "User Unregistered from Conference Email",
+        "placeholders": ["{{name}}", "{{email}}", "{{conference_name}}", "{{event_name}}", "{{base_url}}"],
+        "subject": "Unregistered from {{event_name}} ({{conference_name}})",
         "body": (
             "Hello {{name}},\n\n"
-            "You have been unregistered from {{session_name}} ({{event_name}}).\n"
+            "You have been unregistered from {{event_name}} ({{conference_name}}).\n"
             "If this was a mistake, you can sign up again at {{base_url}}.\n"
         ),
     },
@@ -1742,7 +1742,7 @@ async def put_feature_modules(
     return {key: bool(payload.get(key, False)) for key in JsonStore.MODULE_KEYS}
 
 
-# ── Event Portal & Timed Document Release ───────────────────────────────────
+# ── Conference Portal & Timed Document Release ───────────────────────────────────
 
 class PortalConfigPutIn(BaseModel):
     releaseAt: str = Field(default="", max_length=64)
@@ -1754,7 +1754,7 @@ async def get_portal_config(
     request: Request,
     admin: dict = Depends(require_role("ADMIN")),
 ):
-    """Return the public event portal configuration (release time; password only as a flag)."""
+    """Return the public conference portal configuration (release time; password only as a flag)."""
     store: JsonStore = request.app.state.store
     cfg = store.get_portal_config()
     return {

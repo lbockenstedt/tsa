@@ -10,7 +10,7 @@ from tsa.app import create_app
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
     state_dir = tmp_path / "state"
     os.environ["TSA_STATE_DIR"] = str(state_dir)
-    os.environ["SESSION_SECRET"] = "test-session-secret-at-least-32-chars"
+    os.environ["EVENT_SECRET"] = "test-event-secret-at-least-32-chars"
     os.environ["SMTP_HOST"] = ""
     os.environ.pop("TSA_FERNET_KEY", None)
     os.environ.pop("AZURE_KEYVAULT_URL", None)

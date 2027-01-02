@@ -88,7 +88,7 @@ def test_chat_status_requires_auth_and_reports_disabled(client: TestClient) -> N
 
 def test_admin_chat_endpoints_are_super_admin_only(client: TestClient) -> None:
     _register(client, "student1@tsa.local")
-    # The register call switched the session to the non-admin user.
+    # The register call switched the event to the non-admin user.
     assert client.get("/api/admin/chat").status_code == 403
     assert client.put("/api/admin/chat", json={"enabled": True}).status_code == 403
 
@@ -196,7 +196,7 @@ def test_teams_webhook_appends_reply_and_rejects_unknown_user(
 
 
 def test_admin_chat_threads_list_and_reply(client: TestClient) -> None:
-    _register(client, "inboxstudent@tsa.local")  # session switches to the non-admin user
+    _register(client, "inboxstudent@tsa.local")  # event switches to the non-admin user
     assert client.get("/api/admin/chat/threads").status_code == 403
     assert client.post("/api/admin/chat/threads/1/reply", json={"text": "hi"}).status_code == 403
 
@@ -347,7 +347,7 @@ def test_clear_chat_messages_requires_auth(client: TestClient) -> None:
 
 
 def test_user_and_admin_can_clear_chat_messages(client: TestClient, super_admin: TestClient) -> None:
-    student = _register(client, "clearstudent@tsa.local")  # session switches to the student
+    student = _register(client, "clearstudent@tsa.local")  # event switches to the student
     user_id = student["id"]
     seeded = client.post("/api/chat/teams-webhook", json={
         "text": "Question before clear",
@@ -442,8 +442,8 @@ def test_expired_chat_messages_are_pruned(client: TestClient, super_admin: TestC
 def test_admin_purge_chat_messages_clears_every_thread(client: TestClient, super_admin: TestClient) -> None:
     store = client.app.state.store
 
-    # Non-admin sessions cannot purge.
-    student = _register(client, "purgestudent@tsa.local")  # session switches to the student
+    # Non-admin events cannot purge.
+    student = _register(client, "purgestudent@tsa.local")  # event switches to the student
     assert client.post("/api/admin/chat/purge").status_code == 403
 
     # Seed the student's thread with a message and thread meta.

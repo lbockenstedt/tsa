@@ -38,12 +38,12 @@ def test_user_detail_get_patch_sync_and_validation(client: TestClient, monkeypat
     assert reg.status_code == 201
     judge_id = reg.json()["id"]
 
-    # Admin creates an event + session and judge signs up -> auto-sets initialEmailConfirmation
+    # Admin creates an conference + event and judge signs up -> auto-sets initialEmailConfirmation
     login_as(client, "admin@tsa.local", "password")
     start_dt = datetime.now(timezone.utc) + timedelta(days=5)
     end_dt = start_dt + timedelta(hours=3)
     ev = client.post(
-        "/api/events",
+        "/api/conferences",
         json={
             "stateId": ks_id,
             "name": "KS State Conference",
@@ -54,15 +54,15 @@ def test_user_detail_get_patch_sync_and_validation(client: TestClient, monkeypat
         },
     ).json()
     sess = client.post(
-        "/api/sessions",
+        "/api/events",
         json={
-            "eventId": ev["id"],
+            "conferenceId": ev["id"],
             "name": "Software Design",
             "location": "Room 10",
             "startsAt": start_dt.isoformat().replace("+00:00", "Z"),
             "endsAt": end_dt.isoformat().replace("+00:00", "Z"),
             "signupClosesAt": (start_dt - timedelta(days=1)).isoformat().replace("+00:00", "Z"),
-            "sessionType": "COMPETITION",
+            "eventType": "COMPETITION",
             "timeSlots": [
                 {
                     "startsAt": start_dt.isoformat().replace("+00:00", "Z"),
@@ -77,7 +77,7 @@ def test_user_detail_get_patch_sync_and_validation(client: TestClient, monkeypat
 
     login_as(client, "jordan@ks.local", "password123")
     su_res = client.post(
-        f"/api/sessions/{sess['id']}/signups",
+        f"/api/events/{sess['id']}/signups",
         json={"role": "JUDGE", "timeSlotId": sess["timeSlots"][0]["id"], "phone": "555-222-3333"},
     )
     assert su_res.status_code == 201
@@ -98,7 +98,7 @@ def test_user_detail_get_patch_sync_and_validation(client: TestClient, monkeypat
     assert d["judgingComplete"] is False
     assert d["generalNotes"] == ""
     assert len(d["signups"]) == 1
-    assert d["signups"][0]["sessionName"] == "Software Design"
+    assert d["signups"][0]["eventName"] == "Software Design"
 
     # PATCH updates name, phone, email, heardFrom, all 5 booleans, and generalNotes
     upd = client.patch(
