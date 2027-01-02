@@ -148,12 +148,16 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                         "chapter": "",
                         "createdAt": now,
                     })
+                day = 10 + (i % 4)
+                hour = 8 + (i % 8)
+                st = f"2099-04-{day:02d}T{hour:02d}:30:00Z"
+                en = f"2099-04-{day:02d}T{hour + 1:02d}:30:00Z"
                 store.save_event({
                     "id": sess_id,
                     "conferenceId": ev["id"],
                     "stateId": ev["stateId"],
-                    "name": f"Scale Conference {i:03d} ({mode})",
-                    "description": f"Competitive judging and rubric evaluation for {name}.",
+                    "name": f"{ev.get('name', 'Conference')} — {mode} #{i:02d}",
+                    "description": f"Competitive judging and rubric evaluation for {ev.get('name', 'Conference')}.",
                     "location": "Virtual" if is_virt else f"Room {100 + (i % 20)}",
                     "startsAt": st,
                     "endsAt": en,
@@ -162,7 +166,7 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                     "level": "HS" if is_virt else "MS",
                     "participationMode": "BOTH",
                     "maxTeamSize": 4,
-                    "timeSlots": [{"id": slot_id, "room": room, "startsAt": st, "endsAt": en, "capacity": 10, "judgeCapacity": 3}],
+                    "timeSlots": [{"id": slot_id, "room": room, "startsAt": st, "endsAt": en, "capacity": 25, "judgeCapacity": 4}],
                     "status": "OPEN",
                     "signups": signups,
                     "assignments": [],
