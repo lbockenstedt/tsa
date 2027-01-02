@@ -153,7 +153,7 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                     "conferenceId": ev["id"],
                     "stateId": ev["stateId"],
                     "name": f"Scale Conference {i:03d} ({mode})",
-                    "description": f"Scale test event {i}",
+                    "description": f"Competitive judging and rubric evaluation for {name}.",
                     "location": "Virtual" if is_virt else f"Room {100 + (i % 20)}",
                     "startsAt": st,
                     "endsAt": en,
