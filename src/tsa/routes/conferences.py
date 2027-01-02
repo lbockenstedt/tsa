@@ -218,40 +218,51 @@ async def export_conferences_csv(
     headers = [
         "name", "level", "description", "details", "location",
         "startsAt", "endsAt", "category", "stateId", "judgeSlots",
-        "eventTitle", "eventType", "participationMode",
-        "room", "slotStartsAt", "slotEndsAt", "competitorCapacity",
+        "eventTitle", "eventLevel", "eventType", "participationMode",
+        "part", "room", "slotStartsAt", "slotEndsAt", "competitorCapacity",
     ]
     rows = []
     for conference in conferences:
         events = store.list_events(state_id=conference["stateId"], conference_id=conference["id"])
-        judge_slots = sum(
-            int(slot.get("judgeCapacity", 2))
-            for event in events
-            for slot in event.get("timeSlots", [])
-        )
-        # Event/slot columns describe the conference's first event and its
-        # first time slot; blank when the conference has no events yet
-        first_event = events[0] if events else {}
-        first_slot = (first_event.get("timeSlots") or [{}])[0]
-        rows.append([
-            conference.get("name", ""),
-            conference.get("level", ""),
-            conference.get("description", ""),
-            conference.get("details", ""),
-            conference.get("location", ""),
-            format_csv_dt(conference.get("startsAt", "")),
-            format_csv_dt(conference.get("endsAt", "")),
-            conference.get("category") or "PUBLIC",
-            conference.get("stateId"),
-            judge_slots,
-            first_event.get("name", ""),
-            first_event.get("eventType", ""),
-            first_event.get("participationMode", ""),
-            first_slot.get("room", ""),
-            format_csv_dt(first_slot.get("startsAt", "")),
-            format_csv_dt(first_slot.get("endsAt", "")),
-            first_slot.get("capacity", ""),
-        ])
+        if not events:
+            rows.append([
+                conference.get("name", ""),
+                conference.get("level", ""),
+                conference.get("description", ""),
+                conference.get("details", ""),
+                conference.get("location", ""),
+                format_csv_dt(conference.get("startsAt", "")),
+                format_csv_dt(conference.get("endsAt", "")),
+                conference.get("category") or "PUBLIC",
+                conference.get("stateId"),
+                0,
+                "", "", "", "", "", "", "", "", "",
+            ])
+            continue
+        for event in events:
+            slots = event.get("timeSlots") or [{}]
+            for slot in slots:
+                rows.append([
+                    conference.get("name", ""),
+                    conference.get("level", ""),
+                    conference.get("description", ""),
+                    conference.get("details", ""),
+                    conference.get("location", ""),
+                    format_csv_dt(conference.get("startsAt", "")),
+                    format_csv_dt(conference.get("endsAt", "")),
+                    conference.get("category") or "PUBLIC",
+                    conference.get("stateId"),
+                    int(slot.get("judgeCapacity", 2)) if slot else 0,
+                    event.get("name", ""),
+                    event.get("level", "HS"),
+                    event.get("eventType", ""),
+                    event.get("participationMode", ""),
+                    slot.get("part", "COMPETITION") if slot else "",
+                    slot.get("room", ""),
+                    format_csv_dt(slot.get("startsAt", "")),
+                    format_csv_dt(slot.get("endsAt", "")),
+                    slot.get("capacity", ""),
+                ])
 
     return Response(
         content=to_csv(headers, rows),
