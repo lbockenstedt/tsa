@@ -500,8 +500,8 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         return;
       }
       const phoneInput = container.querySelector('[data-judge-phone]');
-      const phoneVal = phoneInput?.value.trim() || '';
-      if (!PHONE_REGEX.test(phoneVal)) {
+      const phoneVal = (phoneInput ? phoneInput.value.trim() : (user?.phone || '')).trim();
+      if (phoneVal && !PHONE_REGEX.test(phoneVal)) {
         msgDiv.textContent = 'Please enter a valid telephone number formatted as 555-444-1234.';
         if (phoneInput) phoneInput.focus();
         return;
