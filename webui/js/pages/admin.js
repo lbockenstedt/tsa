@@ -1366,12 +1366,12 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
     apiGet('/sessions'),
   ]);
   const org = orgId ? orgs.find(o => Number(o.id) === Number(orgId)) : null;
-  const currentStateId = org ? org.stateId : (user.stateId || states[0]?.id);
+  const currentStateId = org?.stateId ?? user.stateId ?? states[0]?.id ?? '';
   const allowedEvSet = new Set((org?.allowedEventIds || []).map(Number));
   const allowedSessSet = org?.allowedSessionIds != null ? new Set(org.allowedSessionIds.map(Number)) : null;
 
   function renderChecklist(stateId) {
-    const stateEvents = events.filter(e => Number(e.stateId) === Number(stateId));
+    const stateEvents = stateId ? events.filter(e => Number(e.stateId) === Number(stateId)) : events;
     if (!stateEvents.length) return '<p class="subtle">No events in this state yet.</p>';
     return stateEvents.map(ev => {
       const evSess = sessions.filter(s => Number(s.eventId) === Number(ev.id));
