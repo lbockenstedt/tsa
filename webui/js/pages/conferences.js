@@ -450,14 +450,6 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
             <select id="parent-conference" required style="width:100%;max-width:100%;box-sizing:border-box;">${conferenceOptions}</select>
           </div>
           <div style="min-width:0;">
-            <label for="event-type" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Type <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="event-type" required style="width:100%;max-width:100%;box-sizing:border-box;">
-              <option value="COMPETITION">Competition</option>
-              <option value="INTERVIEW">Interview</option>
-              <option value="VIRTUAL">Virtual</option>
-            </select>
-          </div>
-          <div style="min-width:0;">
             <label for="event-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Category <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="event-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
@@ -520,7 +512,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
   }
 
   function addTimeSlot({ room = 'Room 101', startsAt = '', endsAt = '', capacity = 10, judgeCapacity = 2 } = {}) {
-    const eventType = document.getElementById('event-type').value;
+    const eventType = 'COMPETITION';
     const isInterview = eventType === 'INTERVIEW';
     const list = document.getElementById('time-slots-list');
     const li = document.createElement('li');
@@ -550,7 +542,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const startsAt = toIsoLocal(document.getElementById('event-starts').value);
     const endsAt = toIsoLocal(document.getElementById('event-ends').value);
     const signupClosesAt = toIsoLocal(document.getElementById('event-signups-close').value);
-    const eventType = document.getElementById('event-type').value;
+    const eventType = 'COMPETITION';
     const participationMode = document.getElementById('participation-mode').value;
     const maxTeamSize = parseInt(document.getElementById('max-team-size').value, 10) || 4;
 
@@ -599,7 +591,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
   document.getElementById('generate-interview-windows').addEventListener('click', () => generateInterviewWindows());
 
   function updateSessionType() {
-    const isInterview = document.getElementById('event-type').value === 'INTERVIEW';
+    const isInterview = false;
     document.querySelectorAll('#time-slots-list .slot-capacity').forEach((inp) => {
       if (isInterview) {
         inp.value = 1;
