@@ -1190,7 +1190,7 @@ export async function renderAdminOrganizations(container, { user }) {
               <span class="badge">${esc(org.stateName || '')}</span>
             </div>
             <div class="actions-right">
-              <button type="button" class="btn-small" data-save-org="${org.id}">Save Allowed Events</button>
+              <button type="button" class="btn-small" data-edit-org="${org.id}">Edit</button>
               <button type="button" class="danger btn-small" data-delete-org="${org.id}">Delete</button>
             </div>
           </div>
@@ -1198,9 +1198,6 @@ export async function renderAdminOrganizations(container, { user }) {
             <input type="text" readonly value="${esc(window.location.origin + org.sharePath)}" data-org-url="${org.id}">
             <button type="button" class="secondary btn-small" data-copy-org="${org.id}">Copy Link</button>
             <a class="btn-small" href="${esc(org.sharePath)}">Open</a>
-          </div>
-          <div class="org-event-checklist">
-            ${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}
           </div>
         </div>
       `).join('')}
@@ -1246,6 +1243,40 @@ export async function renderAdminOrganizations(container, { user }) {
   const readOrgSelections = (card) => ({
     allowedEventIds: Array.from(card.querySelectorAll('[data-conf-cb]:checked')).map(cb => Number(cb.value)),
     allowedSessionIds: Array.from(card.querySelectorAll('[data-sess-cb]:checked')).map(cb => Number(cb.value)),
+  });
+
+  container.querySelectorAll('[data-edit-org]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = Number(btn.getAttribute('data-edit-org'));
+      const org = orgs.find(o => o.id === id);
+      if (!org) return;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'tsa-confirm-backdrop';
+      backdrop.innerHTML = `
+        <div class="tsa-confirm-card" style="max-width:640px;max-height:85vh;overflow-y:auto;">
+          <h3 style="margin-top:0;">Edit ${esc(org.name)}</h3>
+          <p class="subtle" style="margin-top:0;">Select which events and sessions members of this organization can sign up for.</p>
+          <div class="org-event-checklist">${checklistHtml(org.stateId, org.allowedEventIds || [], org.allowedSessionIds ?? null, org.id)}</div>
+          <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
+            <button type="button" class="secondary" data-edit-cancel>Cancel</button>
+            <button type="button" class="btn-primary" data-edit-save>Save Changes</button>
+          </div>
+        </div>
+      `;
+      backdrop.querySelector('[data-edit-cancel]').addEventListener('click', () => backdrop.remove());
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) backdrop.remove(); });
+      backdrop.querySelector('[data-edit-save]').addEventListener('click', async () => {
+        const saveBtn = backdrop.querySelector('[data-edit-save]');
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        const nextSel = readOrgSelections(backdrop);
+        await apiPatch(`/organizations/${id}`, nextSel);
+        org.allowedEventIds = nextSel.allowedEventIds;
+        org.allowedSessionIds = nextSel.allowedSessionIds;
+        backdrop.remove();
+      });
+      document.body.appendChild(backdrop);
+    });
   });
 
   async function saveOrgCard(orgId, card, saveBtn, { fromAutosave = false } = {}) {
