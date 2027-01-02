@@ -40,6 +40,8 @@ def migrate(data_dir: Path) -> None:
         if int(sess["conferenceId"]) not in valid_conference_ids or int(sess["stateId"]) not in valid_state_ids:
             print(f"SKIP orphan event {sess['id']} ({sess.get('name')})")
             continue
+        if not sess.get("level"):
+            sess["level"] = "HS"
         sq.save_event(sess)
 
     for org in js.list_organizations():
