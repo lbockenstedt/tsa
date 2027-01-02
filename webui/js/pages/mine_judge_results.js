@@ -67,12 +67,34 @@ export async function renderMySignups(container, { user }) {
   // Wire cancel buttons
   container.querySelectorAll('[data-cancel-signup]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!window.confirm('Are you sure you want to remove this signup?')) return;
+      if (!(await showConfirmModal('Are you sure you want to remove this signup?'))) return;
       const signupId = btn.getAttribute('data-cancel-signup');
       const sessionId = btn.getAttribute('data-session-id');
       await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
       await renderMySignups(container, { user });
     });
+  });
+}
+
+function showConfirmModal(message) {
+  return new Promise(resolve => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-card" style="max-width:420px;">
+        <h3 style="margin-top:0;">Confirm Removal</h3>
+        <p>${esc(message)}</p>
+        <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
+          <button type="button" class="secondary" data-confirm-no>Cancel</button>
+          <button type="button" class="btn-danger" data-confirm-yes>Remove Signup</button>
+        </div>
+      </div>
+    `;
+    const close = (val) => { backdrop.remove(); resolve(val); };
+    backdrop.querySelector('[data-confirm-no]').addEventListener('click', () => close(false));
+    backdrop.querySelector('[data-confirm-yes]').addEventListener('click', () => close(true));
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(false); });
+    document.body.appendChild(backdrop);
   });
 }
 
@@ -517,7 +539,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
   // --- Wire cancel buttons in judge signups section (preserves all filters) ---
   container.querySelectorAll('[data-cancel-signup]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!window.confirm('Are you sure you want to remove this signup?')) return;
+      if (!(await showConfirmModal('Are you sure you want to remove this signup?'))) return;
       const signupId = btn.getAttribute('data-cancel-signup');
       const sessionId = btn.getAttribute('data-session-id');
       await apiDelete('/sessions/' + encodeURIComponent(sessionId) + '/signups/' + encodeURIComponent(signupId));
