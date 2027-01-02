@@ -121,6 +121,12 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
                 <option value="">— None —</option>
               </select>
             </div>
+            <div>
+              <label for="ud-state">State</label>
+              <select id="ud-state" ${user.isSuperAdmin ? '' : 'disabled'}>
+                <option value="">— Global / None —</option>
+              </select>
+            </div>
           </div>
 
           <h3 style="margin-top:0.9rem;">Judge Checklist</h3>
@@ -175,6 +181,25 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
       }).catch(() => {});
     }
 
+    const stateSel = container.querySelector('#ud-state');
+    if (stateSel) {
+      const statesPromise = user.isSuperAdmin
+        ? apiGet('/states').catch(() => [])
+        : Promise.resolve(user.stateId ? [{ id: user.stateId, name: user.stateName || `State ${user.stateId}` }] : []);
+      statesPromise.then(states => {
+        if (!Array.isArray(states)) return;
+        for (const s of states) {
+          const opt = document.createElement('option');
+          opt.value = String(s.id);
+          opt.textContent = s.name;
+          if (current.stateId != null && Number(current.stateId) === Number(s.id)) {
+            opt.selected = true;
+          }
+          stateSel.appendChild(opt);
+        }
+      }).catch(() => {});
+    }
+
     const readPayload = () => ({
       firstName: container.querySelector('#ud-first-name').value.trim(),
       lastName: container.querySelector('#ud-last-name').value.trim(),
@@ -183,6 +208,7 @@ export async function renderAdminUserDetail(container, { id, user, navigate }) {
       heardFrom: container.querySelector('#ud-heard-from').value.trim(),
       chapter: container.querySelector('#ud-chapter').value.trim(),
       organizationId: container.querySelector('#ud-org').value ? Number(container.querySelector('#ud-org').value) : null,
+      stateId: container.querySelector('#ud-state')?.value ? Number(container.querySelector('#ud-state').value) : null,
       returningJudge: container.querySelector('#ud-returning-judge').checked,
       initialEmailConfirmation: container.querySelector('#ud-initial-email').checked,
       hasLaptop: container.querySelector('#ud-has-laptop').checked,
