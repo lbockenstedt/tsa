@@ -1379,13 +1379,13 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
       const evChecked = allowedEvSet.has(Number(ev.id));
       return `
         <div class="org-ev-group" style="margin-bottom:0.85rem;padding:0.65rem 0.75rem;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;">
-          <label class="org-ev-label" style="display:flex !important;flex-direction:row !important;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;margin-bottom:${evSess.length ? '0.45rem' : '0'};">
+          <label class="org-ev-label" style="display:flex !important;flex-direction:row !important;justify-content:flex-start;align-items:center;text-align:left;gap:0.5rem;font-weight:600;cursor:pointer;margin-bottom:${evSess.length ? '0.45rem' : '0'};">
             <input type="checkbox" data-ev-cb value="${ev.id}" ${evChecked ? 'checked' : ''} style="width:auto;margin:0;flex-shrink:0;">
             <span>${esc(ev.name)}</span>
           </label>
-          ${evSess.length ? `<div class="org-sess-list" style="margin-left:1.5rem;display:flex;flex-direction:column;gap:0.35rem;">${evSess.map(s => {
+          ${evSess.length ? `<div class="org-sess-list" style="margin-left:1.5rem;display:flex;flex-direction:column;align-items:flex-start;gap:0.35rem;">${evSess.map(s => {
             const sChecked = allowedSessSet ? allowedSessSet.has(Number(s.id)) : evChecked;
-            return `<label class="org-sess-label" style="display:flex !important;flex-direction:row !important;align-items:center;gap:0.45rem;font-weight:400;cursor:pointer;margin:0;"><input type="checkbox" data-sess-cb data-parent-ev="${ev.id}" value="${s.id}" ${sChecked ? 'checked' : ''} style="width:auto;margin:0;flex-shrink:0;"><span>${esc(s.name)}</span></label>`;
+            return `<label class="org-sess-label" style="display:flex !important;flex-direction:row !important;justify-content:flex-start;align-items:center;text-align:left;gap:0.45rem;font-weight:400;cursor:pointer;margin:0;"><input type="checkbox" data-sess-cb data-parent-ev="${ev.id}" value="${s.id}" ${sChecked ? 'checked' : ''} style="width:auto;margin:0;flex-shrink:0;"><span>${esc(s.name)}</span></label>`;
           }).join('')}</div>` : ''}
         </div>
       `;
