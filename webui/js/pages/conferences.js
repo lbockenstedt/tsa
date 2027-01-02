@@ -417,58 +417,63 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     <h2>Create Competition / Interview Event</h2>
     <div class="card">
       <form id="event-create-form">
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><span style="color:var(--danger,#c62828);">*</span> Required field</p>
         <div class="form-grid">
           <div>
-            <label for="parent-conference">Parent Conference:</label>
-            <select id="parent-conference" required>${conferenceOptions}</select>
-          </div>
-          <div>
-            <label for="event-name">Event Name:</label>
+            <label for="event-name">Event Name <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="event-name" required>
           </div>
           <div>
-            <label for="event-location">Location:</label>
+            <label for="event-location">Location <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="text" id="event-location" required>
           </div>
           <div>
-            <label for="event-starts">Starts:</label>
+            <label for="event-starts">Starts <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="datetime-local" id="event-starts" required>
           </div>
           <div>
-            <label for="event-ends">Ends:</label>
+            <label for="event-ends">Ends <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="datetime-local" id="event-ends" required>
           </div>
           <div>
-            <label for="event-signups-close">Signups Close:</label>
+            <label for="event-signups-close">Signups Close <span style="color:var(--danger,#c62828);">*</span></label>
             <input type="datetime-local" id="event-signups-close" required>
           </div>
           <div>
-            <label for="event-type">Event Type:</label>
+            <label for="max-team-size">Max Team Size <span style="color:var(--danger,#c62828);">*</span></label>
+            <input type="number" id="max-team-size" min="1" value="4" required>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">
+          <div style="min-width:180px;flex:1;">
+            <label for="parent-conference">Parent Conference <span style="color:var(--danger,#c62828);">*</span></label>
+            <select id="parent-conference" required>${conferenceOptions}</select>
+          </div>
+          <div style="min-width:160px;flex:1;">
+            <label for="event-type">Event Type <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="event-type" required>
               <option value="COMPETITION">Competition</option>
               <option value="INTERVIEW">Interview</option>
               <option value="VIRTUAL">Virtual</option>
             </select>
           </div>
-          <div>
-            <label for="event-category">Conference Category:</label>
+          <div style="min-width:180px;flex:1;">
+            <label for="event-category">Category <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="event-category" required>
-              <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
+              <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
               <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
             </select>
           </div>
-          <div>
-            <label for="participation-mode">Participation Mode:</label>
+          <div style="min-width:160px;flex:1;">
+            <label for="participation-mode">Participation Mode <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="participation-mode" required>
               <option value="BOTH">Individual/Team</option>
               <option value="INDIVIDUAL">Individual</option>
               <option value="TEAM">Team</option>
             </select>
           </div>
-          <div>
-            <label for="max-team-size">Max Team Size:</label>
-            <input type="number" id="max-team-size" min="1" value="4" required>
-          </div>
+        </div>
+        <div class="form-grid" style="margin-top:0.75rem;">
           <div class="span-full">
             <label for="event-description">Short Description:</label>
             <input type="text" id="event-description" maxlength="250" placeholder="Brief summary of this competition/interview">
