@@ -395,11 +395,12 @@ function render() {
         const opts = pendingJudgeOpts || {};
         pendingJudgeOpts = null;
         run(() => renderJudgeSchedule(mainView, { user: currentUser, onAuth: onJudgeAuth, orgToken, ...opts }));
-      } else if (path === 'admin/orgs') {
-        if (parts[2] === 'new') {
+      } else if (path === 'admin/orgs' || path === 'admin/organizations' || path.startsWith('admin/orgs/') || path.startsWith('admin/organizations/')) {
+        const sub = path.replace(/^admin\/(orgs|organizations)\/?/, '');
+        if (sub === 'new') {
           run(() => renderAdminOrganizationEdit(mainView, { user: currentUser, orgId: null, navigate }));
-        } else if (parts[2]) {
-          run(() => renderAdminOrganizationEdit(mainView, { user: currentUser, orgId: Number(parts[2]), navigate }));
+        } else if (sub) {
+          run(() => renderAdminOrganizationEdit(mainView, { user: currentUser, orgId: Number(sub), navigate }));
         } else {
           run(() => renderAdminOrganizations(mainView, { user: currentUser }));
         }
