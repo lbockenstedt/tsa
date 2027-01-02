@@ -573,8 +573,13 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           evSessions.some(s =>
             String(s.name || '').toLowerCase().includes(q) ||
             String(s.location || '').toLowerCase().includes(q) ||
+            String(s.eventType || '').toLowerCase().includes(q) ||
             String(s.description || '').toLowerCase().includes(q) ||
-            String(s.details || '').toLowerCase().includes(q)
+            String(s.details || '').toLowerCase().includes(q) ||
+            (s.timeSlots || []).some(sl =>
+              String(sl.part || '').toLowerCase().includes(q) ||
+              String(sl.room || '').toLowerCase().includes(q)
+            )
           )
         );
         if (q && !conferenceMatches) return false;
