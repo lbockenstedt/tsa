@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiDelete, esc, fmtDate, showConfirmModal } from '../api.js';
+import { apiGet, apiPost, apiDelete, esc, fmtDate, showConfirmModal, formatEventName } from '../api.js';
 import { renderDocItemsHtml } from './admin_email_docs.js';
 
 export async function renderMySignups(container, { user }) {
@@ -621,7 +621,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
           }
           if (!openSlots.length) continue;
           conferenceOpenCount += openSlots.reduce((n, sl) => n + (sl.judgeRemaining ?? 0), 0);
-          eventHtml += `<div class="search-result-card"><h3>${esc(s.name)}${s.level ? ` <span class="badge">${esc(s.level)}</span>` : ''}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
+          eventHtml += `<div class="search-result-card"><h3>${esc(formatEventName(s))}${s.level ? ` <span class="badge">${esc(s.level)}</span>` : ''}${isAdmin && (s.category || 'PUBLIC') === 'RESTRICTED' ? ' <span class="badge restricted">Restricted (Admin Only)</span>' : ''}</h3>` +
             `<p>Conference: ${esc(s.conferenceName)} | State: ${esc(s.stateName)} | Location: ${esc(s.location ?? '')}</p>`;
           if (s.description) {
             eventHtml += `<p class="conference-short-desc">${esc(s.description)}</p>`;

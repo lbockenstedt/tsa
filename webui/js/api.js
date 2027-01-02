@@ -70,6 +70,15 @@ const _escMap = {
  * Escape a value for safe insertion into innerHTML.
  * Handles &, <, >, ", ' → HTML entities.
  */
+export function formatEventName(ev) {
+  const name = String(ev?.name || '').trim();
+  if (!name) return '';
+  if (String(ev?.level || '').toUpperCase() === 'MS' && !/\(ms\)\s*$/i.test(name)) {
+    return `${name} (MS)`;
+  }
+  return name;
+}
+
 export function esc(val) {
   if (val == null) return '';
   return String(val).replace(/[&<>"']/g, (ch) => _escMap[ch]);

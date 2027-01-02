@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal, formatEventName } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { renderDocItemsHtml, renderAddDocFormHtml, wireAddDocForm } from './admin_email_docs.js';
 
@@ -30,7 +30,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
         headerCard.innerHTML = `
             <div class="card-header-row">
                 <div>
-                    <h2>${esc(event.name)}</h2>
+                    <h2>${esc(formatEventName(event))}</h2>
                     <span class="badge">${esc(levelLabel(event.conferenceLevel || event.level || event.eventType))}</span>
                 </div>
                 ${user.role === 'ADMIN' ? `<div class="actions-right"><button type="button" class="btn btn-small secondary" data-toggle-edit-event="true">Edit Event</button></div>` : ''}
