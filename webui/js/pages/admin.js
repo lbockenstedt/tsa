@@ -1355,9 +1355,13 @@ export async function renderAdminOrganizations(container, { user }) {
 }
 
 export async function renderAdminOrganizationEdit(container, { user, orgId = null, navigate }) {
+  if (!user || user.role !== 'ADMIN') {
+    container.innerHTML = '<p>Access denied.</p>';
+    return;
+  }
   const [orgs, states, events, sessions] = await Promise.all([
     apiGet('/organizations'),
-    apiGet('/states'),
+    user.isSuperAdmin ? apiGet('/states') : Promise.resolve([{ id: user.stateId, name: user.stateName, code: '' }]),
     apiGet('/events'),
     apiGet('/sessions'),
   ]);
