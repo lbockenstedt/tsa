@@ -66,6 +66,13 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     </select>
                   </div>
                   <div>
+                    <label for="inline-event-level">Level:</label>
+                    <select id="inline-event-level">
+                      <option value="HS" ${(event.level || 'HS') === 'HS' ? 'selected' : ''}>High School (HS)</option>
+                      <option value="MS" ${event.level === 'MS' ? 'selected' : ''}>Middle School (MS)</option>
+                    </select>
+                  </div>
+                  <div>
                     <label for="inline-event-mode">Participation Mode:</label>
                     <select id="inline-event-mode">
                       <option value="INDIVIDUAL" ${event.participationMode === 'INDIVIDUAL' ? 'selected' : ''}>Individual</option>
@@ -115,6 +122,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             name: event.name || '',
             location: event.location || '',
             eventType: event.eventType || 'COMPETITION',
+            level: event.level || 'HS',
             participationMode: event.participationMode || 'BOTH',
             maxTeamSize: Number(event.maxTeamSize || 4),
             status: event.status || 'OPEN',
@@ -129,6 +137,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
               name: headerCard.querySelector('#inline-event-name').value.trim(),
               location: headerCard.querySelector('#inline-event-location').value.trim(),
               eventType: headerCard.querySelector('#inline-event-type').value,
+              level: headerCard.querySelector('#inline-event-level').value,
               participationMode: headerCard.querySelector('#inline-event-mode').value,
               maxTeamSize: Number(headerCard.querySelector('#inline-event-max-team').value) || 4,
               status: headerCard.querySelector('#inline-event-status').value,
