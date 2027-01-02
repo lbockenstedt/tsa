@@ -322,38 +322,39 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
     <h2>Create Conference / Conference</h2>
     <div class="card">
       <form id="conference-create-form">
+        <p class="subtle" style="margin-top:0;margin-bottom:0.75rem;"><b style="color:var(--danger,#c62828);">*</b> is required</p>
         <div class="form-grid">
           <div>
-            <label for="conference-name">Conference Name:</label>
+            <label for="conference-name" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Conference Name <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="conference-name" required>
           </div>
           <div>
-            <label for="conference-location">Location:</label>
+            <label for="conference-location" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Location <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="text" id="conference-location" required>
           </div>
           <div>
-            <label for="conference-starts">Starts:</label>
+            <label for="conference-starts" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Starts <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="datetime-local" id="conference-starts" required>
           </div>
           <div>
-            <label for="conference-ends">Ends:</label>
+            <label for="conference-ends" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Ends <b style="color:var(--danger,#c62828);">*</b></label>
             <input type="datetime-local" id="conference-ends" required>
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.75rem;margin-top:0.75rem;">
           <div style="min-width:0;">
-            <label for="state-id" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">State:</label>
+            <label for="state-id" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">State <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'} style="width:100%;max-width:100%;box-sizing:border-box;">${stateOptions}</select>
           </div>
           <div style="min-width:0;">
-            <label for="conference-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level:</label>
+            <label for="conference-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="conference-level" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="HS">High School (HS)</option>
               <option value="MS">Middle School (MS)</option>
             </select>
           </div>
           <div style="min-width:0;">
-            <label for="conference-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Conference Category:</label>
+            <label for="conference-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Conference Category <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="conference-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
               <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
