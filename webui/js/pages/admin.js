@@ -115,12 +115,14 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
           <div>
             <label for="user-password">Password:</label>
             <input type="password" id="user-password" name="password" minlength="8" disabled>
-            <label style="display:flex;align-items:center;gap:0.4rem;margin-top:0.35rem;font-weight:500;font-size:0.85rem;">
-              <input type="checkbox" id="admin-gen-pw" name="generatePassword" checked>
-              Auto-generate temporary password &amp; email to user
-            </label>
           </div>
           <div>
+            <label for="user-chapter">Chapter (optional):</label>
+            <input type="text" id="user-chapter" name="chapter">
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">
+          <div style="min-width:180px;">
             <label for="user-role" style="display:inline-block;white-space:nowrap;">Role <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="user-role" name="role" required>
               ${user.isSuperAdmin ? `
@@ -131,7 +133,7 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
               <option value="CHECKIN">CHECKIN</option>
             </select>
           </div>
-          <div>
+          <div style="min-width:180px;">
             <label for="user-state" style="display:inline-block;white-space:nowrap;">State <span style="color:var(--danger,#c62828);">*</span></label>
             <select id="user-state" name="state" required>
               ${user.isSuperAdmin ? `
@@ -142,10 +144,10 @@ export async function renderAdminUsers(container, { user, notice = '' }) {
               `).join('')}
             </select>
           </div>
-          <div>
-            <label for="user-chapter">Chapter (optional):</label>
-            <input type="text" id="user-chapter" name="chapter">
-          </div>
+          <label style="display:flex;align-items:center;gap:0.45rem;font-weight:500;font-size:0.85rem;margin:0;padding-bottom:0.45rem;white-space:nowrap;">
+            <input type="checkbox" id="admin-gen-pw" name="generatePassword" checked style="width:auto;margin:0;">
+            Auto-generate temporary password &amp; email to user
+          </label>
         </div>
         <div class="actions-right" style="margin-top:0.75rem;">
           <button type="submit">Create User</button>
