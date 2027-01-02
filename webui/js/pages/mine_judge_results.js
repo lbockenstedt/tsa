@@ -80,9 +80,9 @@ function showConfirmModal(message) {
   return new Promise(resolve => {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
-    backdrop.style.cssText = 'position:fixed !important;inset:0 !important;z-index:2000 !important;background:rgba(15,23,42,0.55) !important;display:flex !important;align-items:center !important;justify-content:center !important;padding:1rem !important;';
+    backdrop.style.cssText = 'position:fixed !important;inset:0 !important;z-index:2000 !important;background:transparent !important;display:flex !important;align-items:center !important;justify-content:center !important;padding:1rem !important;';
     backdrop.innerHTML = `
-      <div class="modal-card" style="max-width:420px;">
+      <div class="modal-card" style="max-width:420px;box-shadow:0 10px 30px rgba(0,0,0,0.22);border:1px solid #cbd5e1;">
         <h3 style="margin-top:0;">Confirm Removal</h3>
         <p>${esc(message)}</p>
         <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
