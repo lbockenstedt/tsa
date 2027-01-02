@@ -324,26 +324,8 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
       <form id="conference-create-form">
         <div class="form-grid">
           <div>
-            <label for="state-id">State:</label>
-            <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'}>${stateOptions}</select>
-          </div>
-          <div>
             <label for="conference-name">Conference Name:</label>
             <input type="text" id="conference-name" required>
-          </div>
-          <div>
-            <label for="conference-level">Level:</label>
-            <select id="conference-level" required>
-              <option value="HS">High School (HS)</option>
-              <option value="MS">Middle School (MS)</option>
-            </select>
-          </div>
-          <div>
-            <label for="conference-category">Conference Category:</label>
-            <select id="conference-category" required>
-              <option value="PUBLIC">Public — Anyone can browse &amp; sign up</option>
-              <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
-            </select>
           </div>
           <div>
             <label for="conference-location">Location:</label>
@@ -357,6 +339,28 @@ export async function renderAdminEventCreate(container, { user, navigate }) {
             <label for="conference-ends">Ends:</label>
             <input type="datetime-local" id="conference-ends" required>
           </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.75rem;margin-top:0.75rem;">
+          <div style="min-width:0;">
+            <label for="state-id" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">State:</label>
+            <select id="state-id" ${user.isSuperAdmin ? '' : 'disabled'} style="width:100%;max-width:100%;box-sizing:border-box;">${stateOptions}</select>
+          </div>
+          <div style="min-width:0;">
+            <label for="conference-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level:</label>
+            <select id="conference-level" required style="width:100%;max-width:100%;box-sizing:border-box;">
+              <option value="HS">High School (HS)</option>
+              <option value="MS">Middle School (MS)</option>
+            </select>
+          </div>
+          <div style="min-width:0;">
+            <label for="conference-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Conference Category:</label>
+            <select id="conference-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
+              <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
+              <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-top:0.75rem;">
           <div class="span-full">
             <label for="conference-description">Short Description:</label>
             <input type="text" id="conference-description" maxlength="250" placeholder="Brief summary shown on conference cards">
