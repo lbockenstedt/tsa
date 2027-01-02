@@ -3,7 +3,7 @@ import { renderLogin, renderRegister } from './pages/auth.js';
 import { renderEvents, renderAdminEventCreate, renderAdminSessionCreate } from './pages/events.js';
 import { renderSessionDetail } from './pages/session_detail.js';
 import { renderMySignups, renderJudgeSchedule } from './pages/mine_judge_results.js';
-import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations, renderAdminOrganizationEdit } from './pages/admin.js';
+import { renderAdminStates, renderAdminUsers, renderAdminSystem, renderAdminOrganizations, renderAdminOrganizationEdit } from './pages/admin.js?v=20270101';
 import { renderAdminUserDetail } from './pages/admin_user_detail.js';
 import { renderAdminEmailTemplates, renderAdminDocuments } from './pages/admin_email_docs.js';
 import { renderAdminChat } from './pages/admin_chat.js';
