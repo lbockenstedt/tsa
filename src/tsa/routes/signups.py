@@ -153,7 +153,15 @@ def _create_judge_signup_in_tx(
     if not slot:
         raise HTTPException(status_code=400, detail="Invalid time slot")
 
-    # Prevent time-overlapping judge signups across all events
+    # Prevent time-overlapping judge signups unless both slots are VIRTUAL
+    def _is_virtual_slot(ev_obj: dict, sl_obj: dict) -> bool:
+        return (
+            str(sl_obj.get("part") or "").upper() == "VIRTUAL"
+            or str(ev_obj.get("eventType") or "").upper() == "VIRTUAL"
+            or str(sl_obj.get("room") or "").strip().lower().startswith("virtual")
+        )
+
+    new_is_virtual = _is_virtual_slot(event, slot)
     new_start = datetime.fromisoformat(slot["startsAt"].replace("Z", "+00:00"))
     new_end = datetime.fromisoformat(slot["endsAt"].replace("Z", "+00:00"))
     for other_sess in store.list_events():
@@ -165,6 +173,8 @@ def _create_judge_signup_in_tx(
                 continue
             other_slot = other_slots.get(s.get("timeSlotId"))
             if not other_slot:
+                continue
+            if new_is_virtual and _is_virtual_slot(other_sess, other_slot):
                 continue
             ex_start = datetime.fromisoformat(other_slot["startsAt"].replace("Z", "+00:00"))
             ex_end = datetime.fromisoformat(other_slot["endsAt"].replace("Z", "+00:00"))
