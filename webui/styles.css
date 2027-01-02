@@ -1123,7 +1123,7 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   gap: 0.4rem;
   font-size: 0.86rem;
 }
-.event-card {
+.conference-card {
   background: var(--panel);
   border: 1px solid var(--border);
   border-left: 4px solid var(--tsa-blue);
@@ -1132,11 +1132,11 @@ main.container { flex: 1 0 auto; width: 100%; box-sizing: border-box; }
   margin-bottom: 0.9rem;
   box-shadow: var(--shadow);
 }
-.event-card ul {
+.conference-card ul {
   margin: 0.6rem 0 0;
   padding-left: 1.25rem;
 }
-.event-card li {
+.conference-card li {
   margin-bottom: 0.4rem;
 }
 .judge-slot {
