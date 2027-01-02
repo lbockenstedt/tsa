@@ -598,6 +598,7 @@ export async function renderJudgeSchedule(container, { user = null, onAuth = nul
         let conferenceOpenCount = 0;
         let eventHtml = '';
         for (const s of evSessions) {
+          if (divisionFilter && String(s.level || '').toUpperCase() !== divisionFilter) continue;
           let openSlots = (!isAdmin || onlyOpen)
             ? (s.timeSlots || []).filter(sl => (sl.judgeRemaining ?? 0) > 0)
             : (s.timeSlots || []);
