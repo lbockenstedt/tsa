@@ -444,29 +444,29 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
             <input type="number" id="max-team-size" min="1" value="4" required>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.75rem;margin-top:0.75rem;">
-          <div style="min-width:180px;flex:1;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.75rem;margin-top:0.75rem;">
+          <div style="min-width:0;">
             <label for="parent-conference" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Parent Conference <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="parent-conference" required>${conferenceOptions}</select>
+            <select id="parent-conference" required style="width:100%;max-width:100%;box-sizing:border-box;">${conferenceOptions}</select>
           </div>
-          <div style="min-width:160px;flex:1;">
+          <div style="min-width:0;">
             <label for="event-type" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Event Type <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="event-type" required>
+            <select id="event-type" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="COMPETITION">Competition</option>
               <option value="INTERVIEW">Interview</option>
               <option value="VIRTUAL">Virtual</option>
             </select>
           </div>
-          <div style="min-width:180px;flex:1;">
+          <div style="min-width:0;">
             <label for="event-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Category <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="event-category" required>
+            <select id="event-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
               <option value="RESTRICTED">Restricted — Admin only (hidden from public &amp; judges)</option>
             </select>
           </div>
-          <div style="min-width:160px;flex:1;">
+          <div style="min-width:0;">
             <label for="participation-mode" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Participation Mode <b style="color:var(--danger,#c62828);">*</b></label>
-            <select id="participation-mode" required>
+            <select id="participation-mode" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="BOTH">Individual/Team</option>
               <option value="INDIVIDUAL">Individual</option>
               <option value="TEAM">Team</option>
