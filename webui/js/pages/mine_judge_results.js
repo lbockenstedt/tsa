@@ -76,29 +76,6 @@ export async function renderMySignups(container, { user }) {
   });
 }
 
-function showConfirmModal(message) {
-  return new Promise(resolve => {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.style.cssText = 'position:fixed !important;inset:0 !important;z-index:2000 !important;background:transparent !important;display:flex !important;align-items:center !important;justify-content:center !important;padding:1rem !important;';
-    backdrop.innerHTML = `
-      <div class="modal-card" style="max-width:420px;background:#f5f3ec;padding:1.25rem 1.5rem;box-shadow:0 10px 30px rgba(0,0,0,0.22);border:2px solid #004f9e;">
-        <h3 style="margin-top:0;">Confirm Removal</h3>
-        <p>${esc(message)}</p>
-        <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
-          <button type="button" class="secondary" data-confirm-no>Cancel</button>
-          <button type="button" class="btn-danger" data-confirm-yes>Remove Signup</button>
-        </div>
-      </div>
-    `;
-    const close = (val) => { backdrop.remove(); resolve(val); };
-    backdrop.querySelector('[data-confirm-no]').addEventListener('click', () => close(false));
-    backdrop.querySelector('[data-confirm-yes]').addEventListener('click', () => close(true));
-    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(false); });
-    document.body.appendChild(backdrop);
-  });
-}
-
 function getHoldToken() {
   const KEY = 'tsa_judge_hold_token';
   try {
