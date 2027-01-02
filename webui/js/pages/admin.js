@@ -1413,7 +1413,7 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
         </div>
         <div class="form-group">
           <label>Allowed Events &amp; Sessions</label>
-          <div id="org-edit-checklist">${renderChecklist(currentStateId)}</div>
+          <div id="org-edit-checklist" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0.85rem;align-items:start;">${renderChecklist(currentStateId)}</div>
         </div>
         <div id="org-edit-msg" class="error" style="display:none;"></div>
         <div class="actions-right" style="gap:0.5rem;">
