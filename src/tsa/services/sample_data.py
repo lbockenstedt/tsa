@@ -152,12 +152,28 @@ def load_sample_data(store: JsonStore) -> Dict[str, Any]:
                 hour = 8 + (i % 8)
                 st = f"2099-04-{day:02d}T{hour:02d}:30:00Z"
                 en = f"2099-04-{day:02d}T{hour + 1:02d}:30:00Z"
+                tsa_names = [
+                    "Animatronics", "Architectural Design", "Audio Podcasting", "Biotechnology Design",
+                    "Board Game Design", "CAD Architecture", "CAD Engineering", "Chapter Team",
+                    "Children's Stories", "Coding", "Cybersecurity", "Data Science and Analytics",
+                    "Debating Technological Issues", "Digital Video Production", "Dragster Design",
+                    "Drone Challenge", "Engineering Design", "Essays on Technology",
+                    "Extemporaneous Speech", "Fashion Design and Technology", "Flight Endurance",
+                    "Forensic Science", "Future Technology Teacher", "Geospatial Technology",
+                    "Manufacturing Prototype", "Microcontroller Design", "Music Production",
+                    "On Demand Video", "Photographic Technology", "Prepared Presentation",
+                    "Promotional Design", "Robotics", "Software Development",
+                    "Structural Design and Engineering", "System Control Technology",
+                    "Technology Bowl", "Technology Problem Solving", "Transportation Modeling",
+                    "Video Game Design", "Webmaster",
+                ]
+                real_name = tsa_names[(i - 1) % len(tsa_names)]
                 store.save_event({
                     "id": sess_id,
                     "conferenceId": ev["id"],
                     "stateId": ev["stateId"],
-                    "name": f"{ev.get('name', 'Conference')} — {mode} #{i:02d}",
-                    "description": f"Competitive judging and rubric evaluation for {ev.get('name', 'Conference')}.",
+                    "name": real_name,
+                    "description": f"Competitive judging and rubric evaluation for {real_name}.",
                     "location": "Virtual" if is_virt else f"Room {100 + (i % 20)}",
                     "startsAt": st,
                     "endsAt": en,
