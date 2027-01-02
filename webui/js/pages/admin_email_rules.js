@@ -60,7 +60,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
     const smtpConfigured = Boolean(rulesRes.smtpConfigured);
     const deliveries = deliveriesRes.deliveries || [];
     const editingRule = editingRuleId ? rules.find(r => r.id === editingRuleId) || null : null;
-    const isEditingBuiltinJudgeRule = Boolean(editingRule && String(editingRule.systemKey || '').startsWith('judge_signup_'));
+    const isEditingBuiltinJudgeRule = false;
 
     const defaultStateId = user.isSuperAdmin
       ? (editingRule?.stateId ?? states[0]?.id ?? '')
@@ -91,7 +91,7 @@ export async function mountEmailRulesSection(hostEl, { user, states = [] }) {
               const isReadOnly = Boolean(r.readOnly);
               const badgeHtml = r.inherited
                 ? ' <span class="badge warn">Inherited from Global</span>'
-                : (isBuiltin ? ' <span class="badge">Built-in</span>' : '');
+                : '';
               const actionsHtml = isReadOnly
                 ? `
                   <button type="button" class="btn-small" data-customize-judge-rule>Customize for State</button>
