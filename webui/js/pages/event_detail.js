@@ -33,7 +33,7 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
                     <h2>${esc(event.name)}</h2>
                     <span class="badge">${esc(levelLabel(event.conferenceLevel || event.level || event.eventType))}</span>
                 </div>
-                ${user.role === 'ADMIN' ? `<div class="actions-right"><button type="button" class="btn btn-small secondary" data-toggle-edit-event="true">Edit Description &amp; Details</button></div>` : ''}
+                ${user.role === 'ADMIN' ? `<div class="actions-right"><button type="button" class="btn btn-small secondary" data-toggle-edit-event="true">Edit Event</button></div>` : ''}
             </div>
             <div class="kv-grid">
                 ${(event.conferenceName || event.conference) ? `<div class="kv-item"><strong>Conference:</strong> ${esc(event.conferenceName || event.conference?.name || event.conference)}</div>` : ''}
@@ -48,6 +48,51 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
             ${event.details ? `<div class="conference-details"><strong>Details:</strong><div class="conference-details-body">${esc(event.details)}</div></div>` : ''}
             ${user.role === 'ADMIN' ? `
               <div class="inline-edit-form" data-inline-edit-event="true" style="display:none;">
+                <div class="form-grid">
+                  <div>
+                    <label for="inline-event-name">Event Name:</label>
+                    <input type="text" id="inline-event-name" value="${esc(event.name || '')}" required>
+                  </div>
+                  <div>
+                    <label for="inline-event-location">Location:</label>
+                    <input type="text" id="inline-event-location" value="${esc(event.location || '')}">
+                  </div>
+                  <div>
+                    <label for="inline-event-type">Event Type:</label>
+                    <select id="inline-event-type">
+                      <option value="COMPETITION" ${event.eventType === 'COMPETITION' ? 'selected' : ''}>Competition</option>
+                      <option value="INTERVIEW" ${event.eventType === 'INTERVIEW' ? 'selected' : ''}>Interview</option>
+                      <option value="VIRTUAL" ${event.eventType === 'VIRTUAL' ? 'selected' : ''}>Virtual</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="inline-event-mode">Participation Mode:</label>
+                    <select id="inline-event-mode">
+                      <option value="INDIVIDUAL" ${event.participationMode === 'INDIVIDUAL' ? 'selected' : ''}>Individual</option>
+                      <option value="TEAM" ${event.participationMode === 'TEAM' ? 'selected' : ''}>Team</option>
+                      <option value="BOTH" ${!event.participationMode || event.participationMode === 'BOTH' ? 'selected' : ''}>Both</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="inline-event-max-team">Max Team Size:</label>
+                    <input type="number" id="inline-event-max-team" min="1" max="20" value="${Number(event.maxTeamSize || 4)}">
+                  </div>
+                  <div>
+                    <label for="inline-event-status">Status:</label>
+                    <select id="inline-event-status">
+                      <option value="OPEN" ${event.status === 'OPEN' ? 'selected' : ''}>OPEN</option>
+                      <option value="CLOSED" ${event.status === 'CLOSED' ? 'selected' : ''}>CLOSED</option>
+                      <option value="ASSIGNED" ${event.status === 'ASSIGNED' ? 'selected' : ''}>ASSIGNED</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="inline-event-category">Category:</label>
+                    <select id="inline-event-category">
+                      <option value="PUBLIC" ${(event.category || 'PUBLIC') === 'PUBLIC' ? 'selected' : ''}>PUBLIC</option>
+                      <option value="RESTRICTED" ${event.category === 'RESTRICTED' ? 'selected' : ''}>RESTRICTED</option>
+                    </select>
+                  </div>
+                </div>
                 <label for="inline-event-desc">Short Description:</label>
                 <input type="text" id="inline-event-desc" maxlength="250" value="${esc(event.description || '')}">
                 <label for="inline-event-details">Details:</label>
@@ -66,13 +111,31 @@ export async function renderSessionDetail(container, { id, user, navigate }) {
           const toggleBtn = headerCard.querySelector('[data-toggle-edit-event]');
           const editForm = headerCard.querySelector('[data-inline-edit-event]');
           let cleanupSessionAutosave = null;
-          const prevSessionSnap = { description: event.description || '', details: event.details || '' };
+          const prevSessionSnap = {
+            name: event.name || '',
+            location: event.location || '',
+            eventType: event.eventType || 'COMPETITION',
+            participationMode: event.participationMode || 'BOTH',
+            maxTeamSize: Number(event.maxTeamSize || 4),
+            status: event.status || 'OPEN',
+            category: event.category || 'PUBLIC',
+            description: event.description || '',
+            details: event.details || '',
+          };
 
           async function saveSessionInline({ fromAutosave = false } = {}) {
-            const descInput = headerCard.querySelector('#inline-event-desc');
-            const detailsInput = headerCard.querySelector('#inline-event-details');
             const msgDiv = headerCard.querySelector('#event-msg');
-            const nextPayload = { description: descInput.value.trim(), details: detailsInput.value.trim() };
+            const nextPayload = {
+              name: headerCard.querySelector('#inline-event-name').value.trim(),
+              location: headerCard.querySelector('#inline-event-location').value.trim(),
+              eventType: headerCard.querySelector('#inline-event-type').value,
+              participationMode: headerCard.querySelector('#inline-event-mode').value,
+              maxTeamSize: Number(headerCard.querySelector('#inline-event-max-team').value) || 4,
+              status: headerCard.querySelector('#inline-event-status').value,
+              category: headerCard.querySelector('#inline-event-category').value,
+              description: headerCard.querySelector('#inline-event-desc').value.trim(),
+              details: headerCard.querySelector('#inline-event-details').value.trim(),
+            };
 
             try {
               if (cleanupSessionAutosave) { cleanupSessionAutosave(); cleanupSessionAutosave = null; }
