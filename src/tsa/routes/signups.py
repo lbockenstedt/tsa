@@ -514,18 +514,31 @@ async def delete_signup(
                 from ..services.notifications import send_mail
                 event = store.get_event(session["eventId"]) if session.get("eventId") else None
                 base_url = str(request.base_url).rstrip("/")
-                subj, body_text = resolve_system_email_template(
-                    store,
-                    "userUnregistered",
-                    {
-                        "name": target_user.get("name") or target_user["email"],
-                        "email": target_user["email"],
-                        "event_name": (event or {}).get("name") or "",
-                        "session_name": session.get("name") or "",
-                        "base_url": base_url,
-                    },
-                )
-                send_mail(to=target_user["email"], subject=subj, text=body_text, store=store)
+                ctx = {
+                    "name": target_user.get("name") or target_user["email"],
+                    "email": target_user["email"],
+                    "event_name": (event or {}).get("name") or "",
+                    "session_name": session.get("name") or "",
+                    "base_url": base_url,
+                }
+                rule = next((r for r in store.list_email_rules() if r.get("triggerType") == "ON_UNREGISTER"), None)
+                if rule is None or rule.get("enabled", True):
+                    if rule:
+                        subj = str(rule.get("subject") or "")
+                        body_text = str(rule.get("body") or "")
+                        for k, v in ctx.items():
+                            subj = subj.replace("{{" + k + "}}", str(v or ""))
+                            body_text = body_text.replace("{{" + k + "}}", str(v or ""))
+                    else:
+                        subj, body_text = resolve_system_email_template(store, "userUnregistered", ctx)
+                    extra = [
+                        e.strip()
+                        for field in (rule.get("cc", "") if rule else "", rule.get("customEmails", "") if rule else "")
+                        for e in str(field).split(",")
+                        if e.strip()
+                    ]
+                    for rcpt in [target_user["email"], *extra]:
+                        send_mail(to=rcpt, subject=subj, text=body_text, store=store)
         except Exception:
             pass
 
