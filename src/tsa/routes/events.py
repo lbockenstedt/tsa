@@ -35,6 +35,7 @@ class EventCreateIn(BaseModel):
     endsAt: Optional[str] = None
     signupClosesAt: Optional[str] = None
     eventType: Literal["COMPETITION", "INTERVIEW", "VIRTUAL"] = "COMPETITION"
+    level: Literal["HS", "MS"] = "HS"
     participationMode: Literal["INDIVIDUAL", "TEAM", "BOTH"] = "BOTH"
     maxTeamSize: int = Field(default=4, ge=1, le=20)
     category: Literal["PUBLIC", "RESTRICTED"] = "PUBLIC"
@@ -50,6 +51,7 @@ class EventUpdateIn(BaseModel):
     endsAt: Optional[str] = None
     signupClosesAt: Optional[str] = None
     eventType: Optional[Literal["COMPETITION", "INTERVIEW", "VIRTUAL"]] = None
+    level: Optional[Literal["HS", "MS"]] = None
     participationMode: Optional[Literal["INDIVIDUAL", "TEAM", "BOTH"]] = None
     maxTeamSize: Optional[int] = Field(default=None, ge=1, le=20)
     status: Optional[Literal["OPEN", "CLOSED", "ASSIGNED"]] = None

@@ -455,6 +455,13 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
             <select id="parent-conference" required style="width:100%;max-width:100%;box-sizing:border-box;">${conferenceOptions}</select>
           </div>
           <div style="min-width:0;">
+            <label for="event-level" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Level <b style="color:var(--danger,#c62828);">*</b></label>
+            <select id="event-level" required style="width:100%;max-width:100%;box-sizing:border-box;">
+              <option value="HS">High School (HS)</option>
+              <option value="MS">Middle School (MS)</option>
+            </select>
+          </div>
+          <div style="min-width:0;">
             <label for="event-category" style="display:block;margin-bottom:0.25rem;white-space:nowrap;">Category <b style="color:var(--danger,#c62828);">*</b></label>
             <select id="event-category" required style="width:100%;max-width:100%;box-sizing:border-box;">
               <option value="PUBLIC">Public — Anyone can browse &amp; signup</option>
@@ -518,6 +525,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
 
   function addTimeSlot({ room = 'Room 101', startsAt = '', endsAt = '', capacity = 10, judgeCapacity = 2 } = {}) {
     const eventType = 'COMPETITION';
+    const level = document.getElementById('event-level')?.value || 'HS';
     const isInterview = eventType === 'INTERVIEW';
     const list = document.getElementById('time-slots-list');
     const li = document.createElement('li');
@@ -548,6 +556,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
     const endsAt = toIsoLocal(document.getElementById('event-ends').value);
     const signupClosesAt = toIsoLocal(document.getElementById('event-signups-close').value);
     const eventType = 'COMPETITION';
+    const level = document.getElementById('event-level')?.value || 'HS';
     const participationMode = document.getElementById('participation-mode').value;
     const maxTeamSize = parseInt(document.getElementById('max-team-size').value, 10) || 4;
 
@@ -575,6 +584,7 @@ export async function renderAdminSessionCreate(container, { user, navigate }) {
       endsAt,
       signupClosesAt,
       eventType,
+      level,
       category: document.getElementById('event-category').value,
       participationMode,
       maxTeamSize,
