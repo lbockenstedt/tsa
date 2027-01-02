@@ -63,8 +63,6 @@ def _validate_public_session_ids(
         sess = store.get_session(sid)
         if not sess:
             raise HTTPException(status_code=400, detail=f"Individual event {sid} not found")
-        if sess.get("stateId") != state_id:
-            raise HTTPException(status_code=400, detail=f"Individual event {sid} does not belong to state {state_id}")
         if sess.get("eventId") not in allowed_event_set:
             raise HTTPException(status_code=400, detail="All selected events must belong to the organization's selected conferences")
         if (sess.get("category") or "PUBLIC") != "PUBLIC":
