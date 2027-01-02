@@ -1436,6 +1436,12 @@ export async function renderAdminOrganizationEdit(container, { user, orgId = nul
       checklistEl.querySelectorAll(`[data-sess-cb][data-parent-ev="${evCb.value}"]`).forEach(scb => {
         scb.checked = evCb.checked;
       });
+      return;
+    }
+    const sessCb = e.target.closest('[data-sess-cb]');
+    if (sessCb && sessCb.checked) {
+      const parentEvCb = checklistEl.querySelector(`[data-ev-cb][value="${sessCb.getAttribute('data-parent-ev')}"]`);
+      if (parentEvCb) parentEvCb.checked = true;
     }
   });
 
