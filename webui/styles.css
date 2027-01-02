@@ -1441,6 +1441,26 @@ button, .btn {
   }
 }
 
+.tsa-confirm-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2000 !important;
+  background: transparent !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 1rem !important;
+}
+.tsa-confirm-card {
+  max-width: 420px;
+  width: 100%;
+  background: #f5f3ec;
+  padding: 1.25rem 1.5rem;
+  border-radius: 10px;
+  border: 2px solid #004f9e;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+
 
 
 @media (max-width: 900px) and (orientation: portrait) {

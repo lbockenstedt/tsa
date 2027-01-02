@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal } from '../api.js';
+import { apiGet, apiPost, apiPatch, apiDelete, esc, fmtDate, levelLabel, toIsoLocal, showConfirmModal } from '../api.js';
 import { attachClickOutsideAutosave, showUndoToast } from '../autosave_undo.js';
 import { mountSampleBanner } from '../sample_panel.js';
 
@@ -143,7 +143,7 @@ export async function renderEvents(container, { user, navigate }) {
     container.querySelectorAll('[data-delete-event]').forEach(button => {
       button.addEventListener('click', async () => {
         const eventId = button.getAttribute('data-delete-event');
-        if (confirm('Are you sure you want to delete this event?')) {
+        if (await showConfirmModal('Are you sure you want to delete this event?', { title: 'Delete Event', confirmText: 'Delete' })) {
           clearAllInlineCleanups();
           await apiDelete(`/events/${eventId}`);
           renderEvents(container, { user, navigate });

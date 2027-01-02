@@ -114,3 +114,25 @@ export function toIsoLocal(val) {
   if (isNaN(d.getTime())) return '';
   return d.toISOString();
 }
+
+export function showConfirmModal(message, { title = 'Confirm', confirmText = 'Confirm', danger = true } = {}) {
+  return new Promise(resolve => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'tsa-confirm-backdrop';
+    backdrop.innerHTML = `
+      <div class="tsa-confirm-card">
+        <h3 style="margin-top:0;">${esc(title)}</h3>
+        <p>${esc(message)}</p>
+        <div class="actions-right" style="gap:0.5rem;margin-top:1rem;">
+          <button type="button" class="secondary" data-confirm-no>Cancel</button>
+          <button type="button" class="${danger ? 'btn-danger' : 'btn-primary'}" data-confirm-yes>${esc(confirmText)}</button>
+        </div>
+      </div>
+    `;
+    const close = (val) => { backdrop.remove(); resolve(val); };
+    backdrop.querySelector('[data-confirm-no]').addEventListener('click', () => close(false));
+    backdrop.querySelector('[data-confirm-yes]').addEventListener('click', () => close(true));
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(false); });
+    document.body.appendChild(backdrop);
+  });
+}

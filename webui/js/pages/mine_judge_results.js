@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiDelete, esc, fmtDate } from '../api.js';
+import { apiGet, apiPost, apiDelete, esc, fmtDate, showConfirmModal } from '../api.js';
 import { renderDocItemsHtml } from './admin_email_docs.js';
 
 export async function renderMySignups(container, { user }) {
