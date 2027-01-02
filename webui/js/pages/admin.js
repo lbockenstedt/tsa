@@ -1315,22 +1315,6 @@ export async function renderAdminOrganizations(container, { user }) {
     orgCleanups.push(cleanup);
   });
 
-  document.getElementById('create-org-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const msg = document.getElementById('org-form-msg');
-    const stateId = Number(document.getElementById('org-state').value);
-    const name = document.getElementById('org-name').value;
-    const allowedEventIds = Array.from(document.querySelectorAll('#org-event-checklist [data-conf-cb]:checked')).map(cb => Number(cb.value));
-    const allowedSessionIds = Array.from(document.querySelectorAll('#org-event-checklist [data-sess-cb]:checked')).map(cb => Number(cb.value));
-    try {
-      orgCleanups.forEach(fn => fn());
-      await apiPost('/organizations', { stateId, name, allowedEventIds, allowedSessionIds });
-      renderAdminOrganizations(container, { user });
-    } catch (error) {
-      msg.textContent = `Failed to create organization: ${error.message}`;
-    }
-  });
-
   document.querySelectorAll('[data-copy-org]').forEach(button => {
     button.addEventListener('click', async () => {
       const orgId = button.getAttribute('data-copy-org');
