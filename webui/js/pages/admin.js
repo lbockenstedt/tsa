@@ -1164,22 +1164,9 @@ export async function renderAdminOrganizations(container, { user }) {
   const initialStateId = user.isSuperAdmin ? (states[0]?.id ?? '') : (user.stateId ?? '');
 
   container.innerHTML = `
-    <h2>Organizations &amp; Filtered Event Links</h2>
-    <div class="card">
-      <form id="create-org-form">
-        <div class="form-grid">
-          ${user.isSuperAdmin ? `<div>${stateField}</div>` : stateField}
-          <div>
-            <label for="org-name">Organization Name:</label>
-            <input type="text" id="org-name" placeholder="Organization name (e.g. Acme Engineering)" required>
-          </div>
-        </div>
-        <div id="org-event-checklist" class="org-event-checklist">${checklistHtml(initialStateId, [], [], 'create')}</div>
-        <div class="actions-right">
-          <button type="submit">Create Organization &amp; Generate URL</button>
-        </div>
-        <div id="org-form-msg"></div>
-      </form>
+    <div class="card-header-row" style="margin-bottom:1rem;">
+      <h2 style="margin:0;">Organizations &amp; Filtered Event Links</h2>
+      <a class="btn btn-primary" href="#/admin/orgs/new">Create Organization</a>
     </div>
     <div id="org-list">
       ${orgs.map(org => `
